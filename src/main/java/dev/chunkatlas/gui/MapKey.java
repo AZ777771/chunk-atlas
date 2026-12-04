@@ -9,6 +9,14 @@ import net.minecraft.network.chat.Component;
 enum MapKey {
    EDIT_MODE("edit_mode", true, InputConstants.KEY_E, false),
    GO_TO("go_to", true, InputConstants.KEY_G, false),
+   GO_TO_PLAYER("go_to_player", true, InputConstants.KEY_P, false),
+   PAN_UP("pan_up", true, InputConstants.KEY_UP, false),
+   PAN_DOWN("pan_down", true, InputConstants.KEY_DOWN, false),
+   PAN_LEFT("pan_left", true, InputConstants.KEY_LEFT, false),
+   PAN_RIGHT("pan_right", true, InputConstants.KEY_RIGHT, false),
+   ZOOM_IN("zoom_in", true, InputConstants.KEY_PAGEUP, false),
+   ZOOM_OUT("zoom_out", true, InputConstants.KEY_PAGEDOWN, false),
+   OPEN_SETTINGS("open_settings", true, InputConstants.KEY_O, false),
    HIDE_CONTROLS("hide_controls", true, InputConstants.KEY_F1, false),
    SEARCH("search", true, InputConstants.KEY_F, true),
    FIND("find", false, InputConstants.KEY_F, false),
@@ -27,7 +35,6 @@ enum MapKey {
    BRUSH_BIGGER("brush_bigger", false, InputConstants.KEY_RBRACKET, false);
 
    final String id;
-
    final boolean map;
    private final int defaultKey;
    private final boolean defaultCtrl;
@@ -97,6 +104,15 @@ enum MapKey {
       }
 
       return key == c.key() || this == DELETE && c.equals(this.defaultCombo()) && key == InputConstants.KEY_BACKSPACE;
+   }
+
+   boolean held() {
+      Combo c = this.combo();
+      return c.isSet() && Keys.down(c.key()) && c.ctrl() == Keys.ctrl() && !Keys.alt() && !Keys.down(343) && !Keys.down(347);
+   }
+
+   boolean matchesPlain(int key, int mods) {
+      return !Keys.alt(mods) && this.matches(key, mods);
    }
 
    Component label() {

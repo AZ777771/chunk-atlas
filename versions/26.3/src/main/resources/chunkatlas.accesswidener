@@ -19,13 +19,28 @@ accessible	field	net/minecraft/world/level/chunk/storage/SectionStorage	simpleRe
 accessible	field	net/minecraft/client/gui/screens/worldselection/SelectWorldScreen	lastScreen	Lnet/minecraft/client/gui/screens/Screen;
 accessible	method	net/minecraft/client/gui/screens/worldselection/CreateWorldScreen	onCreate	()V
 
-# Seed map: chunks made in memory the game's way (the noise and surface steps, the fluid picker), and tree crowns
+# Minimap: how many boss bars are showing, so the map can move out of their way
+accessible	field	net/minecraft/client/gui/Hud	bossOverlay	Lnet/minecraft/client/gui/components/BossHealthOverlay;
+accessible	field	net/minecraft/client/gui/components/BossHealthOverlay	events	Ljava/util/Map;
+
+# Seed map: chunks made in memory the game's way (the noise and surface steps, the fluid picker)
 accessible	method	net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator	doFill	(Lnet/minecraft/world/level/levelgen/NoiseChunk;Lnet/minecraft/world/level/chunk/ChunkAccess;)V
 accessible	method	net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator	buildSurface	(Lnet/minecraft/world/level/chunk/ChunkAccess;Lnet/minecraft/world/level/levelgen/NoiseChunk;Lnet/minecraft/world/level/levelgen/RandomState;Lnet/minecraft/world/level/biome/BiomeManager;Ljava/util/Set;Lnet/minecraft/world/level/levelgen/material/rule/MaterialRule;)V
 accessible	field	net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator	globalFluidPicker	Ljava/util/function/Supplier;
-accessible	field	net/minecraft/world/level/levelgen/feature/foliageplacers/FoliagePlacer	radius	Lnet/minecraft/util/valueproviders/IntProvider;
+accessible	method	net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator	generateCarvers	(Lnet/minecraft/world/level/chunk/ChunkAccess;Lnet/minecraft/world/level/levelgen/blending/Blender;Lnet/minecraft/world/level/levelgen/NoiseChunk;Lnet/minecraft/world/level/levelgen/RandomState;Lnet/minecraft/world/level/biome/BiomeManager;Lnet/minecraft/server/level/WorldGenRegion;Lnet/minecraft/world/level/levelgen/material/rule/MaterialRule;)V
+
+# Waypoints in the world: the view-bob and hurt-tilt pose the world is drawn with, so a marker sits where the world does
+accessible	method	net/minecraft/client/renderer/GameRenderer	bobHurt	(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;)V
+accessible	method	net/minecraft/client/renderer/GameRenderer	bobView	(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;)V
 
 # Gfx: shapes with their own texture corners (the minimap's terrain, turned and round), added to the frame's GUI state
 accessible	field	net/minecraft/client/gui/GuiGraphicsExtractor	guiRenderState	Lnet/minecraft/client/renderer/state/gui/GuiRenderState;
 accessible	field	net/minecraft/client/gui/GuiGraphicsExtractor	scissorStack	Lnet/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack;
 accessible	class	net/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack
+
+# Mobs' pictures on the maps: the model's parts and the texture a render type draws with
+accessible	field	net/minecraft/client/model/geom/ModelPart	cubes	Ljava/util/List;
+accessible	field	net/minecraft/client/model/geom/ModelPart	children	Ljava/util/Map;
+accessible	field	net/minecraft/client/renderer/rendertype/RenderType	state	Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+accessible	field	net/minecraft/client/renderer/rendertype/RenderSetup	textures	Ljava/util/Map;
+accessible	class	net/minecraft/client/renderer/rendertype/RenderSetup$TextureBinding

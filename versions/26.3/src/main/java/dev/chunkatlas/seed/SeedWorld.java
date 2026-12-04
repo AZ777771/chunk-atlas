@@ -1,7 +1,9 @@
 package dev.chunkatlas.seed;
 
 import dev.chunkatlas.engine.BlockColours;
+import dev.chunkatlas.engine.CaveRule;
 import dev.chunkatlas.engine.IdText;
+import dev.chunkatlas.engine.Look;
 import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Heights;
 import dev.chunkatlas.port.Ids;
@@ -67,7 +69,6 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 public final class SeedWorld implements SeedSampler {
    private final MinecraftServer server;
    private final ServerLevel level;
-
    private final net.minecraft.world.level.LevelHeightAccessor height;
    private final boolean ceiling;
    private final String dimension;
@@ -80,9 +81,7 @@ public final class SeedWorld implements SeedSampler {
    private final StructureTemplateManager templates;
    private final Registry<Biome> biomes;
    private final DensityFunction surface;
-
    private final DensityFunction depth;
-
    private DensityFunction density;
    private final int seaLevel;
    private final int minY;
@@ -98,11 +97,9 @@ public final class SeedWorld implements SeedSampler {
    private final Registry<PlacedFeature> placed;
    private final List<FeatureInfo> featureList = new ArrayList<>();
    private volatile boolean featureIndexed;
-
    public volatile String lastFeatureError;
    private final WorldGenLevel fakeLevel;
-
-   private final int flatColour;
+   private final boolean flat;
    private final long flatLook;
 
    private SeedWorld(MinecraftServer server, ServerLevel level, String dimension, BlockColours colours) {
@@ -182,22 +179,19 @@ public final class SeedWorld implements SeedSampler {
       this.surface = s;
       this.depth = d;
       this.seaLevel = sea;
-      int flat = -1;
       long flatLook = 0L;
       if (this.generator instanceof FlatLevelSource f) {
-         flat = 0;
          List<BlockState> layers = f.settings().getLayers();
          for (int i = layers.size() - 1; i >= 0; i--) {
             BlockState b = layers.get(i);
             if (b != null && !b.isAir()) {
-               flat = colours.colour(Reg.blockId(b.getBlock()));
                flatLook = colours.look(Reg.blockId(b.getBlock()));
                break;
             }
          }
       }
 
-      this.flatColour = flat;
+      this.flat = this.generator instanceof FlatLevelSource;
       this.flatLook = flatLook;
       this.slime = overworld;
       this.workers = ThreadLocal.withInitial(Worker::new);
@@ -258,6 +252,9 @@ public final class SeedWorld implements SeedSampler {
    }
 
    private static java.util.concurrent.CompletableFuture<RegistryAccess.Frozen> vanilla;
+   private static long vanillaAsked;
+   private static boolean vanillaSlow;
+   private static final java.util.Set<String> NO_STEM = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
    private static synchronized RegistryAccess.Frozen vanilla() {
       if (vanilla == null) {
@@ -277,6 +274,19 @@ public final class SeedWorld implements SeedSampler {
             Game.background(),
             Game.background()
          );
+         vanillaAsked = System.nanoTime();
+         vanilla.whenComplete((done, e) -> {
+            if (e != null) {
+               org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("Seed map: Minecraft's world generation could not be loaded", e);
+            } else {
+               org.slf4j.LoggerFactory.getLogger("Chunk Atlas").info("Seed map: world generation loaded in {} ms", (System.nanoTime() - vanillaAsked) / 1000000L);
+            }
+         });
+      }
+
+      if (!vanilla.isDone() && !vanillaSlow && System.nanoTime() - vanillaAsked > 30_000_000_000L) {
+         vanillaSlow = true;
+         org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("Seed map: world generation is still loading after 30 s; the seed map waits for it");
       }
 
       return vanilla.isDone() && !vanilla.isCompletedExceptionally() ? vanilla.join() : null;
@@ -301,6 +311,10 @@ public final class SeedWorld implements SeedSampler {
          .get(ResourceKey.create(Registries.LEVEL_STEM, id))
          .orElse(null);
       if (stem == null) {
+         if (NO_STEM.add(dimension)) {
+            org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("Seed map: no world generation for the dimension {}; nothing is predicted there", dimension);
+         }
+
          return null;
       }
 
@@ -390,205 +404,191 @@ public final class SeedWorld implements SeedSampler {
    }
 
    @Override
-   public boolean makeChunk(int cx, int cz, int caveY, dev.chunkatlas.engine.Surface into, MapColumns map, int ox, int oz, List<Tree> trees) {
+   public boolean makeChunk(int cx, int cz, int view, dev.chunkatlas.engine.Surface into, int ox, int oz, boolean features) {
       SeedChunks c = this.chunks();
       if (c == null) {
          return false;
       }
 
-      int lo;
-      int hi;
-      if (caveY == NO_CAVE) {
-         int min = Integer.MAX_VALUE;
-         int max = Integer.MIN_VALUE;
-         for (int i = 0; i < 9; i++) {
-            int g = this.surfaceGuess(cx * 16 + i % 3 * 8, cz * 16 + i / 3 * 8);
-            min = Math.min(min, g);
-            max = Math.max(max, g);
-         }
-
-         lo = min - 40;
-         hi = Math.max(max + 100, this.seaLevel + 8);
+      int caveY = view == NO_CAVE ? NO_CAVE : dev.chunkatlas.engine.CaveRule.viewY(view);
+      int roof = view == NO_CAVE ? 0 : dev.chunkatlas.engine.CaveRule.viewRoof(view);
+      if (features) {
+         c.columns(this.features(c).make(cx, cz, caveY), caveY, roof, into, ox, oz, true);
       } else {
-         lo = caveY - 64;
-         hi = caveY + 16;
+         int[] band = this.band(cx, cz, caveY);
+         c.read(cx, cz, caveY, roof, band[0], band[1], this.workers.get().resolver, into, ox, oz);
       }
 
-      net.minecraft.world.level.chunk.ProtoChunk chunk = c.read(cx, cz, caveY, lo, hi, this.workers.get().resolver, into, map, ox, oz);
-      if (trees != null && caveY == NO_CAVE) {
-         try {
-            this.trees(chunk, trees);
-         } catch (RuntimeException e) {
-            this.lastFeatureError = "trees: " + e;
+      return true;
+   }
+
+   private volatile SeedFastFeatures fast;
+   private volatile boolean fastTried;
+
+   private SeedFastFeatures fast() {
+      if (!this.fastTried) {
+         synchronized (this) {
+            if (!this.fastTried) {
+               SeedFast f = this.chunks() == null ? null : SeedFast.of(this.generator, this.random, this.height, this.access, this.seed);
+               this.fast = f == null ? null : new SeedFastFeatures(
+                  this, () -> SeedFast.of(this.generator, this.random, this.height, this.access, this.seed), this.generator, this.seed, this.source.possibleBiomes(), this.steps(), this.placed,
+                  this.random.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random")), this.height
+               );
+               this.fastTried = true;
+            }
+         }
+      }
+
+      return this.fast;
+   }
+
+   @Override
+   public boolean makeBlock(int cx0, int cz0, int w, int h, long which, int view, dev.chunkatlas.engine.Surface into, int ox, int oz, boolean features) {
+      SeedFastFeatures f = view == NO_CAVE ? this.fast() : null;
+      if (f == null) {
+         return false;
+      }
+
+      SeedChunks c = this.chunks();
+      BiomeResolver outside = this.workers.get().resolver;
+      net.minecraft.world.level.chunk.ProtoChunk[] made;
+      SeedFastFeatures.Seen seen = new SeedFastFeatures.Seen();
+      long t0 = System.nanoTime();
+      if (features) {
+         made = f.block(cx0, cz0, w, h, true, false, outside, this::guessTop, this.slabs, seen);
+      } else {
+         made = new net.minecraft.world.level.chunk.ProtoChunk[w * h];
+         for (int i = 0; i < w * h; i++) {
+            if ((which & 1L << i) != 0L) {
+               made[i] = f.terrain(cx0 + i % w, cz0 + i / w, this.guessTop(cx0 + i % w, cz0 + i / w), outside);
+            }
+         }
+      }
+
+      long t1 = System.nanoTime();
+      int read = 0;
+      for (int i = 0; i < w * h; i++) {
+         if ((which & 1L << i) != 0L) {
+            c.columns(made[i], NO_CAVE, 0, into, ox + i % w * 16, oz + i / w * 16, features);
+            read++;
+         }
+      }
+
+      long t2 = System.nanoTime();
+      synchronized (this.split) {
+         long[] s = this.split;
+         s[0] += read;
+         s[1] += seen.terrain;
+         s[2] += seen.copying;
+         s[3] += seen.features;
+         s[4] += t2 - t1;
+         s[5] += t2 - t0;
+         s[6] += seen.slabsMade;
+         s[7] += seen.slabsReused;
+         for (int i = 0; i < seen.steps.length; i++) {
+            s[8 + i] += seen.steps[i];
          }
       }
 
       return true;
    }
 
-   private final ThreadLocal<net.minecraft.world.level.chunk.ChunkAccess> placing = new ThreadLocal<>();
+   private static final int SLABS = 2048;
+   private final SlabStore<SeedFastFeatures.Slab> slabs = new SlabStore<>(SLABS);
+   private final long[] split = new long[8 + net.minecraft.world.level.levelgen.GenerationStep.Decoration.values().length];
 
-   private final Map<PlacedFeature, Optional<TreeLook>> treeLooks = new java.util.concurrent.ConcurrentHashMap<>();
-   private volatile List<FeatureSorter.StepFeatureData> steps;
+   @Override
+   public String tourSplit() {
+      long[] s;
+      synchronized (this.split) {
+         s = this.split.clone();
+      }
 
-   private record TreeLook(int leaves, int radius, int height, int map) {
+      SeedFastFeatures f = this.fast;
+      long[] parts = f == null ? new long[4] : f.terrainParts();
+      double n = Math.max(1, s[0]);
+      StringBuilder steps = new StringBuilder();
+      for (int i = 0; i < s.length - 8; i++) {
+         if (s[8 + i] > 0) {
+            steps.append(steps.isEmpty() ? "" : " ").append(net.minecraft.world.level.levelgen.GenerationStep.Decoration.values()[i].name().toLowerCase(java.util.Locale.ROOT))
+               .append(String.format(java.util.Locale.ROOT, " %.2f", s[8 + i] / 1e6 / n));
+         }
+      }
+
+      return String.format(java.util.Locale.ROOT,
+         "split ms a chunk read over %d: all %.2f = terrain %.2f (biomes %.2f, terrain number %.2f, fill %.2f, surface %.2f) + copying %.2f + features %.2f (%s) + columns %.2f; slabs made %d, reused %d, %s",
+         s[0], s[5] / 1e6 / n, s[1] / 1e6 / n, parts[0] / 1e6 / n, parts[1] / 1e6 / n, parts[2] / 1e6 / n, parts[3] / 1e6 / n, s[2] / 1e6 / n, s[3] / 1e6 / n, steps,
+         s[4] / 1e6 / n, s[6], s[7], this.slabs.stats());
    }
 
-   private void trees(net.minecraft.world.level.chunk.ChunkAccess chunk, List<Tree> out) {
-      int step = net.minecraft.world.level.levelgen.GenerationStep.Decoration.VEGETAL_DECORATION.ordinal();
+   private int[] band(int cx, int cz, int caveY) {
+      int min = Integer.MAX_VALUE;
+      int max = Integer.MIN_VALUE;
+      for (int i = 0; i < 9; i++) {
+         int g = this.surfaceGuess(cx * 16 + i % 3 * 8, cz * 16 + i / 3 * 8);
+         min = Math.min(min, g);
+         max = Math.max(max, g);
+      }
+
+      return caveY == NO_CAVE
+         ? new int[]{min - 40, Math.max(max + 100, this.seaLevel + 8)}
+         : new int[]{Math.min(caveY - 64, min - 40), caveY + 16};
+   }
+
+   private volatile List<FeatureSorter.StepFeatureData> steps;
+   private volatile SeedFeatures features;
+
+   private List<FeatureSorter.StepFeatureData> steps() {
       List<FeatureSorter.StepFeatureData> all = this.steps;
       if (all == null) {
          all = FeatureSorter.buildFeaturesPerStep(List.copyOf(this.source.possibleBiomes()), b -> this.generator.getBiomeGenerationSettings(b).features(), true);
          this.steps = all;
       }
 
-      if (step >= all.size()) {
-         return;
-      }
-
-      ChunkPos pos = chunk.getPos();
-      Set<Holder<Biome>> here = new HashSet<>();
-      for (int qz = 0; qz < 4; qz++) {
-         for (int qx = 0; qx < 4; qx++) {
-            int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, qx * 4 + 2, qz * 4 + 2);
-            here.add(chunk.getNoiseBiome(QuartPos.fromBlock(pos.getMinBlockX()) + qx, QuartPos.fromBlock(y), QuartPos.fromBlock(pos.getMinBlockZ()) + qz));
-         }
-      }
-
-      FeatureSorter.StepFeatureData data = all.get(step);
-      java.util.TreeMap<Integer, PlacedFeature> features = new java.util.TreeMap<>();
-      for (Holder<Biome> b : here) {
-         List<HolderSet<PlacedFeature>> lists = this.generator.getBiomeGenerationSettings(b).features();
-         if (step < lists.size()) {
-            for (Holder<PlacedFeature> f : lists.get(step)) {
-               if (this.treeLook(f.value(), 0) != null) {
-                  features.put(data.indexMapping().applyAsInt(f.value()), f.value());
-               }
-            }
-         }
-      }
-
-      if (features.isEmpty()) {
-         return;
-      }
-
-      WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
-      BlockPos origin = new BlockPos(pos.getMinBlockX(), this.minY, pos.getMinBlockZ());
-      long decoration = random.setDecorationSeed(this.seed, origin.getX(), origin.getZ());
-      this.placing.set(chunk);
-      try {
-         for (Map.Entry<Integer, PlacedFeature> e : features.entrySet()) {
-            random.setFeatureSeed(decoration, e.getKey(), step);
-            for (BlockPos at : this.place(e.getValue(), random, origin)) {
-               TreeLook look = this.treeLook(e.getValue(), at.asLong() * 0x9E3779B97F4A7C15L);
-               if (look != null) {
-                  out.add(new Tree(at.getX(), at.getZ(), at.getY() + look.height(), look.leaves(), look.radius(), look.map()));
-               }
-            }
-         }
-      } finally {
-         this.placing.remove();
-      }
+      return all;
    }
 
-   private TreeLook treeLook(PlacedFeature placed, long pick) {
-      net.minecraft.world.level.levelgen.feature.Feature f = placed.feature().value();
-      if (f instanceof net.minecraft.world.level.levelgen.feature.TreeFeature tree) {
-         return this.treeLooks.computeIfAbsent(placed, p -> Optional.ofNullable(this.lookOf(tree))).orElse(null);
+   private SeedFeatures features(SeedChunks c) {
+      if (this.features == null) {
+         synchronized (this) {
+            if (this.features == null) {
+               this.features = new SeedFeatures(
+                  this, c, this.generator, this.seed, this.source.possibleBiomes(), this.steps(), this.placed,
+                  this.random.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random"))
+               );
+            }
+         }
       }
 
-      java.util.Random r = new java.util.Random(pick);
-      if (f instanceof net.minecraft.world.level.levelgen.feature.RandomSelectorFeature sel) {
-         for (net.minecraft.world.level.levelgen.feature.WeightedPlacedFeature w : sel.features()) {
-            if (pick == 0L) {
-               TreeLook any = this.treeLook(w.feature().value(), 0L);
-               if (any != null) {
-                  return any;
-               }
-            } else if (r.nextFloat() < w.chance()) {
-               return this.treeLook(w.feature().value(), r.nextLong());
-            }
-         }
-
-         return this.treeLook(sel.defaultFeature().value(), pick == 0L ? 0L : r.nextLong());
-      } else if (f instanceof net.minecraft.world.level.levelgen.feature.RandomBooleanSelectorFeature sel) {
-         if (pick == 0L) {
-            TreeLook a = this.treeLook(sel.featureTrue().value(), 0L);
-            return a != null ? a : this.treeLook(sel.featureFalse().value(), 0L);
-         }
-
-         return this.treeLook((r.nextBoolean() ? sel.featureTrue() : sel.featureFalse()).value(), r.nextLong());
-      } else if (f instanceof net.minecraft.world.level.levelgen.feature.SimpleRandomSelectorFeature sel) {
-         List<Holder<PlacedFeature>> list = sel.features().stream().toList();
-         if (list.isEmpty()) {
-            return null;
-         }
-
-         if (pick == 0L) {
-            for (Holder<PlacedFeature> h : list) {
-               TreeLook any = this.treeLook(h.value(), 0L);
-               if (any != null) {
-                  return any;
-               }
-            }
-
-            return null;
-         }
-
-         return this.treeLook(list.get(r.nextInt(list.size())).value(), r.nextLong());
-      } else if (f instanceof net.minecraft.world.level.levelgen.feature.WeightedRandomSelectorFeature sel) {
-         List<Holder<PlacedFeature>> list = new ArrayList<>();
-         sel.features().unwrap().forEach(w -> list.add(w.value()));
-         if (list.isEmpty()) {
-            return null;
-         }
-
-         if (pick == 0L) {
-            for (Holder<PlacedFeature> h : list) {
-               TreeLook any = this.treeLook(h.value(), 0L);
-               if (any != null) {
-                  return any;
-               }
-            }
-
-            return null;
-         }
-
-         return this.treeLook(list.get(r.nextInt(list.size())).value(), r.nextLong());
-      }
-
-      return null;
+      return this.features;
    }
 
-   private TreeLook lookOf(net.minecraft.world.level.levelgen.feature.TreeFeature tree) {
-      BlockState leaves;
-      try {
-         leaves = tree.foliageProvider().value() instanceof net.minecraft.world.level.levelgen.feature.stateproviders.SimpleStateProvider simple
-            ? simple.state()
-            : tree.foliageProvider().value().getState(this.fakeLevel, RandomSource.create(0L), BlockPos.ZERO);
-      } catch (RuntimeException e) {
-         leaves = Blocks.OAK_LEAVES.defaultBlockState();
-      }
-
-      int radius = 2;
-      net.minecraft.world.level.levelgen.feature.foliageplacers.FoliagePlacer placer = tree.foliagePlacer();
-      try {
-         radius = Math.max(1, Math.min(5, placer.radius.maxInclusive()));
-      } catch (RuntimeException ignored) {
-      }
-
-      if (placer instanceof net.minecraft.world.level.levelgen.feature.foliageplacers.DarkOakFoliagePlacer
-         || placer instanceof net.minecraft.world.level.levelgen.feature.foliageplacers.MegaPineFoliagePlacer
-         || placer instanceof net.minecraft.world.level.levelgen.feature.foliageplacers.CherryFoliagePlacer
-         || placer instanceof net.minecraft.world.level.levelgen.feature.foliageplacers.RandomSpreadFoliagePlacer) {
-         radius = Math.max(radius, 3);
-      }
-
-      String block = Reg.blockId(leaves.getBlock());
-      int top = dev.chunkatlas.engine.Surface.top(this.colours.look(block));
-      int map = this.colours.colour(block);
-      return top == 0 ? null : new TreeLook(top, radius, Math.max(3, tree.trunkPlacer().getBaseHeight()) + 1, map == 0 ? 0 : 0xFF000000 | map);
+   net.minecraft.world.level.chunk.ProtoChunk terrainChunk(int cx, int cz, int caveY) {
+      int[] band = this.band(cx, cz, caveY);
+      return this.chunks().terrain(cx, cz, band[0], band[1], this.workers.get().resolver);
    }
+
+   SeedLevel around(net.minecraft.world.level.chunk.ProtoChunk[] chunks, RandomSource random) {
+      return SeedLevel.around(this, this.minY, this.maxY, this.seaLevel, this.seed, chunks, random);
+   }
+
+   net.minecraft.world.level.chunk.ProtoChunk copyChunk(net.minecraft.world.level.chunk.ProtoChunk chunk) {
+      return this.chunks().copy(chunk);
+   }
+
+   SeedLevel aroundSlab(net.minecraft.world.level.chunk.ProtoChunk[] chunks, RandomSource random, SeedLevel.Slab slab) {
+      return SeedLevel.aroundSlab(this, this.minY, this.maxY, this.seaLevel, this.seed, chunks, random, slab);
+   }
+
+   RegistryAccess registries() {
+      return (RegistryAccess)this.access;
+   }
+
+   Holder<Biome> uncachedBiome(int qx, int qy, int qz) {
+      return this.workers.get().resolver.getNoiseBiome(qx, qy, qz);
+   }
+
+   private int bench;
 
    public String bench() {
       Worker w = this.workers.get();
@@ -625,7 +625,17 @@ public final class SeedWorld implements SeedSampler {
             drawn += into.drawn(i) ? 1 : 0;
          }
 
-         made = n == 0 ? "chunks: can't be made here" : String.format(java.util.Locale.ROOT, "chunk %.1f ms (%d of 4096 columns drawn)", (t4 - t3) / (double)n / 1000000.0, drawn);
+         int f = 0;
+         for (int i = 0; i < 64; i++) {
+            if (this.makeChunk(i % 8 + 400 + bench * 8, i / 8 + 400, NO_CAVE, new dev.chunkatlas.engine.Surface(16), 0, 0, true)) {
+               f++;
+            }
+         }
+
+         bench++;
+         long t5 = System.nanoTime();
+         made = n == 0 ? "chunks: can't be made here" : String.format(java.util.Locale.ROOT, "chunk %.1f ms (%d of 4096 columns drawn), with features %.1f ms",
+            (t4 - t3) / (double)n / 1000000.0, drawn, f == 0 ? 0.0 : (t5 - t4) / (double)f / 1000000.0);
       } catch (RuntimeException e) {
          made = "chunks failed: " + e;
       }
@@ -660,7 +670,7 @@ public final class SeedWorld implements SeedSampler {
    }
 
    public boolean flat() {
-      return this.flatColour >= 0;
+      return this.flat;
    }
 
    public boolean hasTerrain() {
@@ -672,7 +682,6 @@ public final class SeedWorld implements SeedSampler {
    }
 
    private final java.util.concurrent.ConcurrentHashMap<Long, Long> heights = new java.util.concurrent.ConcurrentHashMap<>();
-
    private static final int HEIGHTS_KEPT = 500_000;
 
    private long height(int bx, int bz) {
@@ -760,10 +769,7 @@ public final class SeedWorld implements SeedSampler {
       return best;
    }
 
-   private static final int CAVE_ROOF = 8;
-
    private static final int CAVE_STEP = 4;
-
    private static final int CAVE_DROP = 96;
 
    private boolean solidAt(Worker w, int bx, int y, int bz) {
@@ -796,7 +802,7 @@ public final class SeedWorld implements SeedSampler {
       return Math.max(this.minY, Math.min(this.maxY - 1, y));
    }
 
-   private long[] caveLook(Holder<Biome> biome, int y) {
+   private long caveLook(Holder<Biome> biome, int y) {
       String path = biome.unwrapKey().map(k -> Ids.path(k)).orElse("");
       String block = switch (path) {
          case "lush_caves" -> "minecraft:moss_block";
@@ -804,7 +810,7 @@ public final class SeedWorld implements SeedSampler {
          case "deep_dark" -> "minecraft:sculk";
          default -> y < 0 ? "minecraft:deepslate" : "minecraft:stone";
       };
-      return new long[]{this.colours.look(block), this.colours.colour(block)};
+      return this.colours.look(block);
    }
 
    private volatile java.nio.file.Path heightsDir;
@@ -899,20 +905,20 @@ public final class SeedWorld implements SeedSampler {
       return b.unwrapKey().map(k -> Ids.path(k).contains("river")).orElse(false);
    }
 
-   private Terrain area(int x0, int z0, int size, int n, int caveY, boolean quick, int rx, int rz, BooleanSupplier cancelled) {
+   private Terrain area(int x0, int z0, int size, int n, int view, boolean quick, int rx, int rz, BooleanSupplier cancelled) {
       int step = size / n;
       int apron = SeedSampler.apron(step);
       int ext = apron * step;
-      boolean cave = caveY != NO_CAVE;
-      boolean sample = this.hasTerrain() && !cave;
-
+      boolean cave = view != NO_CAVE;
+      int caveY = cave ? dev.chunkatlas.engine.CaveRule.viewY(view) : NO_CAVE;
+      int roof = cave ? dev.chunkatlas.engine.CaveRule.viewRoof(view) : 0;
+      boolean sample = this.hasTerrain();
       int hs = quick ? Math.max(4, step) : Math.max(HEIGHT_STEP, Math.min(32, step * 4));
       int g = size / hs;
       int gOff = (ext + hs - 1) / hs + 1;
       int gw = g + 1 + 2 * gOff;
       float[] tops = new float[gw * gw];
       float[] floors = new float[gw * gw];
-
       boolean saved = sample && !quick && this.loadHeights(rx, rz);
       for (int gz = 0; gz < gw; gz++) {
          if (cancelled.getAsBoolean()) {
@@ -937,7 +943,6 @@ public final class SeedWorld implements SeedSampler {
       if (sample && !saved && !quick && hs == HEIGHT_STEP) {
          this.saveHeights(rx, rz, hg);
       }
-
       Worker w = this.workers.get();
       int bs = Math.max(4, step);
       int bOff = (ext + bs - 1) / bs + 1;
@@ -957,7 +962,8 @@ public final class SeedWorld implements SeedSampler {
             int oz = (z - bOff) * bs + bs / 2;
             int y = cave ? caveY : this.seaLevel;
             if (sample) {
-               y = (int)Math.floor(Math.max(hg.floor(ox, oz), Math.min(hg.top(ox, oz), this.seaLevel)));
+               int ground = (int)Math.floor(Math.max(hg.floor(ox, oz), Math.min(hg.top(ox, oz), this.seaLevel)));
+               y = cave ? Math.min(caveY, ground) : ground;
             }
 
             grid[z * bw + x] = w.resolver.getNoiseBiome(QuartPos.fromBlock(qx0 + x * bs + bs / 2), QuartPos.fromBlock(y), QuartPos.fromBlock(qz0 + z * bs + bs / 2));
@@ -1032,15 +1038,11 @@ public final class SeedWorld implements SeedSampler {
          blended = new BiomeManager(fromGrid, BiomeManager.obfuscateSeed(this.seed));
       }
 
-      int[] argb = new int[n * n];
       int dside = n + 2 * apron;
       dev.chunkatlas.engine.Surface detail = new dev.chunkatlas.engine.Surface(dside);
-      double scale = 4.0 / (step + 4.0);
-      Map<Holder<Biome>, int[]> looks = new java.util.IdentityHashMap<>();
       Map<Holder<Biome>, long[]> details = new java.util.IdentityHashMap<>();
-      Map<Holder<Biome>, long[]> caves = new java.util.IdentityHashMap<>();
-      Map<Holder<Biome>, long[]> cavesDeep = new java.util.IdentityHashMap<>();
-
+      Map<Holder<Biome>, Long> caves = new java.util.IdentityHashMap<>();
+      Map<Holder<Biome>, Long> cavesDeep = new java.util.IdentityHashMap<>();
       boolean caveSampled = cave && w.density != null && step <= 16;
       for (int z = -apron; z < n + apron; z++) {
          if (cancelled.getAsBoolean()) {
@@ -1048,74 +1050,52 @@ public final class SeedWorld implements SeedSampler {
          }
 
          int oz = z * step + step / 2;
-         boolean innerZ = z >= 0 && z < n;
          for (int x = -apron; x < n + apron; x++) {
             int ox = x * step + step / 2;
-            boolean inner = innerZ && x >= 0 && x < n;
             double top = hg.top(ox, oz);
             double floor = hg.floor(ox, oz);
             Holder<Biome> biome = blended != null
-               ? blended.getBiome(x0 + ox, (int)floor, z0 + oz)
+               ? blended.getBiome(x0 + ox, cave ? Math.min(caveY, (int)floor) : (int)floor, z0 + oz)
                : grid[(Math.floorDiv(oz, bs) + bOff) * bw + Math.floorDiv(ox, bs) + bOff];
             long[] dl = details.computeIfAbsent(biome, this::detailLook);
             int at = (z + apron) * dside + x + apron;
             detail.biome[at] = (short)dl[3];
-            if (cave) {
-               if (caveSampled) {
-                  int wx = x0 + ox;
-                  int wz = z0 + oz;
-                  int y = caveY;
-                  boolean solid = this.solidAt(w, wx, y, wz);
-                  for (int k = 0; solid && k < CAVE_ROOF / CAVE_STEP; k++) {
-                     y -= CAVE_STEP;
-                     solid = this.solidAt(w, wx, y, wz);
-                  }
-
-                  if (solid) {
-                     continue;
-                  }
-
-                  int stop = Math.max(this.minY + 1, y - CAVE_DROP);
-                  while (y > stop && !this.solidAt(w, wx, y - CAVE_STEP, wz)) {
-                     y -= CAVE_STEP;
-                  }
-
-                  if (y <= stop) {
-                     continue;
-                  }
-
-                  int floorY = y - CAVE_STEP;
-                  long[] ground = (floorY < 0 ? cavesDeep : caves).computeIfAbsent(biome, b -> this.caveLook(b, floorY));
-                  detail.top[at] = dev.chunkatlas.engine.Surface.top(ground[0]);
-                  detail.height[at] = (short)floorY;
-                  if (inner) {
-                     int drop = caveY - floorY;
-                     argb[z * n + x] = shade((int)ground[1], drop <= 8 ? 2 : drop <= 24 ? 1 : 0);
-                  }
-
+            boolean open = false;
+            CaveRule.Floor hit = null;
+            int wx = x0 + ox;
+            int wz = z0 + oz;
+            if (caveSampled) {
+               hit = CaveRule.find(h -> this.solidAt(w, wx, h, wz), caveY, roof, CAVE_STEP, CAVE_DROP, this.minY, sample ? (int)Math.floor(floor) : CaveRule.NO_SURFACE);
+               if (hit.none()) {
                   continue;
                }
 
-               long[] rock = caves.computeIfAbsent(biome, b -> this.caveLook(b, caveY));
-               detail.top[at] = dev.chunkatlas.engine.Surface.top(rock[0]);
+               open = hit.surface();
+            } else if (cave) {
+               open = sample && caveY >= (int)Math.floor(top);
+            }
+
+            if (cave && !open) {
+               if (caveSampled) {
+                  int floorY = hit.y();
+                  Holder<Biome> there = blended != null ? blended.getBiome(wx, floorY, wz) : biome;
+                  long ground = (floorY < 0 ? cavesDeep : caves).computeIfAbsent(there, b -> this.caveLook(b, floorY));
+                  detail.top[at] = dev.chunkatlas.engine.Surface.top(ground);
+                  detail.height[at] = (short)floorY;
+                  continue;
+               }
+
+               int rock = Look.rgb(caves.computeIfAbsent(biome, b -> this.caveLook(b, caveY)));
+               detail.top[at] = dev.chunkatlas.engine.Surface.top(Look.of((rock >> 16 & 0xFF) / 3 << 16 | (rock >> 8 & 0xFF) / 3 << 8 | (rock & 0xFF) / 3, 255, Look.TINT_NONE, 0L, 0));
                detail.height[at] = (short)caveY;
-               if (inner) {
-                  int c = shade((int)rock[1], (x + z & 1) == 1 ? 1 : 0);
-                  argb[z * n + x] = c == 0 ? 0 : 0xFF000000 | (c >> 16 & 0xFF) * 2 / 5 << 16 | (c >> 8 & 0xFF) * 2 / 5 << 8 | (c & 0xFF) * 2 / 5;
-               }
-
-               continue;
-            }
-            if (this.flatColour >= 0) {
-               if (inner) {
-                  argb[z * n + x] = shade(this.flatColour, 1);
-               }
-
-               detail.top[at] = dev.chunkatlas.engine.Surface.top(this.flatLook);
                continue;
             }
 
-            int[] look = looks.computeIfAbsent(biome, this::look);
+            if (this.flat) {
+               detail.top[at] = this.flatLook == 0L ? 0 : dev.chunkatlas.engine.Surface.top(this.flatLook);
+               continue;
+            }
+
             if (sample && top <= this.minY + 1) {
                continue;
             }
@@ -1131,35 +1111,10 @@ public final class SeedWorld implements SeedSampler {
                detail.top[at] = dev.chunkatlas.engine.Surface.top(dl[0]);
                detail.height[at] = (short)(sample ? Math.floor(top) : this.seaLevel);
             }
-
-            if (!inner) {
-               continue;
-            }
-
-            boolean odd = (x + z & 1) == 1;
-            int depth = (int)Math.round(top - floor);
-            int level;
-            int colour;
-
-            if (sample && depth > 0 && top <= this.seaLevel + 0.5) {
-               colour = look[1];
-               double d = depth * 0.1 + (odd ? 0.2 : 0.0);
-               level = d < 0.5 ? 2 : d > 0.9 ? 0 : 1;
-            } else if (!sample) {
-               colour = look[0];
-               level = 1;
-            } else {
-               colour = look[0];
-               int north = (int)Math.floor(hg.top(ox, oz - step));
-               double d = ((int)Math.floor(top) - north) * scale + ((odd ? 1 : 0) - 0.5) * 0.4;
-               level = d > 0.6 ? 2 : d < -0.6 ? 0 : 1;
-            }
-
-            argb[z * n + x] = shade(colour, level);
          }
       }
 
-      return new Terrain(argb, ids, side, bs, cave && !caveSampled ? null : detail, step);
+      return new Terrain(ids, side, bs, detail, step);
    }
 
    private long[] detailLook(Holder<Biome> biome) {
@@ -1181,23 +1136,10 @@ public final class SeedWorld implements SeedSampler {
          return 0;
       }
 
-      boolean wet = SeedKinds.topBlock(key.getPath()).equals("minecraft:water");
-      return this.look(this.biomes.wrapAsHolder(b))[wet ? 1 : 0];
-   }
-
-   private int[] look(Holder<Biome> biome) {
-      String path = biome.unwrapKey().map(k -> Ids.path(k)).orElse("");
+      String path = key.getPath();
+      String ground = SeedKinds.topBlock(path);
       boolean frozen = path.startsWith("frozen") || path.equals("deep_frozen_ocean");
-      return new int[]{this.colours.colour(SeedKinds.topBlock(path)), this.colours.colour(frozen ? "minecraft:ice" : "minecraft:water")};
-   }
-
-   private static int shade(int colour, int level) {
-      if ((colour >>> 24) == 0) {
-         return 0;
-      }
-
-      int f = level == 2 ? 255 : level == 1 ? 220 : 180;
-      return 0xFF000000 | (colour >> 16 & 0xFF) * f / 255 << 16 | (colour >> 8 & 0xFF) * f / 255 << 8 | (colour & 0xFF) * f / 255;
+      return this.colours.colour(ground.equals("minecraft:water") && frozen ? "minecraft:ice" : ground);
    }
 
    private void indexFeatures() {
@@ -1239,7 +1181,7 @@ public final class SeedWorld implements SeedSampler {
    }
 
    @Override
-   public String tourCheck(int px, int pz, int water) {
+   public String tourCheck(int px, int pz) {
       if (this.level == null) {
          return "no game to check against";
       }
@@ -1291,8 +1233,8 @@ public final class SeedWorld implements SeedSampler {
                int rx = Math.floorDiv(sx, 512);
                int rz = Math.floorDiv(sz, 512);
                Terrain t = pictures.computeIfAbsent((long)rx << 32 | rz & 0xFFFFFFFFL, k2 -> w.terrain(rx, rz, 128, () -> false));
-               int pixel = t.argb()[(Math.floorMod(sz, 512) / 4) * 128 + Math.floorMod(sx, 512) / 4];
-               boolean mineWet = water != 0 && isShadeOf(pixel, water);
+               int apron = SeedSampler.apron(4);
+               boolean mineWet = t.detail().depth[(Math.floorMod(sz, 512) / 4 + apron) * t.detail().side + Math.floorMod(sx, 512) / 4 + apron] != 0;
                wetAll++;
                wetReal += realWet ? 1 : 0;
                wetMine += mineWet ? 1 : 0;
@@ -1318,15 +1260,372 @@ public final class SeedWorld implements SeedSampler {
          + "; in this region: " + w.features(Math.floorDiv(px, 512), Math.floorDiv(pz, 512), () -> false).size();
    }
 
-   private static boolean isShadeOf(int pixel, int colour) {
-      for (int f : new int[]{180, 220, 255}) {
-         int c = (colour >> 16 & 0xFF) * f / 255 << 16 | (colour >> 8 & 0xFF) * f / 255 << 8 | (colour & 0xFF) * f / 255;
-         if ((pixel & 0xFFFFFF) == c) {
-            return true;
+   @Override
+   public String tourMatch(String name, int cx, int cz) {
+      SeedChunks c = this.chunks();
+      if (this.level == null || c == null) {
+         return "seedmatch " + name + ": no game to check against";
+      }
+
+      int columns = 0;
+      int same = 0;
+      int level = 0;
+      int ground = 0;
+      StringBuilder byChunk = new StringBuilder();
+      Map<String, Integer> missed = new java.util.HashMap<>();
+      BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+      for (int dz = -2; dz <= 2; dz++) {
+         for (int dx = -2; dx <= 2; dx++) {
+            net.minecraft.world.level.chunk.LevelChunk real = this.level.getChunk(cx + dx, cz + dz);
+            net.minecraft.world.level.chunk.ProtoChunk mine = this.tourChunk(c, cx + dx, cz + dz);
+            int here = same;
+            for (int lz = 0; lz < 16; lz++) {
+               for (int lx = 0; lx < 16; lx++) {
+                  int x = (cx + dx) * 16 + lx;
+                  int z = (cz + dz) * 16 + lz;
+                  int ry = real.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+                  Block rb = real.getBlockState(at.set(x, ry, z)).getBlock();
+                  int my = mine.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+                  Block mb = mine.getBlockState(at.set(x, my, z)).getBlock();
+                  columns++;
+                  level += ry == my ? 1 : 0;
+                  if (rb == mb) {
+                     same++;
+                  } else {
+                     missed.merge(IdText.path(Reg.blockId(rb)) + ">" + IdText.path(Reg.blockId(mb)), 1, Integer::sum);
+                  }
+
+                  int rg = real.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, lx, lz);
+                  int mg = mine.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, lx, lz);
+                  ground += rg == mg && real.getBlockState(at.set(x, rg, z)).getBlock() == mine.getBlockState(at.set(x, mg, z)).getBlock() ? 1 : 0;
+               }
+            }
+
+            byChunk.append(dx == -2 ? (dz == -2 ? "" : " /") : "").append(' ').append((same - here) * 100 / 256);
          }
       }
 
-      return false;
+      StringBuilder most = new StringBuilder();
+      missed.entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed()).limit(8)
+         .forEach(e -> most.append(' ').append(e.getKey()).append(' ').append(e.getValue()));
+      String failed = this.features(c).failures();
+      return String.format(java.util.Locale.ROOT, "seedmatch %s: columns %d, same top block %d (%.1f%%), same height %d (%.1f%%); same ground under leaves %.1f%%; chunk %d, %d; by chunk %%:%s; real>predicted:%s; features that failed: %s",
+         name, columns, same, 100.0 * same / columns, level, 100.0 * level / columns, 100.0 * ground / columns, cx, cz, byChunk, most, failed.isEmpty() ? "none" : failed);
+   }
+
+   private net.minecraft.world.level.chunk.ProtoChunk tourChunk(SeedChunks c, int cx, int cz) {
+      return this.features(c).make(cx, cz, NO_CAVE);
+   }
+
+   @Override
+   public String tourFast(String name, int cx, int cz) {
+      SeedChunks c = this.chunks();
+      SeedFast f = SeedFast.of(this.generator, this.random, this.height, this.access, this.seed);
+      if (c == null || f == null) {
+         return "seedfast " + name + ": not supported here (another kind of generator); the whole chunk is made instead";
+      }
+
+      BiomeResolver outside = this.workers.get().resolver;
+      for (int i = 0; i < 16; i++) {
+         int wx = cx + 300 + i % 4;
+         int wz = cz + 300 + i / 4;
+         int[] band = this.band(wx, wz, NO_CAVE);
+         c.terrain(wx, wz, band[0], band[1], outside);
+         SeedFast.Density d = f.density(wx, wz, 1, 1);
+         f.top(wx, wz, this.guessTop(wx, wz), d, outside, SeedFast.KEEP, i % 2 == 0);
+         d.close();
+      }
+
+      f.times(1);
+      int x0 = cx - 4;
+      int z0 = cz - 4;
+      net.minecraft.world.level.chunk.ProtoChunk[] full = new net.minecraft.world.level.chunk.ProtoChunk[64];
+      long t0 = System.nanoTime();
+      for (int i = 0; i < 64; i++) {
+         int[] band = this.band(x0 + i % 8, z0 + i / 8, NO_CAVE);
+         full[i] = c.terrain(x0 + i % 8, z0 + i / 8, band[0], band[1], outside);
+      }
+
+      double fullMs = (System.nanoTime() - t0) / 64e6;
+      int[][] ways = {{SeedFast.KEEP, 1, 0}, {SeedFast.KEEP, 0, 0}, {SeedFast.KEEP, 1, 1}, {4, 1, 0}, {1, 1, 0}};
+      String[] wayNames = {"slab", "slab, veins ahead", "slab, 8x8 in one pass", "slab of 4", "slab of 1"};
+      StringBuilder others = new StringBuilder();
+      String head = null;
+      for (int w = 0; w < ways.length; w++) {
+         net.minecraft.world.level.chunk.ProtoChunk[] made = new net.minecraft.world.level.chunk.ProtoChunk[64];
+         long t1 = System.nanoTime();
+         SeedFast.Density shared = ways[w][2] == 1 ? f.density(x0, z0, 8, 8) : null;
+         for (int i = 0; i < 64; i++) {
+            SeedFast.Density d = shared != null ? shared : f.density(x0 + i % 8, z0 + i / 8, 1, 1);
+            made[i] = f.top(x0 + i % 8, z0 + i / 8, this.guessTop(x0 + i % 8, z0 + i / 8), d, outside, ways[w][0], ways[w][1] == 1);
+            if (shared == null) {
+               d.close();
+            }
+         }
+
+         if (shared != null) {
+            shared.close();
+         }
+
+         double ms = (System.nanoTime() - t1) / 64e6;
+         String parts = f.times(64);
+         String compared = this.fastCompare(full, made, x0, z0);
+         if (w == 0) {
+            head = String.format(java.util.Locale.ROOT, "seedfast %s: %s, fast %.2f ms a chunk, full %.2f ms a chunk; chunk %d, %d; %s ms a chunk: %s",
+               name, compared, ms, fullMs, cx, cz, wayNames[w], parts);
+         } else {
+            others.append(String.format(java.util.Locale.ROOT, " || %s %.2f ms a chunk: %s; %s", wayNames[w], ms, compared, parts));
+         }
+      }
+
+      return head + others;
+   }
+
+   private String fastCompare(net.minecraft.world.level.chunk.ProtoChunk[] full, net.minecraft.world.level.chunk.ProtoChunk[] fast, int x0, int z0) {
+      int columns = 0;
+      int same = 0;
+      int level = 0;
+      int floor = 0;
+      Map<String, int[]> kinds = new java.util.HashMap<>();
+      Map<String, String> examples = new java.util.HashMap<>();
+      BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+      for (int i = 0; i < 64; i++) {
+         for (int lz = 0; lz < 16; lz++) {
+            for (int lx = 0; lx < 16; lx++) {
+               int x = (x0 + i % 8) * 16 + lx;
+               int z = (z0 + i / 8) * 16 + lz;
+               int ry = full[i].getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+               Block rb = full[i].getBlockState(at.set(x, ry, z)).getBlock();
+               int my = fast[i].getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+               Block mb = fast[i].getBlockState(at.set(x, my, z)).getBlock();
+               int rf = full[i].getHeight(Heightmap.Types.OCEAN_FLOOR, lx, lz);
+               int mf = fast[i].getHeight(Heightmap.Types.OCEAN_FLOOR, lx, lz);
+               boolean floorSame = rf == mf && full[i].getBlockState(at.set(x, rf, z)).getBlock() == fast[i].getBlockState(at.set(x, mf, z)).getBlock();
+               columns++;
+               same += rb == mb ? 1 : 0;
+               level += ry == my ? 1 : 0;
+               floor += floorSame ? 1 : 0;
+               String kind = rb != mb ? "top " + IdText.path(Reg.blockId(rb)) + ">" + IdText.path(Reg.blockId(mb))
+                  : ry != my ? "height " + (my > ry ? "over" : "under") + " on " + IdText.path(Reg.blockId(rb))
+                  : floorSame ? null : "floor " + IdText.path(Reg.blockId(full[i].getBlockState(at.set(x, rf, z)).getBlock())) + ">"
+                     + IdText.path(Reg.blockId(fast[i].getBlockState(at.set(x, mf, z)).getBlock()));
+               if (kind != null) {
+                  kinds.computeIfAbsent(kind, k -> new int[1])[0]++;
+                  if (!examples.containsKey(kind)) {
+                     int y0 = Math.min(rf, mf) - 2;
+                     int y1 = Math.max(ry, my);
+                     examples.put(kind, x + " " + z + " " + this.fastColumn(full[i], x, y0, y1, z) + " / " + this.fastColumn(fast[i], x, y0, y1, z)
+                        + " / game " + this.gameColumn(x, y0, y1, z));
+                  }
+               }
+            }
+         }
+      }
+
+      StringBuilder most = new StringBuilder();
+      kinds.entrySet().stream().sorted((a, b) -> b.getValue()[0] - a.getValue()[0]).limit(3)
+         .forEach(e -> most.append("; ").append(e.getKey()).append(' ').append(e.getValue()[0]).append(" (e.g. ").append(examples.get(e.getKey())).append(')'));
+      return String.format(java.util.Locale.ROOT, "columns %d, same top block %d (%.1f%%), same height %d (%.1f%%), same ground under water %.1f%%, differences:%s",
+         columns, same, 100.0 * same / columns, level, 100.0 * level / columns, 100.0 * floor / columns, most.length() == 0 ? " none" : most);
+   }
+
+   private String fastColumn(net.minecraft.world.level.chunk.ChunkAccess chunk, int x, int y0, int y1, int z) {
+      StringBuilder b = new StringBuilder("y" + y0 + ":");
+      BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+      for (int y = y0; y <= Math.min(y1, y0 + 8); y++) {
+         b.append(y == y0 ? "" : ",").append(IdText.path(Reg.blockId(chunk.getBlockState(at.set(x, y, z)).getBlock())));
+      }
+
+      return b.toString();
+   }
+
+   private String gameColumn(int x, int y0, int y1, int z) {
+      if (this.level == null) {
+         return "none";
+      }
+
+      try {
+         return this.level.getServer().submit(() -> this.fastColumn(this.level.getChunk(x >> 4, z >> 4), x, y0, y1, z)).get(60, java.util.concurrent.TimeUnit.SECONDS);
+      } catch (Exception e) {
+         return "failed: " + e;
+      }
+   }
+
+   @Override
+   public String tourFastFeatures(String name, int cx, int cz) {
+      SeedChunks c = this.chunks();
+      SeedFast f = SeedFast.of(this.generator, this.random, this.height, this.access, this.seed);
+      if (this.level == null || c == null || f == null) {
+         return "seedfastfeat " + name + ": not supported here (no game to check against, or another kind of generator)";
+      }
+
+      BiomeResolver outside = this.workers.get().resolver;
+      net.minecraft.world.level.levelgen.PositionalRandomFactory region =this.random.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random"));
+      SeedFastFeatures fast = new SeedFastFeatures(this, () -> f, this.generator, this.seed, this.source.possibleBiomes(), this.steps(), this.placed, region, this.height);
+      SeedFeatures warm = new SeedFeatures(this, c, this.generator, this.seed, this.source.possibleBiomes(), this.steps(), this.placed, region);
+      for (int i = 0; i < 4; i++) {
+         warm.make(cx + 300 + i % 2, cz + 300 + i / 2, NO_CAVE);
+      }
+
+      fast.block(cx + 300, cz + 300, 4, true, true, outside, this::guessTop, new SeedFastFeatures.Seen());
+      fast.block(cx + 300, cz + 300, 4, false, false, outside, this::guessTop, new SeedFastFeatures.Seen());
+      int x0 = cx - 4;
+      int z0 = cz - 4;
+      SeedFeatures today = new SeedFeatures(this, c, this.generator, this.seed, this.source.possibleBiomes(), this.steps(), this.placed, region);
+      net.minecraft.world.level.chunk.ChunkAccess[] mine = new net.minecraft.world.level.chunk.ChunkAccess[64];
+      long t0 = System.nanoTime();
+      for (int i = 0; i < 64; i++) {
+         mine[i] = today.make(x0 + i % 8, z0 + i / 8, NO_CAVE);
+      }
+
+      double todayMs = (System.nanoTime() - t0) / 64e6;
+      net.minecraft.world.level.chunk.ChunkAccess[] real = new net.minecraft.world.level.chunk.ChunkAccess[64];
+      for (int i = 0; i < 64; i++) {
+         real[i] = this.level.getChunk(x0 + i % 8, z0 + i / 8);
+      }
+
+      int[][] ways = {{8, 1, 0, 0, 4}, {8, 1, 0, 1, 8}, {8, 1, 0, 0, 8}, {8, 1, 0, 1, 4}};
+      String[] wayNames = {"N=8 kept 4, buried left out", "N=8 kept 8, buried run (builder-08)", "N=8 kept 8, buried left out", "N=8 kept 4, buried run"};
+      StringBuilder others = new StringBuilder();
+      String head = null;
+      SeedFastFeatures.Seen main = null;
+      net.minecraft.world.level.chunk.ChunkAccess[] first = null;
+      double firstMs = 0;
+      for (int w = 0; w < ways.length; w++) {
+         int n = ways[w][0];
+         SeedFastFeatures.Seen seen = new SeedFastFeatures.Seen();
+         fast.buried = ways[w][3] == 0;
+         fast.keep = ways[w][4];
+         long t1 = System.nanoTime();
+         net.minecraft.world.level.chunk.ChunkAccess[] made = this.fastArea(fast, x0, z0, n, ways[w][1] == 1, ways[w][2] == 1, outside, seen);
+         double ms = (System.nanoTime() - t1) / 64e6;
+         String parts = String.format(java.util.Locale.ROOT, "terrain %.2f, carving %.2f, features %.2f ms a chunk", seen.terrain / 64e6, seen.carving / 64e6, seen.features / 64e6);
+         Object[] vsReal = this.topCompare(made, real, x0, z0);
+         if (w == 0) {
+            Object[] vsToday = this.topCompare(made, mine, x0, z0);
+            Object[] todayReal = this.topCompare(mine, real, x0, z0);
+            head = String.format(java.util.Locale.ROOT, "seedfastfeat %s: fast vs today same top block %.1f%%, fast vs generated %.1f%%, today vs generated %.1f%%, fast %.2f ms a chunk, today %.2f ms a chunk; chunk %d, %d; %s: %s; fast vs today differences:%s; fast vs generated:%s; today vs generated:%s",
+               name, vsToday[0], vsReal[0], todayReal[0], ms, todayMs, cx, cz, wayNames[w], parts, vsToday[1], vsReal[1], todayReal[1]);
+            main = seen;
+            first = made;
+            firstMs = ms;
+         } else {
+            others.append(String.format(java.util.Locale.ROOT, " || %s %.2f ms a chunk (%s), vs generated %.1f%%, vs today %.1f%%, vs the first way %.1f%%, first way saves %.0f%% of the time; vs generated:%s",
+               wayNames[w], ms, parts, vsReal[0], this.topCompare(made, mine, x0, z0)[0], this.topCompare(made, first, x0, z0)[0], 100.0 * (ms - firstMs) / ms, vsReal[1]));
+         }
+      }
+
+      fast.buried = true;
+      fast.keep = 4;
+      SlabStore<SeedFastFeatures.Slab> kept = new SlabStore<>(SLABS);
+      SeedFastFeatures.Seen keptSeen = new SeedFastFeatures.Seen();
+      net.minecraft.world.level.chunk.ChunkAccess[] again = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+         this.fastArea(fast, x0, z0, 8, true, false, this.workers.get().resolver, kept, new SeedFastFeatures.Seen());
+         return this.fastArea(fast, x0, z0, 8, true, false, this.workers.get().resolver, kept, keptSeen);
+      }).join();
+      long differ = 0;
+      BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+      for (int i = 0; i < 64; i++) {
+         for (int y = this.minY; y < this.maxY; y++) {
+            for (int k = 0; k < 256; k++) {
+               at.set((x0 + i % 8) * 16 + (k & 15), y, (z0 + i / 8) * 16 + (k >> 4));
+               differ += first[i].getBlockState(at) != again[i].getBlockState(at) ? 1 : 0;
+            }
+         }
+      }
+
+      StringBuilder skipped = new StringBuilder();
+      long skippedPlaces = 0;
+      for (Map.Entry<String, long[]> e : main.byFeature.entrySet()) {
+         long[] v = e.getValue();
+         if (v[1] > 0) {
+            skipped.append(' ').append(IdText.path(e.getKey())).append(' ').append(v[1]).append(v[0] > 0 ? " (ran " + v[0] + ")" : "");
+            skippedPlaces += v[1];
+         }
+      }
+
+      StringBuilder underSlab = new StringBuilder();
+      main.byFeature.entrySet().stream().filter(e -> e.getValue()[3] + e.getValue()[4] > 0)
+         .sorted((a, b) -> Long.compare(b.getValue()[3] + b.getValue()[4], a.getValue()[3] + a.getValue()[4])).limit(6)
+         .forEach(e -> underSlab.append(' ').append(IdText.path(e.getKey())).append(" r").append(e.getValue()[3]).append(" w").append(e.getValue()[4]));
+      StringBuilder costly = new StringBuilder();
+      main.byFeature.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue()[2], a.getValue()[2])).limit(5)
+         .forEach(e -> costly.append(' ').append(IdText.path(e.getKey())).append(String.format(java.util.Locale.ROOT, " %.2f", e.getValue()[2] / 64e6)));
+      String todayFailed = today.failures();
+      long bytes = 0;
+      for (net.minecraft.world.level.chunk.ChunkAccess a : again) {
+         for (net.minecraft.world.level.chunk.LevelChunkSection s : a.getSections()) {
+            bytes += s.getSerializedSize();
+         }
+      }
+
+      return head + others + "; same on another thread from kept slabs (" + keptSeen.slabsReused + " reused, " + keptSeen.slabsMade + " made, "
+         + bytes / 64 / 1024 + " KB of sections a chunk packed): "
+         + (differ == 0 ? "yes, every block" : differ + " blocks differ")
+         + "; left out (" + skippedPlaces + " places):" + (skipped.length() == 0 ? " none" : skipped)
+         + "; under the made blocks, by feature:" + (underSlab.length() == 0 ? " none" : underSlab)
+         + "; dearest features, ms a chunk:" + costly
+         + "; failed: " + (main.failed.isEmpty() ? "none" : main.failed) + "; today failed: " + (todayFailed.isEmpty() ? "none" : todayFailed);
+   }
+
+   private net.minecraft.world.level.chunk.ChunkAccess[] fastArea(
+      SeedFastFeatures fast, int x0, int z0, int n, boolean skip, boolean carve, BiomeResolver outside, SeedFastFeatures.Seen seen
+   ) {
+      return this.fastArea(fast, x0, z0, n, skip, carve, outside, null, seen);
+   }
+
+   private net.minecraft.world.level.chunk.ChunkAccess[] fastArea(
+      SeedFastFeatures fast, int x0, int z0, int n, boolean skip, boolean carve, BiomeResolver outside, SlabStore<SeedFastFeatures.Slab> slabs, SeedFastFeatures.Seen seen
+   ) {
+      net.minecraft.world.level.chunk.ChunkAccess[] out = new net.minecraft.world.level.chunk.ChunkAccess[64];
+      for (int bz = 0; bz < 8; bz += n) {
+         for (int bx = 0; bx < 8; bx += n) {
+            net.minecraft.world.level.chunk.ProtoChunk[] block = fast.block(x0 + bx, z0 + bz, n, n, skip, carve, outside, this::guessTop, slabs, seen);
+            for (int i = 0; i < n * n; i++) {
+               out[(bz + i / n) * 8 + bx + i % n] = block[i];
+            }
+         }
+      }
+
+      return out;
+   }
+
+   private Object[] topCompare(net.minecraft.world.level.chunk.ChunkAccess[] a, net.minecraft.world.level.chunk.ChunkAccess[] b, int x0, int z0) {
+      int same = 0;
+      Map<String, int[]> kinds = new java.util.HashMap<>();
+      Map<String, String> examples = new java.util.HashMap<>();
+      BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+      for (int i = 0; i < 64; i++) {
+         for (int k = 0; k < 256; k++) {
+            int x = (x0 + i % 8) * 16 + (k & 15);
+            int z = (z0 + i / 8) * 16 + (k >> 4);
+            int ay = a[i].getHeight(Heightmap.Types.WORLD_SURFACE, k & 15, k >> 4);
+            int by = b[i].getHeight(Heightmap.Types.WORLD_SURFACE, k & 15, k >> 4);
+            Block ab = a[i].getBlockState(at.set(x, ay, z)).getBlock();
+            Block bb = b[i].getBlockState(at.set(x, by, z)).getBlock();
+            if (ab == bb) {
+               same++;
+            } else {
+               String kind = IdText.path(Reg.blockId(ab)) + ">" + IdText.path(Reg.blockId(bb));
+               kinds.computeIfAbsent(kind, key -> new int[1])[0]++;
+               examples.putIfAbsent(kind, x + " " + ay + "/" + by + " " + z);
+            }
+         }
+      }
+
+      StringBuilder most = new StringBuilder();
+      kinds.entrySet().stream().sorted((p, q) -> q.getValue()[0] - p.getValue()[0]).limit(3)
+         .forEach(e -> most.append(' ').append(e.getKey()).append(' ').append(e.getValue()[0]).append(" (e.g. ").append(examples.get(e.getKey())).append(')'));
+      return new Object[]{100.0 * same / 16384, most.length() == 0 ? " none" : most.toString()};
+   }
+
+   private int guessTop(int cx, int cz) {
+      int max = Integer.MIN_VALUE;
+      for (int i = 0; i < 9; i++) {
+         max = Math.max(max, this.surfaceGuess(cx * 16 + i % 3 * 8, cz * 16 + i / 3 * 8));
+      }
+
+      return max;
    }
 
    public List<Found> features(int rx, int rz, BooleanSupplier cancelled) {
@@ -1406,11 +1705,6 @@ public final class SeedWorld implements SeedSampler {
       Heightmap.Types wg = type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG
          ? Heightmap.Types.OCEAN_FLOOR_WG
          : Heightmap.Types.WORLD_SURFACE_WG;
-      net.minecraft.world.level.chunk.ChunkAccess chunk = this.placing.get();
-      if (chunk != null && x >> 4 == Pos.cx(chunk.getPos()) && z >> 4 == Pos.cz(chunk.getPos())) {
-         return chunk.getHeight(wg, x & 15, z & 15);
-      }
-
       return this.generator.getBaseHeight(x, z, wg, this.height, this.random);
    }
 
@@ -1419,10 +1713,7 @@ public final class SeedWorld implements SeedSampler {
    }
 
    BlockState placingBlock(BlockPos pos) {
-      net.minecraft.world.level.chunk.ChunkAccess chunk = this.placing.get();
-      return chunk != null && pos.getX() >> 4 == Pos.cx(chunk.getPos()) && pos.getZ() >> 4 == Pos.cz(chunk.getPos())
-         ? chunk.getBlockState(pos)
-         : this.guessBlock(pos);
+      return this.guessBlock(pos);
    }
 
    private BlockState guessBlock(BlockPos pos) {
@@ -1770,7 +2061,6 @@ public final class SeedWorld implements SeedSampler {
       final BiomeResolver resolver;
       final DensitySampler.Bound surface;
       final DensitySampler.Bound depth;
-
       final double depthSlope;
       final DensitySampler.Bound density;
 

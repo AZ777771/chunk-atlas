@@ -29,7 +29,6 @@ public final class ChunkIo {
       EntityStorage owner = entities(level);
       SimpleRegionStorage storage = owner.simpleRegionStorage;
       ChunkPos pos = new ChunkPos(cx, cz);
-
       if (tag == null) {
          owner.emptyChunks.add(pos.toLong());
       } else {
@@ -53,5 +52,9 @@ public final class ChunkIo {
 
    public static boolean savedFull(CompoundTag tag) {
       return ChunkStatus.byName(tag.getString("Status")) == ChunkStatus.FULL;
+   }
+
+   public static net.minecraft.nbt.NbtAccounter limit(int max) {
+      return net.minecraft.nbt.NbtAccounter.create(max);
    }
 }

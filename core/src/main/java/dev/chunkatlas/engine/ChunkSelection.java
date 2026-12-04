@@ -9,7 +9,6 @@ public final class ChunkSelection {
    public static final int WORDS = 16;
    private final Map<Long, long[]> regions = new HashMap<>();
    private int size;
-
    private int changes;
 
    public int size() {
@@ -186,6 +185,40 @@ public final class ChunkSelection {
       ChunkSelection c = new ChunkSelection();
       this.regions.forEach((k, v) -> c.regions.put(k, (long[])v.clone()));
       c.size = this.size;
+      return c;
+   }
+
+   public ChunkSelection within(Map<Long, long[]> present) {
+      ChunkSelection c = new ChunkSelection();
+      for (Entry<Long, long[]> e : this.regions.entrySet()) {
+         long[] there = present.get(e.getKey());
+         if (there != null) {
+            long[] mask = new long[16];
+            for (int w = 0; w < 16; w++) {
+               mask[w] = e.getValue()[w] & there[w];
+            }
+
+            c.add((int)(e.getKey() >> 32), (int)e.getKey().longValue(), mask);
+         }
+      }
+
+      return c;
+   }
+
+   public ChunkSelection invertedIn(Map<Long, long[]> present) {
+      ChunkSelection c = new ChunkSelection();
+      for (Entry<Long, long[]> e : this.regions.entrySet()) {
+         long[] there = present.get(e.getKey());
+         if (there != null) {
+            long[] mask = new long[16];
+            for (int w = 0; w < 16; w++) {
+               mask[w] = there[w] & ~e.getValue()[w];
+            }
+
+            c.add((int)(e.getKey() >> 32), (int)e.getKey().longValue(), mask);
+         }
+      }
+
       return c;
    }
 

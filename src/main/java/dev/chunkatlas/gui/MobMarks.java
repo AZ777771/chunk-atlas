@@ -1,40 +1,41 @@
 package dev.chunkatlas.gui;
 
+import dev.chunkatlas.engine.Clamp;
+import dev.chunkatlas.engine.LabelPlacer;
+import dev.chunkatlas.engine.RadarRules;
 import dev.chunkatlas.minimap.Config;
+import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Gfx;
 import dev.chunkatlas.port.MobLook;
+import dev.chunkatlas.port.Tex;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
 
 public final class MobMarks {
-   public static final int HOSTILE = 0xFFFF6B6B;
-   public static final int NEUTRAL = 0xFFFFD84A;
-   public static final int PASSIVE = 0xFF7FE07F;
-
-   public static final double FAR_Y = 10.0;
-   public static final int FADED = 0x66;
-
    public static final int MAX = 200;
-
    private static final int SHADE = 0x73;
-
    public static final int SMALL = 4;
    public static final int LARGE = 8;
-
+   public static final int FACE_SMALL = 8;
+   public static final int FACE_LARGE = 16;
    private static final float MERGE = 0.6F;
-
    private static final int[][] ARROWS = arrows();
-
    private static final int[][] NOSES = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
-
    private static final int[][] DIGITS = {
       {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
       {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 1, 1}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}, {0, 2, 7, 2, 0}
@@ -45,45 +46,136 @@ public final class MobMarks {
 
    public static int size(double pxPerBlock) {
       int s = 2 * (int)Math.round(2.0 * Math.sqrt(Math.max(0.0, pxPerBlock)));
-      return Math.clamp(s, SMALL, LARGE);
+      return Clamp.clamp(s, SMALL, LARGE);
    }
 
-   public static void draw(Gfx g, Entity e, Config.RadarStyle style, int x, int y, float yaw, int alpha) {
-      draw(g, e, style, x, y, yaw, alpha, LARGE);
+   public static int size(double pxPerBlock, Config.RadarSize step) {
+      return Clamp.clamp(size(pxPerBlock) + step.step, 2, LARGE + 2);
    }
 
-   public static void draw(Gfx g, Entity e, Config.RadarStyle style, int x, int y, float yaw, int alpha, int size) {
-      switch (style) {
-         case FACES -> {
-            if (!face(g, e, x, y, alpha, size)) {
-               dot(g, x, y, colour(e), alpha, size);
-            }
+   public static int face(double pxPerBlock, boolean world, Config.RadarSize step) {
+      int s = Clamp.clamp(2 * (int)Math.round(4.0 * Math.sqrt(Math.max(0.0, pxPerBlock)) * (world ? 1.0 : 0.75)), world ? FACE_SMALL : FACE_SMALL * 3 / 4, world ? FACE_LARGE : FACE_LARGE * 3 / 4);
+      return s + step.step * Math.max(1, s / 8);
+   }
+
+   public static void draw(Gfx g, Entity e, RadarRules.Mark mark, int x, int y, float yaw, int alpha, int size, int face, int colour) {
+      if (mark == RadarRules.Mark.FACES) {
+         if (!(e instanceof Mob m ? face(g, m, x, y, alpha, face) : icon(g, e, x, y, alpha, size, face))) {
+            dot(g, x, y, colour, alpha, size);
          }
-         case DOTS -> dot(g, x, y, colour(e), alpha, size);
-         case ARROWS -> {
-            if (size >= 6) {
-               arrow(g, x, y, yaw, colour(e), alpha);
-            } else {
-               smallArrow(g, x, y, yaw, colour(e), alpha);
-            }
-         }
+      } else {
+         plain(g, mark, x, y, yaw, alpha, size, colour);
       }
    }
 
-   public static int alpha(Entity e, Entity viewer) {
-      return Math.abs(e.getY() - viewer.getY()) > FAR_Y ? FADED : 0xFF;
+   public static void plain(Gfx g, RadarRules.Mark mark, int x, int y, float yaw, int alpha, int size, int colour) {
+      if (mark != RadarRules.Mark.ARROWS || Float.isNaN(yaw)) {
+         dot(g, x, y, colour, alpha, size);
+      } else if (size >= 6) {
+         arrow(g, x, y, yaw, colour, alpha);
+      } else {
+         smallArrow(g, x, y, yaw, colour, alpha);
+      }
    }
 
-   public static int colour(Entity e) {
-      if (MobLook.neutral(e)) {
-         return NEUTRAL;
+   public static float facing(Entity e) {
+      if (e instanceof Mob) {
+         return e.getYHeadRot();
       }
 
-      return e instanceof Enemy ? HOSTILE : PASSIVE;
+      if (!(e instanceof Projectile) && RadarRules.facing(MobLook.id(e))) {
+         return e.getYRot();
+      }
+
+      return RadarRules.motionYaw(e.getX() - e.xo, e.getZ() - e.zo);
+   }
+
+   public static int alpha(Entity e, Entity viewer, Config cfg) {
+      return RadarRules.alpha(e.getY() - viewer.getY(), cfg.radarFade);
+   }
+
+   public static RadarRules.Kind kind(Entity e) {
+      if (!(e instanceof Mob)) {
+         return e instanceof ItemEntity ? RadarRules.Kind.ITEMS : RadarRules.Kind.OTHER;
+      }
+
+      return RadarRules.classifyMob(e instanceof Enemy, MobLook.neutral(e), MobLook.villager(e), MobLook.tamed(e), MobLook.provoked(e));
    }
 
    public static boolean hasFace(Entity e) {
-      return Table.BY_TYPE.containsKey(MobLook.id(e));
+      return e instanceof LivingEntity l && !(e instanceof Player) && MobFaces.has(l);
+   }
+
+   private static final Map<EntityType<?>, ItemStack> PICKS = new IdentityHashMap<>();
+
+   private static ItemStack stack(Entity e) {
+      if (e instanceof ItemEntity item) {
+         return item.getItem();
+      }
+
+      if (e instanceof ItemFrame frame && !frame.getItem().isEmpty()) {
+         return frame.getItem();
+      }
+
+      ItemStack stack = PICKS.get(e.getType());
+      if (stack == null) {
+         ItemStack pick = e.getPickResult();
+         stack = pick == null || Game.hasData(pick) ? ItemStack.EMPTY : pick;
+         PICKS.put(e.getType(), stack);
+      }
+
+      return stack;
+   }
+
+   private static int iconSide(int size) {
+      return size >= 6 ? 12 : 8;
+   }
+
+   static int side(Entity e, RadarRules.Mark mark, int alpha, int size, int face) {
+      if (mark != RadarRules.Mark.FACES) {
+         return size;
+      }
+
+      if (!(e instanceof Mob)) {
+         ItemStack stack = stack(e);
+         if (!stack.isEmpty()) {
+            return alpha == 0xFF ? iconSide(size) : size;
+         }
+      }
+
+      MobFaces.Picture p = e instanceof LivingEntity l && !(e instanceof Player) ? MobFaces.shown(l) : null;
+      return p == null ? size : Math.round(drawn(p, face)[2]);
+   }
+
+   private static float[] drawn(MobFaces.Picture p, int size) {
+      int around = around(p, size);
+      float gui = (float)Minecraft.getInstance().getWindow().getGuiScale();
+      int[] fit = MobPicture.fit(p.longest(), Math.round(around * gui));
+      float scale = fit[1] == 0 ? (float)around / p.longest()[fit[0]] : fit[1] / gui;
+      return new float[]{fit[0], scale, scale * p.longest()[fit[0]]};
+   }
+
+   private static int around(MobFaces.Picture p, int size) {
+      return p.from() == MobFaces.From.DRAWN ? size * 5 / 4 : size;
+   }
+
+   private static boolean icon(Gfx g, Entity e, int x, int y, int alpha, int size, int face) {
+      ItemStack stack = stack(e);
+      if (stack.isEmpty()) {
+         return e instanceof LivingEntity l && !(e instanceof Player) && face(g, l, x, y, alpha, face);
+      }
+
+      if (alpha < 0xFF) {
+         return false;
+      }
+
+      int px = iconSide(size);
+      g.push();
+      g.translate(x - px / 2, y - px / 2);
+      g.scale(px / 16.0F, px / 16.0F);
+      g.item(stack, 0, 0);
+      g.pop();
+      return true;
    }
 
    private static void dot(Gfx g, int x, int y, int colour, int alpha, int size) {
@@ -108,7 +200,7 @@ public final class MobMarks {
       int[] glyphs = n > 9 ? new int[]{9, 10} : new int[]{n};
       int w = glyphs.length * 4 - 1;
       int left = x + size / 2 - 1;
-      int top = y + size / 2 - 3;
+      int top = y + Math.max(2, size / 2 - 3);
       g.fill(left - 1, top - 1, left + w + 1, top + 6, (0xB0 * alpha / 0xFF) << 24);
       int c = alpha << 24 | 0xFFFFFF;
       for (int k = 0; k < glyphs.length; k++) {
@@ -137,54 +229,26 @@ public final class MobMarks {
       }
    }
 
-   private static boolean face(Gfx g, Entity e, int x, int y, int alpha, int size) {
-      Face f = Table.BY_TYPE.get(MobLook.id(e));
-      if (f == null) {
+   static boolean face(Gfx g, LivingEntity e, int x, int y, int alpha, int size) {
+      MobFaces.Picture p = MobFaces.of(g, e);
+      if (p == null) {
          return false;
       }
 
-      if (MobLook.coldCow(e)) {
-         f = Table.COLD_COW;
-      }
-
-      String texture = texture(e, f);
-      int w = Math.max(1, Math.round((float)f.w * size / Math.max(f.w, f.h)));
-      int h = Math.max(1, Math.round((float)f.h * size / Math.max(f.w, f.h)));
-      int l = x - w / 2;
-      int t = y - h / 2;
-      int tint = alpha << 24 | 0xFFFFFF;
-      g.fill(l + 1, t + 1, l + w + 1, t + h + 1, shade(alpha));
+      float gui = (float)Minecraft.getInstance().getWindow().getGuiScale();
+      float[] drawn = drawn(p, size);
+      Tex tex = p.sizes()[(int)drawn[0]];
+      float scale = drawn[1];
       g.push();
-      g.translate(l, t);
-      g.scale((float)w / f.w, (float)h / f.h);
-      g.blit(texture, 0, 0, f.u, f.v, f.w, f.h, f.w, f.h, f.texW, f.texH, tint);
-      for (int i = 0; i < f.parts.length; i += 6) {
-         float[] p = f.parts;
-         g.push();
-         g.translate(p[i + 4], p[i + 5]);
-         g.blit(texture, 0, 0, p[i], p[i + 1], (int)p[i + 2], (int)p[i + 3], (int)p[i + 2], (int)p[i + 3], f.texW, f.texH, tint);
-         g.pop();
-      }
-
-      if (f.over != null) {
-         g.blit(f.over, 0, 0, f.u, f.v, f.w, f.h, f.w, f.h, f.texW, f.texH, tint);
-      }
-
+      g.translate(Math.round((x - tex.width() * scale / 2.0F) * gui) / gui, Math.round((y - tex.height() * scale / 2.0F) * gui) / gui);
+      g.scale(scale, scale);
+      g.blit(tex, 0, 0, 0, 0, tex.width(), tex.height(), tex.width(), tex.height(), alpha << 24 | 0xFFFFFF);
       g.pop();
       return true;
    }
 
    private static int shade(int alpha) {
       return (SHADE * alpha / 0xFF) << 24;
-   }
-
-   private static String texture(Entity e, Face f) {
-      if (e instanceof LivingEntity l && l.isBaby()) {
-         return f.texture;
-      }
-
-      String variant = MobLook.variant(e);
-      return variant == null ? f.texture : variant;
    }
 
    private static int[][] arrows() {
@@ -242,104 +306,58 @@ public final class MobMarks {
       return out;
    }
 
-   private record Face(String texture, int texW, int texH, int u, int v, int w, int h, String over, float[] parts) {
-   }
-
-   private static final class Table {
-      static final float[] VILLAGER_NOSE = {26, 2, 2, 3, 3, 7};
-      static final Face COLD_COW = face("minecraft:cow#cold", "cow/cow_cold", 64, 64, 6, 6, 8, 8, null, 10, 34, 6, 3, 1, 5);
-      static final Map<String, Face> BY_TYPE = build();
-
-      private static Map<String, Face> build() {
-         Map<String, Face> m = new HashMap<>();
-         put(m, "minecraft:zombie", "zombie/zombie", 64, 64, 8, 8, 8, 8, null);
-         put(m, "minecraft:husk", "zombie/husk", 64, 64, 8, 8, 8, 8, null);
-         put(m, "minecraft:drowned", "zombie/drowned", 64, 64, 8, 8, 8, 8, "zombie/drowned_outer_layer");
-         put(m, "minecraft:skeleton", "skeleton/skeleton", 64, 32, 8, 8, 8, 8, null);
-         put(m, "minecraft:stray", "skeleton/stray", 64, 32, 8, 8, 8, 8, "skeleton/stray_overlay");
-         put(m, "minecraft:bogged", "skeleton/bogged", 64, 32, 8, 8, 8, 8, "skeleton/bogged_overlay");
-         put(m, "minecraft:parched", "skeleton/parched", 64, 64, 8, 8, 8, 8, null);
-         put(m, "minecraft:wither_skeleton", "skeleton/wither_skeleton", 64, 32, 8, 8, 8, 8, null);
-         put(m, "minecraft:creeper", "creeper/creeper", 64, 32, 8, 8, 8, 8, null);
-         put(m, "minecraft:enderman", "enderman/enderman", 64, 32, 8, 8, 8, 8, "enderman/enderman_eyes");
-         put(m, "minecraft:spider", "spider/spider", 64, 32, 40, 12, 8, 8, "spider/spider_eyes");
-         put(m, "minecraft:cave_spider", "spider/cave_spider", 64, 32, 40, 12, 8, 8, "spider/spider_eyes");
-         put(m, "minecraft:blaze", "blaze/blaze", 64, 32, 8, 8, 8, 8, null);
-         put(m, "minecraft:ghast", "ghast/ghast", 64, 32, 16, 16, 16, 16, null);
-         put(m, "minecraft:phantom", "phantom/phantom", 64, 64, 5, 5, 7, 3, "phantom/phantom_eyes");
-         put(m, "minecraft:slime", "slime/slime", 64, 32, 8, 8, 8, 8, null, 6, 22, 6, 6, 1, 1, 34, 2, 2, 2, 1, 2, 34, 6, 2, 2, 5, 2, 33, 9, 1, 1, 4, 5);
-         put(m, "minecraft:cow", "cow/cow_temperate", 64, 64, 6, 6, 8, 8, null, 2, 34, 6, 3, 1, 5);
-         put(m, "minecraft:mooshroom", "cow/mooshroom_red", 64, 64, 6, 6, 8, 8, null, 2, 34, 6, 3, 1, 5);
-         put(m, "minecraft:pig", "pig/pig_temperate", 64, 64, 8, 8, 8, 8, null, 17, 17, 4, 3, 2, 4);
-         put(m, "minecraft:sheep", "sheep/sheep", 64, 32, 8, 8, 6, 6, null);
-         put(m, "minecraft:chicken", "chicken/chicken_temperate", 64, 32, 3, 3, 4, 6, null, 16, 2, 4, 2, 0, 2, 16, 6, 2, 2, 1, 4);
-         put(m, "minecraft:villager", "villager/villager", 64, 64, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:wandering_trader", "wandering_trader/wandering_trader", 64, 64, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:zombie_villager", "zombie_villager/zombie_villager", 64, 64, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:witch", "witch/witch", 64, 128, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:pillager", "illager/pillager", 64, 64, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:vindicator", "illager/vindicator", 64, 64, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:evoker", "illager/evoker", 64, 64, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:illusioner", "illager/illusioner", 64, 64, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:iron_golem", "iron_golem/iron_golem", 128, 128, 8, 8, 8, 10, null, VILLAGER_NOSE);
-         put(m, "minecraft:piglin", "piglin/piglin", 64, 64, 8, 8, 10, 8, null, 32, 2, 4, 4, 3, 4);
-         put(m, "minecraft:piglin_brute", "piglin/piglin_brute", 64, 64, 8, 8, 10, 8, null, 32, 2, 4, 4, 3, 4);
-         put(m, "minecraft:zombified_piglin", "piglin/zombified_piglin", 64, 64, 8, 8, 10, 8, null, 32, 2, 4, 4, 3, 4);
-         put(m, "minecraft:wolf", "wolf/wolf", 64, 32, 4, 4, 6, 6, null, 4, 14, 3, 3, 1.5F, 3);
-         put(m, "minecraft:cat", "cat/cat_tabby", 64, 32, 5, 5, 5, 4, null, 2, 26, 3, 2, 1, 2);
-         put(m, "minecraft:ocelot", "cat/ocelot", 64, 32, 5, 5, 5, 4, null, 2, 26, 3, 2, 1, 2);
-         put(m, "minecraft:fox", "fox/fox", 48, 32, 7, 11, 8, 6, null, 9, 21, 4, 2, 2, 4);
-         put(m, "minecraft:rabbit", "rabbit/rabbit_brown", 64, 64, 5, 21, 5, 5, null);
-         put(m, "minecraft:bee", "bee/bee", 64, 64, 10, 10, 7, 7, null);
-         put(m, "minecraft:axolotl", "axolotl/axolotl_lucy", 64, 64, 5, 6, 8, 5, null);
-         put(m, "minecraft:squid", "squid/squid", 64, 32, 12, 12, 12, 16, null);
-         put(m, "minecraft:glow_squid", "squid/glow_squid", 64, 32, 12, 12, 12, 16, null);
-         put(m, "minecraft:llama", "llama/llama_creamy", 128, 64, 6, 20, 8, 8, null, 9, 9, 4, 4, 2, 2);
-         put(m, "minecraft:trader_llama", "llama/llama_creamy", 128, 64, 6, 20, 8, 8, null, 9, 9, 4, 4, 2, 2);
-         put(m, "minecraft:panda", "panda/panda", 64, 64, 9, 15, 13, 10, null, 47, 18, 7, 5, 3, 5);
-         put(m, "minecraft:polar_bear", "bear/polarbear", 128, 64, 7, 7, 7, 7, null, 3, 47, 5, 3, 1, 4);
-         put(m, "minecraft:strider", "strider/strider", 64, 128, 16, 16, 16, 14, null);
-         return m;
-      }
-
-      private static void put(Map<String, Face> m, String id, String path, int texW, int texH, int u, int v, int w, int h, String over, float... parts) {
-         m.put(id, face(id, path, texW, texH, u, v, w, h, over, parts));
-      }
-
-      private static Face face(String id, String path, int texW, int texH, int u, int v, int w, int h, String over, float... parts) {
-         MobLook.Face f = MobLook.fix(id, new MobLook.Face(path, texW, texH, u, v, w, h, over, parts));
-         return new Face(
-            MobLook.entityTexture(f.texture()), f.texW(), f.texH(), f.u(), f.v(), f.w(), f.h(),
-            f.over() == null ? null : MobLook.entityTexture(f.over()), f.parts()
-         );
-      }
-   }
-
    public static final class Near implements Comparator<Entity> {
       private final List<Entity> list = new ArrayList<>();
       private double x;
       private double z;
+      private final java.util.IdentityHashMap<EntityType<?>, Boolean> passing = new java.util.IdentityHashMap<>();
+      private Config passingConfig;
+      private int passingStamp;
+      private Object passingLevel;
 
       public List<Entity> collect(Minecraft mc, Entity viewer, Config cfg) {
          this.list.clear();
-         if (mc.level == null || mc.player == null || !cfg.radarHostile && !cfg.radarFriendly) {
+         if (mc.level == null || mc.player == null) {
             return this.list;
          }
 
          this.x = viewer.getX();
          this.z = viewer.getZ();
+         boolean items = cfg.radar(RadarRules.Kind.ITEMS).on();
+         boolean other = cfg.radar(RadarRules.Kind.OTHER).on();
+         Entity ridden = viewer.getVehicle();
+         boolean filtering = cfg.radarFilter != RadarRules.Filter.OFF;
+         if (filtering && (this.passingConfig != cfg || this.passingStamp != cfg.radarFilterStamp() || this.passingLevel != mc.level)) {
+            this.passing.clear();
+            this.passingConfig = cfg;
+            this.passingStamp = cfg.radarFilterStamp();
+            this.passingLevel = mc.level;
+         }
+
          for (Entity e : mc.level.entitiesForRendering()) {
-            if (e instanceof Mob && e != viewer && e.isAlive() && !e.isInvisibleTo(mc.player) && (e instanceof Enemy ? cfg.radarHostile : cfg.radarFriendly)) {
+            if (e instanceof Mob) {
+               if (e != viewer && e.isAlive() && !e.isInvisible() && cfg.radar(kind(e)).on() && (!filtering || this.passes(e, cfg))) {
+                  this.list.add(e);
+               }
+            } else if ((items || other) && !(e instanceof Player) && e != viewer && e != ridden && e.isAlive() && !e.isInvisible()
+               && (e instanceof ItemEntity ? items : other && !RadarRules.never(MobLook.id(e))) && (!filtering || this.passes(e, cfg))) {
                this.list.add(e);
             }
          }
 
-         this.list.sort(this);
-         if (this.list.size() > MAX) {
-            this.list.subList(MAX, this.list.size()).clear();
+         double y = viewer.getY();
+         RadarRules.nearest(this.list, this, e -> e.getY() - y, cfg.radarHeight, MAX);
+         return this.list;
+      }
+
+      private boolean passes(Entity e, Config cfg) {
+         Boolean known = this.passing.get(e.getType());
+         if (known == null) {
+            known = RadarRules.passes(cfg.radarFilter, cfg.radarFilterList, MobLook.id(e));
+            this.passing.put(e.getType(), known);
          }
 
-         return this.list;
+         return known;
       }
 
       @Override
@@ -360,6 +378,7 @@ public final class MobMarks {
       private final float[] ys = new float[MAX];
       private final float[] yaws = new float[MAX];
       private final int[] alphas = new int[MAX];
+      private final boolean[] notMob = new boolean[MAX];
       private final MarkClusters groups = new MarkClusters();
       private int n;
       private int shown;
@@ -377,23 +396,48 @@ public final class MobMarks {
             this.ys[this.n] = y;
             this.yaws[this.n] = yaw;
             this.alphas[this.n] = alpha;
+            this.notMob[this.n] = !(e instanceof Mob);
             this.n++;
          }
       }
 
-      public int draw(Gfx g, Config.RadarStyle style, int size, int mouseX, int mouseY) {
-         this.shown = this.groups.group(this.xs, this.ys, this.n, size * MERGE);
-         int hover = -1;
-         int reach = size / 2 + 1;
+      public int draw(Gfx g, Font font, Config cfg, int size, int face, int mouseX, int mouseY, int[] circle) {
+         int largest = size;
+         for (int i = 0; i < this.n; i++) {
+            largest = Math.max(largest, this.side(i, cfg, size, face));
+         }
 
+         this.shown = this.groups.group(this.xs, this.ys, this.n, largest * MERGE, this.notMob);
+         int hover = -1;
+         boolean[] wanted = new boolean[this.shown];
+         int[] lx = new int[this.shown];
+         int[] ly = new int[this.shown];
+         int[] lw = new int[this.shown];
+         for (int c = 0; c < this.shown && cfg.radarNames; c++) {
+            int i = this.groups.lead(c);
+            int side = this.side(i, cfg, size, face);
+            lx[c] = Math.round(this.xs[i]);
+            ly[c] = Math.round(this.ys[i]) + side / 2 + 6;
+            if (this.groups.count(c) == 1 && cfg.radar(kind(this.mobs[i])).names() && nameFits(font, this.mobs[i], lx[c], Math.round(this.ys[i]), side, circle)) {
+               wanted[c] = true;
+               lw[c] = font.width(this.mobs[i].getName().getString()) + 4;
+            }
+         }
+
+         boolean[] label = LabelPlacer.place(wanted, lx, ly, lw, RadarRules.NAMES_MAX);
          for (int c = this.shown - 1; c >= 0; c--) {
             int i = this.groups.lead(c);
             int x = Math.round(this.xs[i]);
             int y = Math.round(this.ys[i]);
-            MobMarks.draw(g, this.mobs[i], style, x, y, this.yaws[i], this.alphas[i], size);
+            RadarRules.Group group = cfg.radar(kind(this.mobs[i]));
+            int side = this.side(i, cfg, size, face);
+            int reach = side / 2 + 1;
+            MobMarks.draw(g, this.mobs[i], group.mark(), x, y, this.yaws[i], this.alphas[i], size, face, group.colour());
             int count = this.groups.count(c);
             if (count > 1) {
-               MobMarks.count(g, x, y, count, this.alphas[i], size);
+               MobMarks.count(g, x, y, count, this.alphas[i], side);
+            } else if (label[c]) {
+               MapMarkers.tagCentred(g, font, this.mobs[i].getName().getString(), x, y + side / 2 + 6, 0xFF000000 | group.colour());
             }
 
             if (Math.abs(mouseX - x) <= reach && Math.abs(mouseY - y) <= reach) {
@@ -404,8 +448,26 @@ public final class MobMarks {
          return hover;
       }
 
+      private int side(int i, Config cfg, int size, int face) {
+         return MobMarks.side(this.mobs[i], cfg.radar(kind(this.mobs[i])).mark(), this.alphas[i], size, face);
+      }
+
+      private static boolean nameFits(Font font, Entity mob, int x, int y, int size, int[] circle) {
+         if (circle == null) {
+            return true;
+         }
+
+         int w = font.width(mob.getName().getString()) + 4;
+         int ty = y + size / 2 + 6;
+         return RadarRules.boxInCircle(circle[0], circle[1], circle[2], x - w / 2, ty - 5, x - w / 2 + w, ty + 5);
+      }
+
       public Entity mob(int group) {
          return this.mobs[this.groups.lead(group)];
+      }
+
+      public boolean anyNotMob(int group) {
+         return this.groups.flagged(group);
       }
 
       public int count(int group) {

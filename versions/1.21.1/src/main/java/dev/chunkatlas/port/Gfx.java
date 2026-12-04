@@ -1,7 +1,13 @@
 package dev.chunkatlas.port;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import dev.chunkatlas.engine.GuiDepth;
+import dev.chunkatlas.gui.DevTour;
+import dev.chunkatlas.theme.Canvas;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,22 +17,31 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.gui.components.Renderable;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
 
-public final class Gfx {
-   private static final float LAYER = 100.0F;
-   private static final float TEXT = 50.0F;
+public final class Gfx implements Canvas {
+   public static int SHADOW = 1;
+
+   private static final float LAYER = GuiDepth.LAYER;
+   private static final float TEXT = GuiDepth.TEXT;
    private static final Map<String, ResourceLocation> IDS = new HashMap<>();
+   private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Chunk Atlas");
    private static Gfx last;
+   private static boolean reported;
    final GuiGraphics g;
-
    private float z;
    private final List<Object[]> tooltips = new ArrayList<>();
+   private final Matrix4f baseMatrix = new Matrix4f();
+   private final Matrix3f baseNormal = new Matrix3f();
+   private boolean based;
 
    private Gfx(GuiGraphics g) {
       this.g = g;
@@ -60,33 +75,66 @@ public final class Gfx {
       return this.g.guiHeight();
    }
 
-   private void lift(float dz) {
-      this.g.pose().pushPose();
-      this.g.pose().translate(0.0F, 0.0F, dz);
+   void base() {
+      PoseStack.Pose pose = this.g.pose().last();
+      pose.normal().identity();
+      this.baseMatrix.set(pose.pose());
+      this.baseNormal.set(pose.normal());
+      this.based = true;
+   }
+
+   void unbase() {
+      this.based = false;
+   }
+
+   private void lift(float dz, String what) {
+      PoseStack pose = this.g.pose();
+      pose.pushPose();
+      pose.translate(0.0F, 0.0F, dz);
+      if (pose.last().pose().m32() >= GuiDepth.TOAST) {
+         reach(pose.last().pose().m32(), what);
+      }
+   }
+
+   private void reachBy(float extra, String what) {
+      org.joml.Matrix4f m = this.g.pose().last().pose();
+      float depth = m.m32() + extra * m.m22();
+      if (depth >= GuiDepth.TOAST) {
+         reach(depth, what);
+      }
+   }
+
+   private static void reach(float depth, String what) {
+      if (!reported && DevTour.active()) {
+         reported = true;
+         LOG.error("depth: reached {} at {}", depth, what);
+      }
    }
 
    private void drop() {
       this.g.pose().popPose();
    }
 
+   @Override
    public void fill(int x0, int y0, int x1, int y1, int argb) {
       if (this.z == 0.0F) {
          this.g.fill(x0, y0, x1, y1, argb);
       } else {
-         this.lift(this.z);
+         this.lift(this.z, "fill");
          this.g.fill(x0, y0, x1, y1, argb);
          this.drop();
       }
    }
 
    public void gradient(int x0, int y0, int x1, int y1, int top, int bottom) {
-      this.lift(this.z);
+      this.lift(this.z, "gradient");
       this.g.fillGradient(x0, y0, x1, y1, top, bottom);
       this.drop();
    }
 
+   @Override
    public void outline(int x, int y, int w, int h, int argb) {
-      this.lift(this.z);
+      this.lift(this.z, "outline");
       this.g.renderOutline(x, y, w, h, argb);
       this.drop();
    }
@@ -96,51 +144,51 @@ public final class Gfx {
    }
 
    public void text(Font font, String s, int x, int y, int argb) {
-      this.text(font, s, x, y, argb, true);
+      this.text(font, s, x, y, argb, SHADOW != 0);
    }
 
    public void text(Font font, String s, int x, int y, int argb, boolean shadow) {
       if (seen(argb)) {
-         this.lift(this.z + TEXT);
+         this.lift(this.z + TEXT, "text");
          this.g.drawString(font, s, x, y, argb, shadow);
          this.drop();
       }
    }
 
    public void text(Font font, Component s, int x, int y, int argb) {
-      this.text(font, s, x, y, argb, true);
+      this.text(font, s, x, y, argb, SHADOW != 0);
    }
 
    public void text(Font font, Component s, int x, int y, int argb, boolean shadow) {
       if (seen(argb)) {
-         this.lift(this.z + TEXT);
+         this.lift(this.z + TEXT, "text");
          this.g.drawString(font, s, x, y, argb, shadow);
          this.drop();
       }
    }
 
    public void text(Font font, FormattedCharSequence s, int x, int y, int argb) {
-      this.text(font, s, x, y, argb, true);
+      this.text(font, s, x, y, argb, SHADOW != 0);
    }
 
    public void text(Font font, FormattedCharSequence s, int x, int y, int argb, boolean shadow) {
       if (seen(argb)) {
-         this.lift(this.z + TEXT);
+         this.lift(this.z + TEXT, "text");
          this.g.drawString(font, s, x, y, argb, shadow);
          this.drop();
       }
    }
 
    public void centered(Font font, String s, int x, int y, int argb) {
-      this.text(font, s, x - font.width(s) / 2, y, argb, true);
+      this.text(font, s, x - font.width(s) / 2, y, argb, SHADOW != 0);
    }
 
    public void centered(Font font, Component s, int x, int y, int argb) {
-      this.text(font, s.getVisualOrderText(), x - font.width(s) / 2, y, argb, true);
+      this.text(font, s.getVisualOrderText(), x - font.width(s) / 2, y, argb, SHADOW != 0);
    }
 
    public void centered(Font font, FormattedCharSequence s, int x, int y, int argb) {
-      this.text(font, s, x - font.width(s) / 2, y, argb, true);
+      this.text(font, s, x - font.width(s) / 2, y, argb, SHADOW != 0);
    }
 
    private void tinted(int argb, Runnable draw) {
@@ -150,7 +198,7 @@ public final class Gfx {
          this.g.setColor((argb >> 16 & 0xFF) / 255.0F, (argb >> 8 & 0xFF) / 255.0F, (argb & 0xFF) / 255.0F, (argb >>> 24) / 255.0F);
       }
 
-      this.lift(this.z);
+      this.lift(this.z, "picture");
       draw.run();
       this.drop();
       if (argb != -1) {
@@ -160,17 +208,129 @@ public final class Gfx {
       RenderSystem.disableBlend();
    }
 
-   public void quads(Tex t, float[] xyuv, int quads, int argb) {
+   public void quads(Tex t, float[] xyuv, int quads, int argb, boolean smooth) {
       if (quads <= 0) {
          return;
       }
 
       this.g.flush();
+      t.smooth(smooth);
       RenderSystem.setShaderTexture(0, t.id());
-      RenderSystem.setShader(net.minecraft.client.renderer.GameRenderer::getPositionTexColorShader);
+      this.quads(net.minecraft.client.renderer.GameRenderer::getPositionTexColorShader, xyuv, quads, argb);
+   }
+
+   private static ShaderInstance sunlight;
+   private static ShaderInstance live;
+   private static boolean noLight;
+
+   public static boolean lights() {
+      if (live == null && !noLight) {
+         try {
+            sunlight = shader("chunkatlas_sunlight");
+            live = shader("chunkatlas_live");
+         } catch (IOException | RuntimeException e) {
+            noLight = true;
+            LOG.warn("The shader for the light on the map can't be made here: the land shows without light ({})", String.valueOf(e.getMessage()).lines().findFirst().orElse(""));
+         }
+      }
+
+      return live != null;
+   }
+
+   private static ShaderInstance shader(String name) throws IOException {
+      return new ShaderInstance(at -> Minecraft.getInstance().getResourceManager().getResource(id("chunkatlas:" + at.getPath())), name, DefaultVertexFormat.POSITION_TEX_COLOR);
+   }
+
+   public static void sunlight(CardPicture to, Tex land, Tex heights, Tex numbers, int from) {
+      RenderSystem.setShaderTexture(1, heights.id());
+      whole(to, sunlight, land, numbers, from / 16 + 128);
+   }
+
+   public static void lit(CardPicture to, Tex land, CardPicture sun, Tex numbers, int place) {
+      RenderSystem.setShaderTexture(1, sun.id());
+      whole(to, live, land, numbers, place & 255);
+   }
+
+   private static void whole(CardPicture to, ShaderInstance shader, Tex land, Tex numbers, int red) {
+      RenderSystem.setShaderTexture(0, land.id());
+      RenderSystem.setShaderTexture(2, numbers.id());
+      to.draw(() -> {
+         RenderSystem.setShader(() -> shader);
+         com.mojang.blaze3d.vertex.BufferBuilder b = com.mojang.blaze3d.vertex.Tesselator.getInstance()
+            .begin(com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+         for (int k = 0; k < 4; k++) {
+            int u = k == 0 || k == 3 ? 0 : 1;
+            int v = k < 2 ? 0 : 1;
+            b.addVertex(u * 2 - 1, v * 2 - 1, 0.0F).setUv(u, v).setColor(red, 255, 0, 255);
+         }
+
+         com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(b.buildOrThrow());
+      });
+   }
+
+   public void live(Tex land, CardPicture sun, Tex numbers, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side, int place) {
+      this.g.flush();
+      RenderSystem.setShaderTexture(0, land.id());
+      RenderSystem.setShaderTexture(1, sun.id());
+      RenderSystem.setShaderTexture(2, numbers.id());
+      this.quads(() -> live, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | (place & 255) << 16 | place >> 8);
+   }
+
+   public void live(Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place, int alpha) {
+      this.g.flush();
+      RenderSystem.setShaderTexture(0, land.id());
+      RenderSystem.setShaderTexture(1, sun.id());
+      RenderSystem.setShaderTexture(2, numbers.id());
+      this.quads(() -> live, xyuv, quads, alpha << 24 | (place & 255) << 16 | place >> 8);
+   }
+
+   public void blit(CardPicture t, int x, int y, float u, float v, int w, int h, int regionW, int regionH) {
+      this.g.flush();
+      RenderSystem.setShaderTexture(0, t.id());
+      this.quads(net.minecraft.client.renderer.GameRenderer::getPositionTexColorShader, corners(x, y, u, v, w, h, regionW, regionH, t.side()), 1, -1);
+   }
+
+   private static float[] corners(int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side) {
+      float u0 = u / side;
+      float v0 = v / side;
+      float u1 = (u + regionW) / side;
+      float v1 = (v + regionH) / side;
+      return new float[]{x, y, u0, v0, x, y + h, u0, v1, x + w, y + h, u1, v1, x + w, y, u1, v0};
+   }
+
+   private static ShaderInstance water;
+   private static boolean noWater;
+
+   public static boolean movesWater() {
+      if (water == null && !noWater) {
+         try {
+            water = shader("chunkatlas_water");
+         } catch (IOException | RuntimeException e) {
+            noWater = true;
+            LOG.warn("The shader for moving water can't be made here: water on the map stands still");
+         }
+      }
+
+      return water != null;
+   }
+
+   public void water(Tex picture, Tex mask, Tex patterns, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side, int how) {
+      this.g.flush();
+      RenderSystem.setShaderTexture(0, picture.id());
+      RenderSystem.setShaderTexture(1, mask.id());
+      RenderSystem.setShaderTexture(2, patterns.id());
+      this.quads(() -> water, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | how);
+   }
+
+   private void quads(java.util.function.Supplier<ShaderInstance> shader, float[] xyuv, int quads, int argb) {
+      RenderSystem.setShader(shader);
       RenderSystem.enableBlend();
       RenderSystem.defaultBlendFunc();
       org.joml.Matrix4f pose = this.g.pose().last().pose();
+      if (pose.m32() + this.z * pose.m22() >= GuiDepth.TOAST) {
+         reach(pose.m32() + this.z * pose.m22(), "quads");
+      }
+
       com.mojang.blaze3d.vertex.BufferBuilder b = com.mojang.blaze3d.vertex.Tesselator.getInstance()
          .begin(com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS, com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_TEX_COLOR);
       for (int i = 0; i < quads * 16; i += 4) {
@@ -213,6 +373,12 @@ public final class Gfx {
       this.blitId(id(texture), x, y, u, v, w, h, regionW, regionH, texW, texH, -1);
    }
 
+   @Override
+   public void picture(Picture t, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int texW, int texH, int argb) {
+      this.blit((Tex)t, x, y, u, v, w, h, regionW, regionH, texW, texH, argb);
+   }
+
+   @Override
    public void blit(String texture, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int texW, int texH, int argb) {
       this.blitId(id(texture), x, y, u, v, w, h, regionW, regionH, texW, texH, argb);
    }
@@ -221,9 +387,16 @@ public final class Gfx {
       this.sprite(sprite, x, y, w, h, -1);
    }
 
+   @Override
    public void sprite(String sprite, int x, int y, int w, int h, int argb) {
       ResourceLocation id = id(sprite);
       this.tinted(argb, () -> this.g.blitSprite(id, x, y, w, h));
+   }
+
+   @Override
+   public void spritePart(String sprite, int x, int y, int u, int v, int w, int h, int texW, int texH, int argb) {
+      ResourceLocation id = id(sprite);
+      this.tinted(argb, () -> this.g.blitSprite(id, texW, texH, u, v, x, y, w, h));
    }
 
    public void blockSprite(String name, int x, int y, int w, int h) {
@@ -232,7 +405,8 @@ public final class Gfx {
    }
 
    public void item(ItemStack stack, int x, int y) {
-      this.lift(this.z);
+      this.lift(this.z, "item");
+      this.reachBy(GuiDepth.ITEM, "item");
       this.g.renderItem(stack, x, y);
       this.drop();
    }
@@ -246,7 +420,7 @@ public final class Gfx {
    }
 
    public void widget(Renderable widget, int mouseX, int mouseY, float partial) {
-      this.lift(this.z);
+      this.lift(this.z, "widget");
       widget.render(this.g, mouseX, mouseY, partial);
       this.drop();
    }
@@ -280,7 +454,13 @@ public final class Gfx {
    }
 
    public void identity() {
-      this.g.pose().setIdentity();
+      PoseStack.Pose pose = this.g.pose().last();
+      if (this.based) {
+         pose.pose().set(this.baseMatrix);
+         pose.normal().set(this.baseNormal);
+      } else {
+         this.g.pose().setIdentity();
+      }
    }
 
    public void layer() {
@@ -304,7 +484,8 @@ public final class Gfx {
    public void finish() {
       if (!this.tooltips.isEmpty()) {
          this.g.flush();
-         this.lift(this.z + LAYER);
+         this.lift(this.z + LAYER, "tooltip");
+         this.reachBy(GuiDepth.TOOLTIP, "tooltip");
          for (Object[] t : this.tooltips) {
             this.g.renderComponentTooltip((Font)t[0], (List<Component>)t[1], (Integer)t[2], (Integer)t[3]);
          }

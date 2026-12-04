@@ -29,7 +29,6 @@ final class CustomNbtScreen extends AtlasScreen {
    private EditBox loBox;
    private EditBox hiBox;
    private String tagText;
-
    private long typedAt;
    private int px;
    private int py;
@@ -55,7 +54,7 @@ final class CustomNbtScreen extends AtlasScreen {
       this.py = Glass.MARGIN;
       int x = this.px + 6;
       int y = this.py + 20 + 12;
-      this.tag = new EditBox(this.font, x, y, this.pw - 12, BOX_H, Component.translatable(K + "tag"));
+      this.tag = new TextBox(this.font, x, y, this.pw - 12, BOX_H, Component.translatable(K + "tag"));
       this.tag.setMaxLength(200);
       this.tag.setHint(Component.translatable(K + "tag.hint"));
       this.tag.setValue(this.tagText);
@@ -67,7 +66,6 @@ final class CustomNbtScreen extends AtlasScreen {
          }
       });
       this.addRenderableWidget(this.tag);
-
       int ry = y + BOX_H + 12 + 20 + 14;
       int rw = Math.min(60, (this.pw - 12 - 8) / 2);
       this.loBox = this.rangeBox(x, ry, rw, this.lo, true);
@@ -77,7 +75,7 @@ final class CustomNbtScreen extends AtlasScreen {
    }
 
    private EditBox rangeBox(int x, int y, int w, double value, boolean low) {
-      EditBox b = new EditBox(this.font, x, y, w, BOX_H, Component.translatable(K + (low ? "low" : "high")));
+      EditBox b = new TextBox(this.font, x, y, w, BOX_H, Component.translatable(K + (low ? "low" : "high")));
       b.setMaxLength(20);
       b.setValue(number(value));
       b.setResponder(s -> {
@@ -132,7 +130,7 @@ final class CustomNbtScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
@@ -153,14 +151,12 @@ final class CustomNbtScreen extends AtlasScreen {
       int y = this.py;
       this.ph = 20 + 12 + BOX_H + 12 + 20 + (value ? 14 + BOX_H + 8 : 4) + 14 + 8 + BOX_H + 6;
       g.layer();
-      Glass.panel(g, this.px, this.py, this.pw, this.ph);
-      g.fill(this.px, this.py, this.px + this.pw, this.py + this.ph, 0x66000000);
-
+      Glass.card(g, this.px, this.py, this.pw, this.ph);
+      Glass.parts(g, this.px, y, this.pw, this.ph, y + 19, -1);
       boolean overBack = Glass.over(mouseX, mouseY, x - 2, y + 3, 12, 14);
       g.text(this.font, "‹", x + 1, y + 6, overBack ? Ui.WHITE : Glass.SOFT);
       this.hits.add(new Ui.Hit(x - 2, y + 3, x + 10, y + 17, this::back));
       g.text(this.font, Ui.t(K + "title"), x + 12, y + 7, Ui.WHITE);
-      g.fill(this.px + 1, y + 19, this.px + this.pw - 1, y + 20, Glass.RULE);
       y += 20;
       g.text(this.font, Ui.t(K + "tag"), x, y + 2, Glass.LABEL);
       y += 12 + BOX_H + 6;
@@ -190,8 +186,8 @@ final class CustomNbtScreen extends AtlasScreen {
       int cw = Math.max(56, this.font.width(cancel) + 20);
       int right = this.px + this.pw - 6;
       boolean can = !ChunkTags.split(this.tagText).isEmpty() && this.rangeOk();
-      Glass.button(g, this.font, this.hits, right - sw, y, sw, BOX_H, show, Glass.ACCENT, mouseX, mouseY, can ? this::show : null);
-      Glass.button(g, this.font, this.hits, right - sw - 4 - cw, y, cw, BOX_H, cancel, Ui.WHITE, mouseX, mouseY, this::onClose);
+      Glass.button(g, this.font, this.hits, right - sw, y, sw, BOX_H, show, ButtonKind.MAIN, mouseX, mouseY, can ? this::show : null);
+      Glass.button(g, this.font, this.hits, right - sw - 4 - cw, y, cw, BOX_H, cancel, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
       if (this.suggest.open()) {
          g.text(this.font, this.font.plainSubstrByWidth(Suggest.keysHint(), right - sw - 4 - cw - 6 - x), x, y + 4, Glass.NOTE);
       }

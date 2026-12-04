@@ -5,11 +5,11 @@ import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.ChunkTasks;
 import dev.chunkatlas.engine.TaskBook;
 import dev.chunkatlas.net.AtlasNet;
+import dev.chunkatlas.port.ServerNet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -17,9 +17,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 final class Generations {
    private static final long SEND_NANOS = 500_000_000L;
-
    private static final Map<UUID, Incoming> incoming = new HashMap<>();
-
    private static final Map<Integer, Run> running = new HashMap<>();
    private static long sentAt;
 
@@ -36,8 +34,8 @@ final class Generations {
    }
 
    static void register() {
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.GenerateRequest.TYPE, (req, ctx) -> request(ctx.server(), ctx.player(), req));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.GenerateControl.TYPE, (req, ctx) -> control(ctx.server(), ctx.player(), req));
+      ServerNet.receive(AtlasNet.GenerateRequest.TYPE, (server, player, req) -> request(server, player, req));
+      ServerNet.receive(AtlasNet.GenerateControl.TYPE, (server, player, req) -> control(server, player, req));
       ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> incoming.remove(handler.getPlayer().getUUID()));
       net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Generations::tick);
    }
@@ -81,7 +79,7 @@ final class Generations {
       int id = req.id();
       ChunkTasks tasks = ChunkTasks.of(server);
       String why = tasks == null ? "chunkatlas.server.generate_busy" : tasks.refusal(req.dimension(), in.chunks.size());
-      TaskBook.Task task = why == null ? tasks.addPicked(req.dimension(), in.chunks, req.speed(), req.finishPartial()) : null;
+      TaskBook.Task task = why == null ? tasks.addPicked(req.dimension(), in.chunks, req.speed(), req.finishPartial(), player.getStringUUID()) : null;
       if (task == null) {
          ServerEdits.reply(player, id, false, why == null ? "chunkatlas.server.generate_busy" : why, 0, 0);
          return;
@@ -136,8 +134,8 @@ final class Generations {
          int total = v == null ? 0 : v.total() - leftAlone;
          ChunkSelection dealt = tasks == null ? new ChunkSelection() : tasks.takeFresh(run.task, ChunkTasks.FOR_GENERATE);
          ServerPlayer p = server.getPlayerList().getPlayer(run.player);
-         if (p != null && ServerPlayNetworking.canSend(p, AtlasNet.GenerateProgress.TYPE)) {
-            ServerPlayNetworking.send(p, new AtlasNet.GenerateProgress(e.getKey(), state.ordinal(), done, total, leftAlone, v == null ? -1 : v.secondsLeft(), dealt));
+         if (p != null && Peers.canSend(p, AtlasNet.GenerateProgress.TYPE)) {
+            ServerNet.send(p, new AtlasNet.GenerateProgress(e.getKey(), state.ordinal(), done, total, leftAlone, v == null ? -1 : v.secondsLeft(), dealt));
          }
 
          return state.ended();

@@ -6,7 +6,7 @@ loaders.
 ## Layout
 
 ```
-core/                 the engine: reads, draws and edits saved worlds. Plain Java 21, no game or loader types.
+core/                 the engine: reads, draws and edits saved worlds. Plain Java 17, no game or loader types.
   src/main/java         dev.chunkatlas.engine (region files, NBT, chunk reading, tiles, rules, copy/paste, ...)
   src/main/resources    colours.txt, legacy-ids.txt (block colours, pre-1.13 numeric ids)
   src/test/java         the engine's tests
@@ -34,8 +34,10 @@ Each mod jar carries core's classes and resources inside it, so players install 
 
 ## Rules
 
-- **core stays pure.** No Minecraft, Fabric, Forge or library types, only the JDK, compiled with `--release 21`, so
-  any build on Java 21 or newer can use it. It reads every chunk layout the game has used: the pre-1.13 one with
+- **core stays pure.** No Minecraft, Fabric, Forge or library types, only the JDK, compiled with `--release 17`, so
+  any build on Java 17 or newer can use it (no pattern switches, `Math.clamp`, virtual threads or other Java 21 APIs; the shared
+  `src/` and `server/` follow the same rule, so 1.20.1 packs on Java 17 can run them). `engine/Clamp` and `Background.start`
+  stand in for `Math.clamp` and virtual threads. It reads every chunk layout the game has used: the pre-1.13 one with
   numeric block ids (translated to names at the edge by `BlockColours.legacyName` and `RuleIds.legacyBiome`), 1.13
   to 1.17 with a `Level` tag, and the current one. Keep those paths and their tests (`LegacyChunkTest` and others).
 - **Game-touching code goes through small adapter classes**, so a version folder can swap the adapter rather than
@@ -59,7 +61,8 @@ string work on ids (namespace, path, validity) is `engine/IdText` in core.
 | `Reg` | blocks and items by id (`blockId`, `block`, `blockName`, `blockIds`, `itemId`, `itemReady`) and a world registry's ids (`ids`) |
 | `Pos`, `Heights` | chunk position x/z and packing; a level's lowest and highest (inclusive) block y |
 | `Version` | the running game's data version, name and id |
-| `Net` | the message types (`type("edit")`) and their registration (`c2s`, `s2c`) |
+| `Msg`, `Net` | the message interface, its channel type (`type("edit")`), the plain byte codec (`codec`) and registration (`c2s`, `s2c`); 1.21.1 and 26.3 wrap the game's payload types, 1.20.1 sends plain byte buffers |
+| `ServerNet` (server add-on) | receiving, sending and `canSend` for the messages on the server |
 | `Tickets` | chunks in memory and their ticket levels, the tickets that load chunks and their kind, force-loading, a loading ticket of our own for generating, whether a chunk is busy (loaded, loading or unloading), and running the chunk map's unloading while the game is paused |
 | `ChunkIo` | a chunk's document, entities and points of interest read and written through the game's own storage while it runs, flushing the disk writer, and whether a saved chunk is fully generated |
 | `Perms` (server add-on) | whether a command source or player is an admin |
@@ -70,7 +73,9 @@ string work on ids (namespace, path, validity) is `engine/IdText` in core.
 | `Keys`, `Input` (client) | keys held, modifier sets, key names, Enter/Esc, the keypad's + and − (`PAD_PLUS`, `PAD_MINUS`), key mapping registration; input handed to a game widget (edit box, button) |
 | `Seeds` (client) | the seed map's world generation: whether the version has one (`available`), and opening a `SeedSampler` for a running game's dimension (`open`), a typed seed (`forSeed`) or the Create New World settings (`preview`); why a dimension can't be followed (`unsupported`) |
 | `BlockLooks` (client) | the texture on top of a block's model, its tint index and whether it's see-through (`top`), which biome colour a tint asks for or the fixed colour it gives (`tint`, worked out on a small stand-in world class, never a reflection proxy), a resource-pack picture as ARGB (`picture`), map colours, biome colours by `Look.TINT_*` kind (1.21.1 has no dry foliage: foliage), the game's own biomes without a world (`vanilla`) |
-| `MobLook` (client) | an entity's type id (`id`) and type by id (`type`), the texture of a mob's variant (`variant`), the cold cow, which mobs are marked neutral; `fix` turns an entry of the shared face table (written for 26.3's models, keyed by entity id) into this version's file names and layout |
+| `DimensionLook` (client) | the colours a dimension type and its biomes give air, light and deep water at noon in clear weather (`dimension`, `biome`; 26.3 from environment attributes, older ones from biomes and the dimension's special effects), whether the sky is the dimension's own, the sea's height where the client knows it |
+| `MobLook` (client) | an entity's type id (`id`) and type by id (`type`), and which mobs are neutral, villagers or tamed |
+| `MobShape` (client) | what the game would draw for a mob, kept as a list instead of drawn: the texture it has now (`texture`), and the textures, its model's parts and all its shapes (`read`), for `gui/MobPicture`; the ender dragon is the dragon head block |
 | `Skin` (client) | a player's skin by id, by entity, or your own, for `Gfx.face` |
 | `Hooks` (client) | HUD elements drawn under chat or the crosshair (`hud`), level changes, client commands (built on plain Brigadier for any source type), chat and game messages, widgets added to the game's screens, the icon button with a GUI sprite, chunks loading on the server |
 | `Texts` (client) | hover text and click commands on a chat style, action-bar lines, search-box hints |
@@ -81,11 +86,13 @@ text drawn in a layer sits above that layer's fills, and `Gfx.layer()` starts a 
 last. Each version's `Gfx` keeps those rules (the 1.21.1 copy does it with depth: each layer and the text in it sit a
 little higher, and tooltips are kept until the frame ends).
 
-The server add-on compiles the mod's non-client adapters (`Ids`, `Reg`, `Pos`, `Heights`, `Net`, `Version`, `Tickets`,
-`ChunkIo`, `Players`) along
+The server add-on compiles the mod's non-client adapters (`Ids`, `Reg`, `Pos`, `Heights`, `Net`, `Msg`, `Version`, `Tickets`,
+`ChunkIo`, `Players`, and the add-on's own `Perms`, `ServerNet`) along
 with the shared `engine/` and `net/` files; the list is in `versions/<mc>/server/build.gradle`. The 1.21.1 copies are
-a first, unchecked version (they compile; nothing has run on 1.21.1 yet). Shared code must stay on Java 21 syntax:
-the 1.21.1 build compiles it at `--release 21`.
+a first, unchecked version (they compile; nothing has run on 1.21.1 yet). Shared code must stay on Java 17 syntax:
+the 1.20.1 build compiles it at `--release 17`. The 1.20.1 copies have run in the dev game (map, minimap, waypoints, editor);
+1.20.1 has no GUI sprites (`Gfx.sprite` draws the mod's pictures whole and cuts the game's button from widgets.png) and no
+SeedSampler (the seed map is off there).
 
 ## Seed map
 

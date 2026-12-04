@@ -224,12 +224,10 @@ class ChunkLiftTest {
       Map<String, Object> root = chunk();
       ChunkLift.lift(root, "region", 5, "minecraft:overworld");
       List<Object> kept = Nbt.list(root, "block_entities");
-
       assertEquals(1, kept.size());
       assertEquals(-45, ((Map<?, ?>)kept.get(0)).get("y"));
       assertEquals(53, ((Map<?, ?>)kept.get(0)).get("x"));
       assertEquals(-35, ((Map<?, ?>)Nbt.list(root, "fluid_ticks").get(0)).get("y"));
-
       assertTrue(Nbt.map(Nbt.map(root, "structures"), "starts").isEmpty());
    }
 
@@ -263,7 +261,6 @@ class ChunkLiftTest {
       poi.put("Sections", sections);
       ChunkLift.lift(poi, "poi", 12, "minecraft:overworld");
       Map<String, Object> after = Nbt.map(poi, "Sections");
-
       assertFalse(after.containsKey("3"));
       int[] pos = (int[])((Map<?, ?>)Nbt.list(after.get("4"), "Records").get(0)).get("pos");
       assertArrayEquals(new int[]{50, 72, -28}, pos);

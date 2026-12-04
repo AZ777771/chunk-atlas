@@ -110,6 +110,30 @@ public final class RegionFile implements Closeable {
       return regionFile.resolveSibling("c." + cx + "." + cz + ".mcc");
    }
 
+   int mark(int index) {
+      if (!this.header.present(index)) {
+         return 0;
+      }
+
+      long at = this.header.sector(index) * 4096L;
+      int room = this.header.sectors(index) * 4096;
+      ByteBuffer head = ByteBuffer.allocate(5);
+      ByteBuffer last = ByteBuffer.allocate(4);
+      int length = 0;
+      try {
+         if (this.readFully(head, at) == 5) {
+            length = head.getInt(0);
+            if (length >= 5 && length <= room - 4 && (head.get(4) & 128) == 0) {
+               this.readFully(last, at + length);
+            }
+         }
+      } catch (IOException ignored) {
+      }
+
+      long h = WorldMap.mix(WorldMap.mix(this.header.locations[index], this.header.timestamps[index]), (long)length << 32 | last.getInt(0) & 0xFFFFFFFFL);
+      return (int)h | 1;
+   }
+
    public RegionFile.Chunk chunk(int index) {
       try {
          if (!this.header.present(index)) {

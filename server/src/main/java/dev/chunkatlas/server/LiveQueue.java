@@ -31,14 +31,11 @@ import net.minecraft.server.level.ServerPlayer;
 
 final class LiveQueue {
    private static final int LOOK_PER_CHANGE = 8;
-
    private static final int PAUSE = 40;
 
    private static final LiveWork work = new LiveWork();
-
    private static final Map<Long, Map<Long, CompoundTag[]>> ready = new ConcurrentHashMap<>();
    private static final Set<Long> unpacking = ConcurrentHashMap.newKeySet();
-
    private static final Set<Long> finishedUnsaved = new HashSet<>();
    private static boolean unsaved;
    private static boolean toldSaveFailed;
@@ -285,7 +282,6 @@ final class LiveQueue {
                int cz = ServerEdit.spotZ(s);
                Optional<CompoundTag> chunk = LiveEdits.readChunk(level, cx, cz).join();
                Optional<CompoundTag> ents = LiveEdits.readEntities(level, cx, cz).exceptionally(e -> Optional.empty()).join();
-
                if (chunk.isEmpty() || mobsOnly && ents.isEmpty()) {
                   continue;
                }
@@ -337,7 +333,6 @@ final class LiveQueue {
       List<Byte> actions = new ArrayList<>();
       try {
          server.submit(() -> level.save(null, false, false)).join();
-
          ChunkSelection placed = new ChunkSelection();
          Set<Long> wanted = new HashSet<>();
          for (ClipArchive.Entry e : archive.entries()) {
@@ -354,7 +349,6 @@ final class LiveQueue {
          }
 
          tags = unpack(archive, req.dx(), req.dz(), req.blend(), req.dimension(), wanted);
-
          if (req.blend() > 0) {
             for (long s : spots(limit.ring(placed, req.blend()))) {
                if (LiveEdits.readChunk(level, ServerEdit.spotX(s), ServerEdit.spotZ(s)).join().isPresent()) {

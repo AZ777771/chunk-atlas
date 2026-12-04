@@ -36,7 +36,6 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
     implementation project(':core')
-
     testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
 }
@@ -62,11 +61,14 @@ java {
 tasks.withType(JavaCompile).configureEach {
     options.release = Integer.parseInt(java_version)
     options.encoding = 'UTF-8'
-
     options.compilerArgs += ['-Xmaxerrs', '10000']
 }
 
 def core = project(':core')
+
+dependencies {
+    testImplementation core.sourceSets.test.output
+}
 
 jar {
     from(core.sourceSets.main.output)
@@ -94,7 +96,6 @@ loom {
         configureEach {
             runDir "../../run"
         }
-
         atlasClient {
             client()
             name "Atlas client"

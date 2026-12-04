@@ -56,7 +56,6 @@ class ChunkLoadsTest {
       assertEquals(ChunkLoads.ENTITY_TICKING, ChunkLoads.level(31, 31));
       assertEquals(ChunkLoads.BLOCK_TICKING, ChunkLoads.level(31, 32));
       assertEquals(ChunkLoads.BLOCK_TICKING, ChunkLoads.level(32, 30));
-
       assertEquals(ChunkLoads.BORDER, ChunkLoads.level(31, 60));
       assertEquals(ChunkLoads.BORDER, ChunkLoads.level(33, 31));
       assertEquals(ChunkLoads.LOADING, ChunkLoads.level(34, 31));
@@ -67,7 +66,6 @@ class ChunkLoadsTest {
       ChunkLoads.Snapshot s = ChunkLoads.build("minecraft:overworld", raw(new int[][]{{0, 0, 31, ChunkLoads.FORCED}, {4, 0, 31, ChunkLoads.PLAYER}}, 31), Integer.MAX_VALUE);
       assertEquals(ChunkLoads.FORCED, s.reason(s.find(0, 0)));
       assertEquals(ChunkLoads.FORCED, s.reason(s.find(-3, 2)));
-
       assertEquals(ChunkLoads.FORCED, s.reason(s.find(2, 0)));
       assertEquals(ChunkLoads.PLAYER, s.reason(s.find(3, 0)));
       assertEquals(ChunkLoads.PLAYER, s.reason(s.find(14, 0)));

@@ -35,15 +35,15 @@ final class AskScreen extends AtlasScreen {
    protected void init() {
       int left = (this.width - W) / 2;
       int y = this.height / 2 - 18;
-      this.box = new EditBox(this.font, left, y, W, 20, this.title);
+      this.box = new TextBox(this.font, left, y, W, 20, this.title);
       this.box.setMaxLength(64);
       this.box.setValue(this.current);
       this.box.setResponder(text -> this.refresh());
       this.addRenderableWidget(this.box);
       int bw = (W - 8) / 2;
       y += this.note == null ? 30 : 44;
-      this.addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), b -> this.onClose()).bounds(left, y, bw, 20).build());
-      this.ok = this.addRenderableWidget(Button.builder(Component.translatable("gui.ok"), b -> this.accept()).bounds(left + bw + 8, y, bw, 20).build());
+      this.addRenderableWidget(new TextButton(Component.translatable("gui.cancel"), left, y, bw, 20, b -> this.onClose()));
+      this.ok = this.addRenderableWidget(new TextButton(Component.translatable("gui.ok"), left + bw + 8, y, bw, 20, b -> this.accept()));
       this.setInitialFocus(this.box);
       this.refresh();
    }
@@ -79,7 +79,7 @@ final class AskScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return false;
+      return Ui.pausesWithMap();
    }
 
    @Override

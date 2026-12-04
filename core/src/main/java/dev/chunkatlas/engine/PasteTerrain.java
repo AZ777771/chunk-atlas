@@ -7,13 +7,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 public final class PasteTerrain {
    public static final long MAX_PIXELS = 4L << 20;
-
    public static final int MAX_PICTURE_CHUNKS = 40_000;
    private static final int GROUND_CHUNKS = 256;
 
@@ -33,7 +33,9 @@ public final class PasteTerrain {
    public record Lift(int dy, int pasted, int land, int min, int max) {
    }
 
-   public static PasteTerrain.Picture picture(WorldLayout.Dimension dimension, ChunkSelection chunks, BlockColours colours, int style, BooleanSupplier cancelled) {
+   private static final int REGIONS = 9;
+
+   public static PasteTerrain.Picture picture(WorldLayout.Dimension dimension, ChunkSelection chunks, BlockColours colours, Style style, int look, BooleanSupplier cancelled) {
       if (chunks.size() > MAX_PICTURE_CHUNKS) {
          return null;
       }
@@ -44,64 +46,49 @@ public final class PasteTerrain {
          step *= 2;
       }
 
-      style = style & ~TileRenderer.SLICE | TileRenderer.DETAILED;
-      ChunkDecoder decoder = decoder(colours, style);
+      Style flat = LandPictures.style(style, look).flat();
+      LandPictures pictures = new LandPictures(colours);
+      LookColours air = pictures.air(dimension.id(), flat);
+      Map<Long, SavedLand.Region> read = new LinkedHashMap<>(16, 0.75F, true) {
+         @Override
+         protected boolean removeEldestEntry(Map.Entry<Long, SavedLand.Region> eldest) {
+            return this.size() > REGIONS;
+         }
+      };
       Map<Long, int[]> out = new HashMap<>();
       for (long region : chunks.regions()) {
          int rx = (int)(region >> 32);
          int rz = (int)region;
-         long[] bits = chunks.bits(rx, rz);
-         Path file = dimension.region().resolve(RegionFile.name(rx, rz));
-         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+         if (!Files.isRegularFile(dimension.region().resolve(RegionFile.name(rx, rz)), LinkOption.NOFOLLOW_LINKS)) {
             continue;
          }
 
-         Surface surface = new Surface(512);
-         boolean[] drawn = new boolean[1024];
-         try (RegionFile f = RegionFile.open(file)) {
-            for (int i = 0; i < 1024; i++) {
-               if ((bits[i >> 6] & 1L << (i & 63)) == 0L || !f.header().present(i)) {
-                  continue;
-               }
-
-               if (cancelled.getAsBoolean()) {
-                  return null;
-               }
-
-               Map<String, Object> root = read(f, i, decoder);
-               if (root == null) {
-                  continue;
-               }
-
-               int ox = (i & 31) * 16;
-               int oz = (i >> 5) * 16;
-               for (int z = 0; z < 16; z++) {
-                  int row = (oz + z) * 512 + ox;
-                  for (int x = 0; x < 16; x++) {
-                     int at = z * 16 + x;
-                     surface.top[row + x] = decoder.top[at];
-                     surface.cover[row + x] = decoder.cover[at];
-                     surface.height[row + x] = (short)decoder.height[at];
-                     surface.depth[row + x] = (byte)decoder.water[at];
-                     surface.biome[row + x] = decoder.biome[at];
-                     surface.light[row + x] = decoder.light[at];
+         LandPictures.Picture p = pictures.paint((around, to) -> {
+            for (int z = around[1] >> 9; z <= around[1] + around[3] - 1 >> 9; z++) {
+               for (int x = around[0] >> 9; x <= around[0] + around[2] - 1 >> 9; x++) {
+                  SavedLand.Region r = chunks(dimension, chunks, x, z, colours, read, cancelled);
+                  if (cancelled.getAsBoolean()) {
+                     return false;
+                  } else if (r != null) {
+                     r.put(to, x * 512, z * 512);
                   }
                }
-
-               drawn[i] = true;
             }
-         } catch (IOException | RuntimeException e) {
-            continue;
+
+            return true;
+         }, rx * 512, rz * 512, 512, 1, flat, look, air);
+         if (p == null) {
+            return null;
          }
 
-         int[] shaded = Shader.shade(surface, 0, TileRenderer.options(style, 1, colours), new int[512 * 512]);
+         int[] painted = p.argb();
          int side = 512 / step;
          int[] px = new int[side * side];
          for (int z = 0; z < side; z++) {
             for (int x = 0; x < side; x++) {
                int bx = x * step;
                int bz = z * step;
-               px[z * side + x] = drawn[(bz >> 4) * 32 + (bx >> 4)] ? shaded[bz * 512 + bx] : 0;
+               px[z * side + x] = painted[bz * 512 + bx];
             }
          }
 
@@ -111,13 +98,34 @@ public final class PasteTerrain {
       return cancelled.getAsBoolean() ? null : new PasteTerrain.Picture(step, out);
    }
 
+   private static SavedLand.Region chunks(
+      WorldLayout.Dimension dimension, ChunkSelection chunks, int rx, int rz, BlockColours colours, Map<Long, SavedLand.Region> read, BooleanSupplier cancelled
+   ) {
+      long key = WorldLayout.key(rx, rz);
+      long[] bits = chunks.bits(rx, rz);
+      Path file = dimension.region().resolve(RegionFile.name(rx, rz));
+      if (bits == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+         return null;
+      }
+
+      SavedLand.Region r = read.get(key);
+      if (r == null) {
+         r = SavedLand.read(new WorldLayout.RegionInfo(rx, rz, file, 0L, 0L, false), colours, Integer.MIN_VALUE, 0, bits, cancelled);
+         if (r != null) {
+            read.put(key, r);
+         }
+      }
+
+      return r;
+   }
+
    private static final int GROUND_ABOVE_BOTTOM = 16;
 
    public static PasteTerrain.Lift lift(
       WorldLayout.Dimension source, ChunkSelection chunks, WorldLayout.Dimension dest, BlendRing.Saved saved, int dx, int dz, int blend,
       PasteTerrain.SeedGround seed, BlockColours colours, BooleanSupplier cancelled
    ) {
-      ChunkDecoder decoder = decoder(colours, TileRenderer.DETAILED);
+      ChunkDecoder decoder = new ChunkDecoder(colours);
       List<int[]> edge = new ArrayList<>();
       List<int[]> inside = new ArrayList<>();
       chunks.forEach((x, z) -> {
@@ -180,10 +188,8 @@ public final class PasteTerrain {
 
       int p = pasted.median();
       int l = land.median();
-
       int minY = land.minY != Integer.MAX_VALUE ? land.minY : pasted.minY;
       int maxY = land.maxY != Integer.MIN_VALUE ? land.maxY : pasted.maxY;
-
       int lo = minY == Integer.MAX_VALUE ? Integer.MIN_VALUE / 2 : minY + GROUND_ABOVE_BOTTOM - p;
       int hi = maxY == Integer.MIN_VALUE ? Integer.MAX_VALUE / 2 : maxY - pasted.top;
       int dy = l - p;
@@ -196,14 +202,6 @@ public final class PasteTerrain {
       return new PasteTerrain.Lift(dy, p, l, lo, hi);
    }
 
-   private static ChunkDecoder decoder(BlockColours colours, int style) {
-      ChunkDecoder decoder = new ChunkDecoder(colours);
-      decoder.detailed = true;
-      decoder.night = (style & TileRenderer.NIGHT) != 0;
-      decoder.biomes = (style & TileRenderer.BIOMES) != 0;
-      return decoder;
-   }
-
    private static Map<String, Object> read(RegionFile f, int i, ChunkDecoder decoder) {
       try {
          RegionFile.Chunk chunk = f.chunk(i);
@@ -211,7 +209,7 @@ public final class PasteTerrain {
             return null;
          }
 
-         Map<String, Object> root = Nbt.read(chunk.data(), decoder.night ? ChunkDecoder.SKIP_BUT_BIOMES_AND_LIGHT : ChunkDecoder.SKIP_BUT_BIOMES, ChunkDecoder.COUNT);
+         Map<String, Object> root = Nbt.read(chunk.data(), ChunkDecoder.SKIP_BUT_BIOMES, ChunkDecoder.COUNT);
          return decoder.decode(root, ChunkDecoder.facts(root)) ? root : null;
       } catch (IOException | RuntimeException e) {
          return null;
@@ -286,7 +284,8 @@ public final class PasteTerrain {
             return;
          }
 
-         if (Nbt.list(root, "sections") instanceof List<?> sections) {
+         List<?> sections = Nbt.list(root, "sections");
+         if (sections != null) {
             for (Object s : sections) {
                long y = Nbt.number(s, "Y", Long.MIN_VALUE);
                if (y != Long.MIN_VALUE && Nbt.has(s, "block_states")) {

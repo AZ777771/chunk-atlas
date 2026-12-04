@@ -462,6 +462,8 @@ public final class ChunkEdits {
             m.world = worldReal.toString();
             m.dimension = plan.dimension();
             m.label = plan.label();
+            m.fields = plan.copy() != null && plan.copy().fields();
+            m.fieldsKnown = true;
             m.kind = plan.kind().name();
             m.chunks = plan.chunks();
             m.created = System.currentTimeMillis();
@@ -1061,7 +1063,6 @@ public final class ChunkEdits {
             Path worldReal = world.toRealPath();
             Path root = backups(home, worldReal);
             long direct = lastDirect(root);
-
             found = newest(root, worldReal, Set.of(APPLIED)).map(l -> edit(l.manifest)).filter(e -> e.createdMillis() > direct);
          } catch (IOException | RuntimeException e) {
             return Optional.empty();
@@ -1082,7 +1083,7 @@ public final class ChunkEdits {
          }
       }
 
-      return new ChunkEdits.Edit(m.id, ChunkEdits.Kind.valueOf(m.kind), m.dimension, m.label, m.chunks, m.created, bytes);
+      return new ChunkEdits.Edit(m.id, ChunkEdits.Kind.valueOf(m.kind), m.dimension, m.label, m.chunks, m.created, bytes, m.fields, m.fieldsKnown);
    }
 
    public static ChunkEdits.Result undo(Path world, ChunkEdits.Context ctx) {
@@ -1401,6 +1402,7 @@ public final class ChunkEdits {
       sb.append("dimension=").append(enc(m.dimension)).append('\n');
       sb.append("label=").append(enc(m.label)).append('\n');
       sb.append("kind=").append(m.kind).append('\n');
+      sb.append("fields=").append(m.fields ? 1 : 0).append('\n');
       sb.append("chunks=").append(m.chunks).append('\n');
       sb.append("created=").append(m.created).append('\n');
       sb.append("stamp=").append(m.stamp).append('\n');
@@ -1523,6 +1525,10 @@ public final class ChunkEdits {
                      break;
                   case "kind":
                      m.kind = value;
+                     break;
+                  case "fields":
+                     m.fields = value.equals("1");
+                     m.fieldsKnown = true;
                      break;
                   case "chunks":
                      m.chunks = Integer.parseInt(value);
@@ -1696,7 +1702,7 @@ public final class ChunkEdits {
       }
    }
 
-   public record Edit(String id, ChunkEdits.Kind kind, String dimension, String label, int chunks, long createdMillis, long copyBytes) {
+   public record Edit(String id, ChunkEdits.Kind kind, String dimension, String label, int chunks, long createdMillis, long copyBytes, boolean fields, boolean fieldsKnown) {
    }
 
    static final class Entry {
@@ -1709,10 +1715,8 @@ public final class ChunkEdits {
       long sizeAfter;
       final List<String> external = new ArrayList<>();
       final List<Long> externalSizes = new ArrayList<>();
-
       int[] written = new int[0];
       boolean created;
-
       ChunkCopy.Incoming incoming;
       ChunkCopy.Details details;
    }
@@ -1730,9 +1734,7 @@ public final class ChunkEdits {
    public enum Kind {
       DELETE,
       KEEP_ONLY,
-
       DELETE_MOBS,
-
       COPY;
    }
 
@@ -1745,6 +1747,8 @@ public final class ChunkEdits {
       String dimension = "";
       String label = "";
       String kind;
+      boolean fields;
+      boolean fieldsKnown;
       int chunks;
       long created;
       long stamp;
@@ -1774,9 +1778,7 @@ public final class ChunkEdits {
       int unreadable,
       int away,
       List<ChunkEdits.FilePlan> files,
-
       boolean mobsInsideChunks,
-
       ChunkCopy.Details copy
    ) {
       public Plan(

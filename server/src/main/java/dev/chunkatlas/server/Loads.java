@@ -4,6 +4,7 @@ import dev.chunkatlas.engine.Background;
 import dev.chunkatlas.engine.ChunkLoads;
 import dev.chunkatlas.net.AtlasNet;
 import dev.chunkatlas.net.ServerLoads;
+import dev.chunkatlas.port.ServerNet;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,7 +12,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -19,9 +19,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 final class Loads {
    private static final long EVERY = 450L;
-
    private static final int MOST = 16384;
-
    private static final int MOST_FORCED = 256;
    private static final ExecutorService WORK = Executors.newSingleThreadExecutor(Background.named("Chunk Atlas server loaded chunks"));
    private static final Map<String, Dim> dims = new HashMap<>();
@@ -106,8 +104,8 @@ final class Loads {
    }
 
    private static void send(ServerPlayer player, int id, ChunkLoads.Snapshot s) {
-      if (ServerPlayNetworking.canSend(player, AtlasNet.LoadsReply.TYPE)) {
-         ServerPlayNetworking.send(player, new AtlasNet.LoadsReply(id, s));
+      if (Peers.canSend(player, AtlasNet.LoadsReply.TYPE)) {
+         ServerNet.send(player, new AtlasNet.LoadsReply(id, s));
       }
    }
 

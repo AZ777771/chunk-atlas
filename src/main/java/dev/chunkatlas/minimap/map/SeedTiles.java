@@ -3,9 +3,10 @@ package dev.chunkatlas.minimap.map;
 import dev.chunkatlas.ChunkAtlas;
 import dev.chunkatlas.GameColours;
 import dev.chunkatlas.LiveMap;
+import dev.chunkatlas.MapStyles;
 import dev.chunkatlas.engine.Background;
 import dev.chunkatlas.engine.SeedMapSettings;
-import dev.chunkatlas.engine.Shader;
+import dev.chunkatlas.engine.Style;
 import dev.chunkatlas.engine.TileRenderer;
 import dev.chunkatlas.minimap.Config;
 import dev.chunkatlas.port.Ids;
@@ -27,30 +28,22 @@ import net.minecraft.client.server.IntegratedServer;
 public final class SeedTiles {
    private static final int COARSE = 32;
    private static final int FINE = 128;
-
    private static final int KEEP_PIXELS = 1 << 22;
-
    private static final int TAKE = 4;
-
    private static final int CAVE_STEP = 16;
-
    private static final int RECHECK_TICKS = 40;
 
    private Run run;
-
    private String source;
    private boolean failed;
    private int ticks;
    private int triedAt = -RECHECK_TICKS;
-
    private Long typed;
    private Path typedFor;
    private int typedAt = -RECHECK_TICKS;
-
    private final LinkedHashMap<Long, Picture> pictures = new LinkedHashMap<>(64, 0.75F, true);
    private long held;
    private int version;
-
    private int rx0;
    private int rz0;
    private int rw;
@@ -59,6 +52,7 @@ public final class SeedTiles {
    private boolean[] looked = new boolean[0];
    private int caveY = SeedSampler.NO_CAVE;
    private int look;
+   private Style style;
    private int fine = FINE;
    private int drawn;
    private List<Job> lastJobs = List.of();
@@ -83,7 +77,7 @@ public final class SeedTiles {
    public void tick(Minecraft mc) {
       this.ticks++;
       Config cfg = Config.get();
-      String want = cfg.enabled && cfg.seedMap && mc.level != null && mc.player != null ? this.source(mc) : null;
+      String want = cfg.enabled && cfg.seedMap && cfg.seedMapAgreed && mc.level != null && mc.player != null ? this.source(mc) : null;
       if (!Objects.equals(want, this.source)) {
          this.close();
          this.source = want;
@@ -176,7 +170,7 @@ public final class SeedTiles {
 
    private int score(Picture p) {
       Job j = p.job();
-      return ((j.caveY() == SeedSampler.NO_CAVE) == (this.caveY == SeedSampler.NO_CAVE) ? 4 : 0) + (j.caveY() == this.caveY && j.look() == this.look ? 2 : 0)
+      return ((j.caveY() == SeedSampler.NO_CAVE) == (this.caveY == SeedSampler.NO_CAVE) ? 4 : 0) + (j.caveY() == this.caveY && j.look() == this.look && j.style() == this.style ? 2 : 0)
          + (j.n() >= this.fine ? 1 : 0);
    }
 
@@ -192,9 +186,9 @@ public final class SeedTiles {
       }
 
       boolean cave = layer != Tile.SURFACE;
-      this.caveY = cave ? Math.floorDiv(layer, CAVE_STEP) * CAVE_STEP : SeedSampler.NO_CAVE;
-
-      this.look = (bits & TileRenderer.DETAILED) == 0 ? 0 : cave ? bits & (TileRenderer.DETAILED | TileRenderer.NIGHT) : bits & ~TileRenderer.CONTOURS;
+      this.caveY = cave ? dev.chunkatlas.engine.CaveRule.view(Math.floorDiv(layer, CAVE_STEP) * CAVE_STEP, dev.chunkatlas.engine.CaveRule.roof(this.run.world.dimension(), false)) : SeedSampler.NO_CAVE;
+      this.style = MapStyles.flat();
+      this.look = cave ? bits & (TileRenderer.NIGHT | TileRenderer.HEIGHT_TINT | TileRenderer.SHADE_STRONG | TileRenderer.SHADE_MEDIUM | TileRenderer.SHADE_OFF) : bits & ~TileRenderer.CONTOURS;
       this.rx0 = c0x >> 5;
       this.rz0 = c0z >> 5;
       this.rw = (c1x >> 5) - this.rx0 + 1;
@@ -263,15 +257,15 @@ public final class SeedTiles {
       List<Job> jobs = new ArrayList<>();
       for (int i : wanted) {
          if (this.area[i] == null) {
-            jobs.add(new Job(this.rx0 + i % this.rw, this.rz0 + i / this.rw, COARSE, this.caveY, this.look));
+            jobs.add(new Job(this.rx0 + i % this.rw, this.rz0 + i / this.rw, COARSE, this.caveY, this.look, this.style));
          }
       }
 
       for (int i : wanted) {
          Picture p = this.area[i];
-         boolean fits = p != null && p.job().caveY() == this.caveY && p.job().look() == this.look && p.job().n() >= this.fine;
+         boolean fits = p != null && p.job().caveY() == this.caveY && p.job().look() == this.look && p.job().style() == this.style && p.job().n() >= this.fine;
          if (!fits && (p != null || this.fine > COARSE)) {
-            jobs.add(new Job(this.rx0 + i % this.rw, this.rz0 + i / this.rw, this.fine, this.caveY, this.look));
+            jobs.add(new Job(this.rx0 + i % this.rw, this.rz0 + i / this.rw, this.fine, this.caveY, this.look, this.style));
          }
       }
 
@@ -294,14 +288,14 @@ public final class SeedTiles {
       Run r = this.run;
       return (r == null ? "seed map off" : "seed map: " + r.made + " pictures in " + r.busyNanos / 1000000L + " ms of background work on " + r.threads + " threads")
          + ", " + this.pictures.size() + " held, last frame drew " + shown + " seed tiles (" + this.drawn + " pixels), cave y "
-         + (this.caveY == SeedSampler.NO_CAVE ? "none" : this.caveY) + ", look " + this.look;
+         + (this.caveY == SeedSampler.NO_CAVE ? "none" : dev.chunkatlas.engine.CaveRule.viewY(this.caveY)) + ", look " + this.look;
    }
 
    private static long key(int rx, int rz) {
       return (long)rx << 32 | rz & 0xFFFFFFFFL;
    }
 
-   private record Job(int rx, int rz, int n, int caveY, int look) {
+   private record Job(int rx, int rz, int n, int caveY, int look, Style style) {
    }
 
    private record Picture(Job job, int[] argb) {
@@ -401,7 +395,7 @@ public final class SeedTiles {
             try {
                SeedSampler.Terrain t = this.world.terrain(job.rx(), job.rz(), job.n(), job.caveY(), true, () -> this.closed || !this.stillWanted(job));
                if (t != null) {
-                  Picture p = new Picture(job, shade(t, job.look()));
+                  Picture p = new Picture(job, t.pixels(job.style(), job.look(), this.world.dimension()));
                   synchronized (this.lock) {
                      this.done.put(job, p);
                   }
@@ -420,19 +414,6 @@ public final class SeedTiles {
                this.busyNanos += System.nanoTime() - start;
             }
          }
-      }
-
-      private static int[] shade(SeedSampler.Terrain t, int look) {
-         int[] argb = t.pixels(look, GameColours.get());
-         if ((look & TileRenderer.NIGHT) != 0) {
-            for (int i = 0; i < argb.length; i++) {
-               if (argb[i] != 0) {
-                  argb[i] = 0xFF000000 | Shader.night(argb[i], 0);
-               }
-            }
-         }
-
-         return argb;
       }
    }
 }

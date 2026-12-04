@@ -1,26 +1,19 @@
 package dev.chunkatlas.minimap.map;
 
+import dev.chunkatlas.engine.Surface;
+
 public final class Tile {
    public static final int SURFACE = Integer.MIN_VALUE;
 
    public final int cx;
    public final int cz;
-
-   final int[] base = new int[256];
-   final short[] height = new short[256];
-
-   final byte[] depth = new byte[256];
-
    final byte[] spawn = new byte[256];
-
-   final int[] top = new int[256];
-   final int[] cover = new int[256];
-   final short[] topHeight = new short[256];
-   final byte[] topDepth = new byte[256];
-   final short[] biome = new short[256];
-   final byte[] topLight = new byte[256];
-
+   Surface columns;
+   long like;
+   Surface likeOf;
+   boolean painted;
    public final int[] pixels = new int[256];
+   int[] water;
    int layer = SURFACE;
    long scanned;
 
@@ -29,16 +22,12 @@ public final class Tile {
       this.cz = cz;
    }
 
+   public int[] water() {
+      return this.water;
+   }
+
    public byte spawn(int i) {
       return this.spawn[i];
-   }
-
-   public boolean seen(int i) {
-      return this.base[i] != 0;
-   }
-
-   public int height(int i) {
-      return this.height[i];
    }
 
    public static long key(int cx, int cz) {

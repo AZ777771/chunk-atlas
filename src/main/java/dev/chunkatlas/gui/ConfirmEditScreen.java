@@ -1,6 +1,7 @@
 package dev.chunkatlas.gui;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.chunkatlas.engine.Background;
 import dev.chunkatlas.engine.WorldLock;
 
 import dev.chunkatlas.engine.ChunkCopy;
@@ -27,7 +28,6 @@ final class ConfirmEditScreen extends AtlasScreen {
    private final ChunkEdits.Plan plan;
    private final ChunkEdits.Edit undone;
    private String heading;
-
    private ConfirmEditScreen.Also also;
    private final List<ConfirmEditScreen.Line> lines = new ArrayList<>();
    private final List<Ui.Hit> hits = new ArrayList<>();
@@ -38,13 +38,13 @@ final class ConfirmEditScreen extends AtlasScreen {
    private volatile int total;
 
    private Supplier<ChunkEdits.Plan> replan;
-
    private volatile ChunkEdits.Plan applied;
-
    private boolean backup = dev.chunkatlas.Settings.backups();
-
    private Aside aside;
+   private PasteView.Picture picture;
    private boolean kept;
+   private volatile dev.chunkatlas.Remembered.Snapshot remembering;
+   private volatile boolean keeping;
 
    private ConfirmEditScreen(MapScreen map, Path home, Path world, ChunkEdits.Plan plan, ChunkEdits.Edit undone, int worldVersion, boolean playerInside) {
       super(
@@ -212,6 +212,18 @@ final class ConfirmEditScreen extends AtlasScreen {
       return this.plan != null && this.plan.kind() == ChunkEdits.Kind.COPY;
    }
 
+   private boolean pasting() {
+      return this.plan != null && isPaste(this.plan);
+   }
+
+   private static boolean isPaste(ChunkEdits.Plan p) {
+      return isPaste(p.kind(), p.copy() != null && p.copy().fields());
+   }
+
+   private static boolean isPaste(ChunkEdits.Kind kind, boolean fields) {
+      return kind == ChunkEdits.Kind.COPY && !fields;
+   }
+
    record Also(String heading, String button, Supplier<String> done, String label, String value, String dimension, dev.chunkatlas.engine.ChunkSelection chunks,
       java.util.function.Function<ChunkEdits.Context, Message> write) {
    }
@@ -225,6 +237,11 @@ final class ConfirmEditScreen extends AtlasScreen {
 
    ConfirmEditScreen reading(Aside aside) {
       this.aside = aside;
+      return this;
+   }
+
+   ConfirmEditScreen pasted(PasteView.Picture picture) {
+      this.picture = picture;
       return this;
    }
 
@@ -308,6 +325,18 @@ final class ConfirmEditScreen extends AtlasScreen {
             .orElse(new ChunkEdits.Result(false, ChunkEdits.Refusal.NOT_LOCKED, Message.of("chunkatlas.copy.source_open"), null)));
       }
 
+      dev.chunkatlas.Remembered.Snapshot keeping = now.kind() == ChunkEdits.Kind.DELETE || now.kind() == ChunkEdits.Kind.KEEP_ONLY ? this.remembering : null;
+      if (keeping != null) {
+         this.keeping = true;
+         try {
+            if (!dev.chunkatlas.Remembered.keep(keeping, now, progress, () -> false)) {
+               return new ChunkEdits.Result(false, ChunkEdits.Refusal.FAILED, Message.of("chunkatlas.edit.nothing_changed"), null);
+            }
+         } finally {
+            this.keeping = false;
+         }
+      }
+
       return this.alsoAfter(ctx, ChunkEdits.apply(now, ctx, progress, this.backup));
    }
 
@@ -327,7 +356,7 @@ final class ConfirmEditScreen extends AtlasScreen {
 
       if (this.plan == null) {
          return Ui.plural(
-            this.undone.kind() == ChunkEdits.Kind.COPY
+            (this.undone.fieldsKnown() ? isPaste(this.undone.kind(), this.undone.fields()) : this.undone.kind() == ChunkEdits.Kind.COPY && !Ui.t("chunkatlas.fields.title").equals(this.undone.label()))
                ? "chunkatlas.copy.result.undone"
                : (this.undone.kind() == ChunkEdits.Kind.DELETE_MOBS ? "chunkatlas.result.mobs_put_back" : "chunkatlas.result.put_back"),
             this.undone.chunks(),
@@ -355,11 +384,15 @@ final class ConfirmEditScreen extends AtlasScreen {
    }
 
    void go() {
+      if (this.plan != null && this.remembering == null) {
+         this.remembering = this.map.remembering();
+      }
+
       if (!this.running && this.map.live() != null && this.plan != null) {
          if (this.aside != null && !this.kept) {
             this.running = true;
             this.problem = null;
-            Thread.ofVirtual().start(() -> {
+            Background.start(() -> {
                Message why = this.aside.keep();
                this.mc.execute(() -> {
                   this.running = false;
@@ -392,7 +425,7 @@ final class ConfirmEditScreen extends AtlasScreen {
             Ui.t(
                this.plan == null
                   ? "chunkatlas.leave.undoing"
-                  : (this.copying() ? "chunkatlas.copy.leave" : (this.mobs() ? "chunkatlas.leave.removing_mobs" : "chunkatlas.leave.deleting"))
+                  : (this.pasting() ? "chunkatlas.copy.leave" : this.copying() ? "chunkatlas.leave.changing" : (this.mobs() ? "chunkatlas.leave.removing_mobs" : "chunkatlas.leave.deleting"))
             ),
             this.plan != null && (this.backup || this.copying()),
             this::work,
@@ -461,6 +494,10 @@ final class ConfirmEditScreen extends AtlasScreen {
    }
 
    public void removed() {
+      if (this.picture != null) {
+         this.picture.close();
+      }
+
       if (!this.back && !this.running) {
          this.dropAside();
          this.map.dispose();
@@ -476,7 +513,7 @@ final class ConfirmEditScreen extends AtlasScreen {
    }
 
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    protected void drawBackground(Gfx g, int mouseX, int mouseY, float partial) {
@@ -507,7 +544,7 @@ final class ConfirmEditScreen extends AtlasScreen {
    }
 
    private void thumbnail(Gfx g, int x, int y, int w, int h, dev.chunkatlas.engine.ChunkSelection sel) {
-      Thumbnail.draw(g, this.map, x, y, w, h, sel, this.copying() || this.alone() ? 0x8FB8FF : 0xFF6B6B, true);
+      Thumbnail.draw(g, this.map, x, y, w, h, sel, this.copying() || this.alone() ? MapInk.SELECTED : MapInk.DESELECT, true, this.picture);
    }
 
    private String regionNames() {
@@ -561,8 +598,7 @@ final class ConfirmEditScreen extends AtlasScreen {
       int h = 14 + 12 + 10 + body + (showBackup ? 16 : 0) + trouble.size() * 11 + 10 + 20 + 14;
       int cardX = cx - cardW / 2;
       int y = Math.max(10, (this.height - h) / 2);
-      Glass.panel(g, cardX, y, cardW, h);
-      g.fill(cardX, y, cardX + cardW, y + h, 0x66000000);
+      Glass.card(g, cardX, y, cardW, h);
       y += 14;
       g.centered(this.font, Component.literal(this.heading).withStyle(net.minecraft.ChatFormatting.BOLD), cx, y, Ui.WHITE);
       y += 22;
@@ -618,10 +654,10 @@ final class ConfirmEditScreen extends AtlasScreen {
          int of = this.total;
          int at = Math.min(this.done, of);
          String text = of > 0
-            ? Ui.t(this.plan != null ? "chunkatlas.confirm.progress.deleting" : "chunkatlas.confirm.progress.undoing", Ui.count(at), Ui.count(of))
+            ? Ui.t(this.keeping ? "chunkatlas.confirm.progress.keeping" : this.plan != null ? "chunkatlas.confirm.progress.deleting" : "chunkatlas.confirm.progress.undoing", Ui.count(at), Ui.count(of))
             : Ui.t("chunkatlas.confirm.progress.ready");
          g.text(this.font, text, left, y + 2, Ui.LIGHT_BLUE);
-         g.fill(left, y + 14, right, y + 16, 0xFF262A30);
+         g.fill(left, y + 14, right, y + 16, Glass.SPLIT);
          if (of > 0) {
             g.fill(left, y + 14, left + (int)((long)(right - left) * at / of), y + 16, Ui.LIGHT_BLUE);
          }
@@ -636,8 +672,8 @@ final class ConfirmEditScreen extends AtlasScreen {
          int yw = Math.max(BUTTON_W, this.font.width(yes) + 24);
          int nw = Math.max(80, this.font.width(no) + 24);
          boolean destructive = this.plan != null && !this.copying();
-         Glass.button(g, this.font, this.hits, right - yw, y, yw, 20, yes, destructive ? Glass.DANGER : (this.copying() ? Glass.GO : Glass.ACCENT), mouseX, mouseY, this::go);
-         Glass.button(g, this.font, this.hits, right - yw - 8 - nw, y, nw, 20, no, Ui.WHITE, mouseX, mouseY, this::cancel);
+         Glass.button(g, this.font, this.hits, right - yw, y, yw, Glass.BUTTON_H, yes, destructive ? ButtonKind.DANGER : (this.copying() ? ButtonKind.GO : ButtonKind.MAIN), mouseX, mouseY, this::go);
+         Glass.button(g, this.font, this.hits, right - yw - 8 - nw, y, nw, Glass.BUTTON_H, no, ButtonKind.NORMAL, mouseX, mouseY, this::cancel);
       }
 
       super.draw(g, mouseX, mouseY, partial);

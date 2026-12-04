@@ -12,13 +12,11 @@ public final class ChunkLoads {
    public static final int BLOCK_TICKING = 1;
    public static final int BORDER = 2;
    public static final int LOADING = 3;
-
    public static final int PLAYER = 0;
    public static final int PORTAL = 1;
    public static final int PEARL = 2;
    public static final int FORCED = 3;
    public static final int OTHER = 4;
-
    private static final int[] RANK = {3, 1, 2, 0, 4};
    private static final int[][] AROUND = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
 

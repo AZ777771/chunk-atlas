@@ -6,15 +6,10 @@ import java.util.function.ToIntFunction;
 
 final class PasteFold {
    static final int FULL = 0;
-
    static final int OPTIONS = 1;
-
    static final int EXISTING = 2;
-
    static final int SHORT_LABEL = 3;
-
    static final int NO_LABEL = 4;
-
    static final int MOVE = 5;
    static final int LEVELS = 6;
    static final int[] BLENDS = BlendOptions.WIDTHS;

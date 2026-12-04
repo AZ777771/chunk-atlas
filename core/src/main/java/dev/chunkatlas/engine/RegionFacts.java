@@ -20,13 +20,27 @@ public final class RegionFacts {
    public final short[] sections = new short[1024];
    public final short[] blockEntities = new short[1024];
    public final short[] entities = new short[1024];
-
    public final short[] kb = new short[1024];
    private final byte[] status = new byte[1024];
    private final List<String> statuses = new ArrayList<>();
 
    public RegionFacts() {
       Arrays.fill(this.entities, (short)-1);
+   }
+
+   RegionFacts copy() {
+      RegionFacts f = new RegionFacts();
+      System.arraycopy(this.state, 0, f.state, 0, 1024);
+      System.arraycopy(this.dataVersion, 0, f.dataVersion, 0, 1024);
+      System.arraycopy(this.inhabited, 0, f.inhabited, 0, 1024);
+      System.arraycopy(this.savedAt, 0, f.savedAt, 0, 1024);
+      System.arraycopy(this.sections, 0, f.sections, 0, 1024);
+      System.arraycopy(this.blockEntities, 0, f.blockEntities, 0, 1024);
+      System.arraycopy(this.entities, 0, f.entities, 0, 1024);
+      System.arraycopy(this.kb, 0, f.kb, 0, 1024);
+      System.arraycopy(this.status, 0, f.status, 0, 1024);
+      f.statuses.addAll(this.statuses);
+      return f;
    }
 
    public RegionFacts.ChunkInfo chunk(int index) {
@@ -76,6 +90,18 @@ public final class RegionFacts {
       }
 
       this.status[index] = (byte)Math.max(s, 0);
+   }
+
+   void clear(int index) {
+      this.state[index] = ABSENT;
+      this.dataVersion[index] = 0;
+      this.inhabited[index] = 0L;
+      this.savedAt[index] = 0;
+      this.sections[index] = 0;
+      this.blockEntities[index] = 0;
+      this.entities[index] = -1;
+      this.kb[index] = 0;
+      this.status[index] = 0;
    }
 
    void write(DataOutputStream out) throws IOException {

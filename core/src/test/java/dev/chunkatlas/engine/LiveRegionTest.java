@@ -5,10 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.zip.DeflaterOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,15 +19,13 @@ class LiveRegionTest {
    Path dir;
 
    private static void put(LiveRegion r, int cx, int cz, int c) {
-      int[] colour = new int[256];
-      Arrays.fill(colour, 0xFF000000 | c);
       short[] height = new short[256];
       Arrays.fill(height, (short)64);
       int[] top = new int[256];
-      Arrays.fill(top, c);
+      Arrays.fill(top, 0xFF000000 | c);
       short[] biome = new short[256];
       Arrays.fill(biome, (short)-1);
-      r.put(cx, cz, colour, height, new byte[256], top, new int[256], biome, new byte[256]);
+      r.put(cx, cz, height, new byte[256], top, new int[256], biome, new byte[256]);
    }
 
    private static boolean knows(LiveRegion r, int cx, int cz) {
@@ -34,7 +34,7 @@ class LiveRegionTest {
    }
 
    private static int colourAt(LiveRegion r, int cx, int cz) {
-      return r.colour[((cz & 31) * 16) * 512 + (cx & 31) * 16];
+      return r.top[((cz & 31) * 16) * 512 + (cx & 31) * 16];
    }
 
    @Test
@@ -57,6 +57,50 @@ class LiveRegionTest {
       put(r, 3, 4, 0x112233);
       assertTrue(r.dirty());
       assertTrue(written > 0L);
+   }
+
+   private static void first(DataOutputStream out, int value) throws IOException {
+      for (int i = 0; i < 512 * 512; i++) {
+         out.writeInt(i % 512 < 16 && i / 512 < 16 ? value : 0);
+      }
+   }
+
+   @Test
+   void olderFilesAreRead() throws Exception {
+      for (int format = 1; format <= 2; format++) {
+         Path file = this.dir.resolve("old" + format);
+         int n = 512 * 512;
+         try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(file))) {
+            out.writeInt(0x43414C31);
+            out.writeInt(format);
+            for (int i = 0; i < 16; i++) {
+               out.writeLong(i == 0 ? 1L : 0L);
+            }
+
+            DataOutputStream body = new DataOutputStream(new DeflaterOutputStream(out));
+            first(body, 0xFF336699);
+            for (int i = 0; i < n; i++) {
+               body.writeShort(70);
+            }
+
+            body.write(new byte[n]);
+            if (format == 2) {
+               first(body, 0xFF112233);
+               body.write(new byte[n * 4 + n]);
+               body.writeShort(0);
+               for (int i = 0; i < n; i++) {
+                  body.writeShort(-1);
+               }
+            }
+
+            body.close();
+         }
+
+         LiveRegion r = LiveRegion.read(file, 0, 0);
+         assertTrue(knows(r, 0, 0));
+         assertEquals(format == 1 ? 0x336699 : 0x112233, colourAt(r, 0, 0) & 0xFFFFFF);
+         assertEquals(70, r.height[0]);
+      }
    }
 
    @Test

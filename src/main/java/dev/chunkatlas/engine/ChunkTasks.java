@@ -1,6 +1,7 @@
 package dev.chunkatlas.engine;
 
 import dev.chunkatlas.port.Ids;
+import dev.chunkatlas.port.Tickets;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,18 +20,18 @@ import net.minecraft.world.level.storage.LevelResource;
 public final class ChunkTasks {
    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Chunk Atlas");
    private static final long SAVE_EVERY = 15_000L;
-
    private static final long ENDED_SHOWN = 4_000L;
    private static final long UPDATE_EVERY = 100L;
-
+   private static final long HEAP_EVERY = 1000L;
    private static final double RATE_WEIGHT = 0.35;
-
    public static final int FOR_MAP = 0;
    public static final int FOR_GENERATE = 1;
    private static volatile ChunkTasks current;
+   private static volatile TaskPause.Rules rules = TaskPause.Rules.OFF;
 
    public record View(
-      int id, String dimension, Area area, boolean picked, TaskBook.State state, int done, int total, int generated, double rate, int secondsLeft, long[] flying
+      int id, String dimension, Area area, boolean picked, TaskBook.State state, int done, int total, int generated, double rate, int secondsLeft, long[] flying,
+      int hold
    ) {
       public int percent() {
          return this.total <= 0 ? 100 : (int)Math.min(100L, this.done * 100L / this.total);
@@ -40,7 +41,6 @@ public final class ChunkTasks {
    private static final class Live {
       final TaskBook.Task task;
       ChunkGeneration run;
-
       int baseGenerated;
       double rate;
       boolean rated;
@@ -48,6 +48,8 @@ public final class ChunkTasks {
       int sampledDone;
       int secondsLeft = -1;
       long endedAt;
+      final TaskPause pause = new TaskPause();
+      TaskPause.Reason hold = TaskPause.Reason.NONE;
       final ChunkSelection[] fresh = {new ChunkSelection(), new ChunkSelection()};
 
       Live(TaskBook.Task task) {
@@ -63,6 +65,8 @@ public final class ChunkTasks {
    private boolean dirty;
    private long savedAt = System.currentTimeMillis();
    private long updatedAt;
+   private long heapReadAt = -HEAP_EVERY;
+   private double heapFree = 1.0;
    private volatile int version;
 
    private ChunkTasks(MinecraftServer server, Path file, TaskBook book) {
@@ -74,6 +78,10 @@ public final class ChunkTasks {
          l.baseGenerated = t.generated;
          this.live.put(t.id, l);
       }
+   }
+
+   public static void pauseRules(TaskPause.Rules set) {
+      rules = set == null ? TaskPause.Rules.OFF : set;
    }
 
    public static Path file(MinecraftServer server) {
@@ -163,7 +171,9 @@ public final class ChunkTasks {
       }
    }
 
-   public TaskBook.Task add(String dimension, Area area, WorldBorderUse border, double borderSize, int speed, boolean finishPartial) {
+   public TaskBook.Task add(
+      String dimension, Area area, WorldBorderUse border, double borderSize, int speed, boolean finishPartial, boolean loadExisting, String starter
+   ) {
       ServerLevel level = this.level(dimension);
       if (level == null) {
          return null;
@@ -183,15 +193,19 @@ public final class ChunkTasks {
          return null;
       }
 
-      return this.put(TaskBook.Task.of(this.book.nextId++, dimension, area, speed, finishPartial));
+      TaskBook.Task t = TaskBook.Task.of(this.book.nextId++, dimension, area, speed, finishPartial, loadExisting);
+      t.starter = starter == null ? "" : starter;
+      return this.put(t);
    }
 
-   public TaskBook.Task addPicked(String dimension, ChunkSelection chunks, int speed, boolean finishPartial) {
+   public TaskBook.Task addPicked(String dimension, ChunkSelection chunks, int speed, boolean finishPartial, String starter) {
       if (this.refusal(dimension, chunks.size()) != null) {
          return null;
       }
 
-      return this.put(TaskBook.Task.picked(this.book.nextId++, dimension, chunks, speed, finishPartial));
+      TaskBook.Task t = TaskBook.Task.picked(this.book.nextId++, dimension, chunks, speed, finishPartial);
+      t.starter = starter == null ? "" : starter;
+      return this.put(t);
    }
 
    private TaskBook.Task put(TaskBook.Task t) {
@@ -280,7 +294,11 @@ public final class ChunkTasks {
 
       this.updatedAt = t;
       int running = 0;
+      TaskPause.Rules rule = rules;
+      double tickMillis = Tickets.tickMillis(this.server);
+      double freeShare = this.heapFree(t);
       for (Live l : this.live.values()) {
+         this.holdBack(l, t, rule, tickMillis, freeShare);
          this.absorb(l);
          if (l.run != null && l.run.state().ended()) {
             ChunkGeneration.State how = l.run.state();
@@ -316,7 +334,7 @@ public final class ChunkTasks {
          }
 
          Live l = this.live.get(task.id);
-         if (task.state == TaskBook.State.WAITING && l != null && l.run == null) {
+         if (task.state == TaskBook.State.WAITING && l != null && l.run == null && l.hold == TaskPause.Reason.NONE) {
             if (this.begin(l)) {
                running++;
             }
@@ -352,7 +370,7 @@ public final class ChunkTasks {
       for (int i = 0; i < a.size(); i++) {
          View x = a.get(i);
          View y = b.get(i);
-         if (x.id() != y.id() || x.state() != y.state() || x.done() != y.done() || x.generated() != y.generated() || x.secondsLeft() != y.secondsLeft()
+         if (x.id() != y.id() || x.state() != y.state() || x.done() != y.done() || x.generated() != y.generated() || x.secondsLeft() != y.secondsLeft() || x.hold() != y.hold()
             || x.flying().length != y.flying().length || x.flying().length > 0) {
             return false;
          }
@@ -372,7 +390,7 @@ public final class ChunkTasks {
          return false;
       }
 
-      ChunkGeneration run = ChunkGeneration.startTask(this.server, level, left, ChunkGeneration.Speed.of(task.speed), task.finishPartial, r -> this.update(false));
+      ChunkGeneration run = ChunkGeneration.startTask(this.server, level, left, ChunkGeneration.Speed.of(task.speed), task.finishPartial, task.loadExisting, r -> this.update(false));
       if (run == null) {
          task.state = TaskBook.State.CANCELLED;
          l.endedAt = System.currentTimeMillis();
@@ -381,6 +399,7 @@ public final class ChunkTasks {
       }
 
       l.run = run;
+      run.pause(l.hold != TaskPause.Reason.NONE);
       l.baseGenerated = task.generated;
       l.rated = false;
       l.sampledAt = System.currentTimeMillis();
@@ -388,6 +407,62 @@ public final class ChunkTasks {
       l.secondsLeft = -1;
       task.state = TaskBook.State.RUNNING;
       return true;
+   }
+
+   private double heapFree(long now) {
+      if (now - this.heapReadAt >= HEAP_EVERY) {
+         this.heapReadAt = now;
+         long used = 0L;
+         boolean known = false;
+         for (java.lang.management.MemoryPoolMXBean pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+            if (pool.getType() != java.lang.management.MemoryType.HEAP) {
+               continue;
+            }
+
+            java.lang.management.MemoryUsage after = pool.getCollectionUsage();
+            if (after == null) {
+               used = -1L;
+               break;
+            }
+
+            known = true;
+            used += after.getUsed();
+         }
+
+         this.heapFree = TaskPause.freeShare(known ? used : -1L, Runtime.getRuntime().maxMemory());
+      }
+
+      return this.heapFree;
+   }
+
+   private void holdBack(Live l, long now, TaskPause.Rules rule, double tickMillis, double freeShare) {
+      TaskBook.Task task = l.task;
+      if (task.state.ended()) {
+         return;
+      }
+
+      int others = 0;
+      if (rule.players()) {
+         for (net.minecraft.server.level.ServerPlayer p : this.server.getPlayerList().getPlayers()) {
+            if (!p.getStringUUID().equals(task.starter)) {
+               others++;
+            }
+         }
+
+         if (task.starter.isEmpty() && this.server.isSingleplayer()) {
+            others = Math.max(0, others - 1);
+         }
+      }
+
+      TaskPause.Reason why = l.pause.decide(now, task.state == TaskBook.State.PAUSED, rule, new TaskPause.Conditions(others, tickMillis, freeShare));
+      TaskPause.Reason hold = why == TaskPause.Reason.MANUAL ? TaskPause.Reason.NONE : why;
+      if (hold != l.hold) {
+         l.hold = hold;
+         this.dirty = true;
+         if (l.run != null && task.state == TaskBook.State.RUNNING) {
+            l.run.pause(hold != TaskPause.Reason.NONE);
+         }
+      }
    }
 
    private void absorb(Live l) {
@@ -418,7 +493,6 @@ public final class ChunkTasks {
       if (span >= 1000L) {
          int done = l.task.dealtCount();
          double rate = (done - l.sampledDone) * 1000.0 / span;
-
          l.rate = l.rated ? l.rate + (rate - l.rate) * RATE_WEIGHT : rate;
          l.rated = true;
          l.sampledAt = now;
@@ -432,10 +506,10 @@ public final class ChunkTasks {
       List<View> out = new ArrayList<>();
       for (TaskBook.Task t : this.book.tasks) {
          Live l = this.live.get(t.id);
-         boolean going = l != null && l.run != null && t.state == TaskBook.State.RUNNING;
+         boolean going = l != null && l.run != null && t.state == TaskBook.State.RUNNING && l.hold == TaskPause.Reason.NONE;
          out.add(new View(
             t.id, t.dimension, t.area, t.picked != null, t.state, t.dealtCount(), t.total, t.generated, going ? l.rate : 0.0, going ? l.secondsLeft : -1,
-            going ? l.run.flying() : new long[0]
+            going ? l.run.flying() : new long[0], l != null && t.state.active() ? l.hold.ordinal() : 0
          ));
       }
 

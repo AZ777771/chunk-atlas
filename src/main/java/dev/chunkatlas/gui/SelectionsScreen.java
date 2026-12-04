@@ -26,6 +26,7 @@ import net.minecraft.util.FormattedCharSequence;
 public final class SelectionsScreen extends AtlasScreen {
    private static final int TOP = 26;
    private static final int BOTTOM = 30;
+   private static final int PAGE_PAD = 8;
    private static final int ITEM = 30;
    private static final int H = 20;
    private static final int GAP = 4;
@@ -67,13 +68,13 @@ public final class SelectionsScreen extends AtlasScreen {
       int y = TOP + 2;
       String saveText = Ui.t("chunkatlas.selections.save");
       int saveW = Math.min(w / 2, this.font.width(saveText) + 20);
-      this.name = new EditBox(this.font, x0, y, w - saveW - GAP, H, Component.translatable("chunkatlas.selections.name.narration"));
+      this.name = new TextBox(this.font, x0, y, w - saveW - GAP, H, Component.translatable("chunkatlas.selections.name.narration"));
       this.name.setMaxLength(64);
       this.name.setValue(this.typed);
       this.name.setHint(Component.literal(this.defaultName()));
       this.name.setResponder(text -> this.typed = text);
       this.addRenderableWidget(this.name);
-      this.save = this.addRenderableWidget(Button.builder(Component.literal(saveText), b -> this.save()).bounds(x0 + w - saveW, y, saveW, H).build());
+      this.save = this.addRenderableWidget(new TextButton(Component.literal(saveText), x0 + w - saveW, y, saveW, H, b -> this.save()));
       this.save.active = !this.current.isEmpty();
       if (this.current.isEmpty()) {
          this.save.setTooltip(Tooltip.create(Component.translatable("chunkatlas.selections.save.empty")));
@@ -83,7 +84,7 @@ public final class SelectionsScreen extends AtlasScreen {
       this.listBottom = this.height - BOTTOM - 2;
       int bw = Math.min(this.width - 2 * GAP, 200);
       int by = this.height - BOTTOM + 5;
-      this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds((this.width - bw) / 2, by, bw, H).build());
+      this.addRenderableWidget(new TextButton(CommonComponents.GUI_DONE, (this.width - bw) / 2, by, bw, H, b -> this.onClose()));
       this.scroll = Math.max(0, Math.min(this.scroll, this.maxScroll()));
    }
 
@@ -182,7 +183,7 @@ public final class SelectionsScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
@@ -195,15 +196,16 @@ public final class SelectionsScreen extends AtlasScreen {
       this.hits.clear();
       int w = this.contentWidth();
       int x0 = (this.width - w) / 2;
+      UiPieces.PAGE.draw(g, x0 - PAGE_PAD, 2, w + 2 * PAGE_PAD, this.height - 9);
       g.centered(this.font, this.title, this.width / 2, 9, Ui.WHITE);
-      g.fill(0, TOP - 4, this.width, TOP - 3, 0x30FFFFFF);
-      g.fill(0, this.height - BOTTOM, this.width, this.height - BOTTOM + 1, 0x30FFFFFF);
+      g.fill(0, TOP - 4, this.width, TOP - 3, Glass.LINE);
+      g.fill(0, this.height - BOTTOM, this.width, this.height - BOTTOM + 1, Glass.LINE);
       int y = TOP + 2 + H + 6;
       String line = this.status != null
          ? this.status
          : (this.current.isEmpty() ? Ui.t("chunkatlas.selections.current.none") : Ui.plural("chunkatlas.selections.current", this.current.size()));
       g.text(this.font, this.font.plainSubstrByWidth(line, w), x0, y, this.status != null ? this.statusColour : Ui.GREY);
-      g.fill(x0, this.listTop - 6, x0 + w, this.listTop - 5, 0x20FFFFFF);
+      g.fill(x0, this.listTop - 6, x0 + w, this.listTop - 5, Glass.TRACK);
       boolean inList = mouseY >= this.listTop && mouseY < this.listBottom;
       if (this.saved.isEmpty()) {
          int ty = this.listTop + 4;
@@ -228,15 +230,13 @@ public final class SelectionsScreen extends AtlasScreen {
          }
 
          g.unscissor();
-
          this.hits.removeIf(h -> h.y0() < this.listTop || h.y1() > this.listBottom);
          if (this.maxScroll() > 0) {
             int track = this.listBottom - this.listTop;
             int knob = Math.max(12, track * track / Math.max(1, this.saved.size() * ITEM));
             int at = this.listTop + (track - knob) * this.scroll / Math.max(1, this.maxScroll());
             int sx = Math.min(this.width - 3, x0 + w + 4);
-            g.fill(sx, this.listTop, sx + 2, this.listBottom, 0x20FFFFFF);
-            g.fill(sx, at, sx + 2, at + knob, 0x80FFFFFF);
+            Glass.scrollbar(g, sx, this.listTop, this.listBottom - this.listTop, at, knob, false);
          }
       }
 
@@ -245,7 +245,7 @@ public final class SelectionsScreen extends AtlasScreen {
 
    private void item(Gfx g, SelectionFiles.Saved s, int x, int y, int w, int mouseX, int mouseY, boolean covered) {
       boolean asking = s.file().equals(this.confirming);
-      g.fill(x, y, x + w, y + ITEM - 3, asking ? 0x30FF6B6B : 0x14FFFFFF);
+      (asking ? UiPieces.ROW_ASK : UiPieces.ROW).draw(g, x, y, w, ITEM - 3);
       String first;
       String second;
       int px = x + w - 4;
@@ -256,9 +256,9 @@ public final class SelectionsScreen extends AtlasScreen {
          int yesW = Ui.pillWidth(this.font, yes);
          int noW = Ui.pillWidth(this.font, no);
          px -= yesW;
-         Ui.pill(g, this.font, this.hits, px, py, yesW, yes, Ui.RED_BG, mouseX, mouseY, covered, () -> this.delete(s));
+         Ui.pill(g, this.font, this.hits, px, py, yesW, yes, ButtonKind.DANGER, mouseX, mouseY, covered, () -> this.delete(s));
          px -= noW + GAP;
-         Ui.pill(g, this.font, this.hits, px, py, noW, no, Ui.GREY_BG, mouseX, mouseY, covered, () -> this.confirming = null);
+         Ui.pill(g, this.font, this.hits, px, py, noW, no, ButtonKind.NORMAL, mouseX, mouseY, covered, () -> this.confirming = null);
          first = s.name();
          second = Ui.t("chunkatlas.selections.delete.ask");
       } else {
@@ -267,9 +267,9 @@ public final class SelectionsScreen extends AtlasScreen {
          int loadW = Ui.pillWidth(this.font, load);
          int delW = Ui.pillWidth(this.font, del);
          px -= delW;
-         Ui.pill(g, this.font, this.hits, px, py, delW, del, Ui.GREY_BG, mouseX, mouseY, covered, () -> this.confirming = s.file());
+         Ui.pill(g, this.font, this.hits, px, py, delW, del, ButtonKind.NORMAL, mouseX, mouseY, covered, () -> this.confirming = s.file());
          px -= loadW + GAP;
-         Ui.pill(g, this.font, this.hits, px, py, loadW, load, Ui.BLUE_BG, mouseX, mouseY, covered, () -> this.load(s));
+         Ui.pill(g, this.font, this.hits, px, py, loadW, load, ButtonKind.MAIN, mouseX, mouseY, covered, () -> this.load(s));
          first = s.name();
          String ago = Ui.ago(s.modifiedMillis() / 1000L);
          second = ago.isEmpty() ? Ui.chunks(s.chunks()) : Ui.t("chunkatlas.selections.item", Ui.chunks(s.chunks()), ago);

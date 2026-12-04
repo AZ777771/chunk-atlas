@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.chunkatlas.engine.ChunkFields;
 import dev.chunkatlas.engine.RuleIds;
 import dev.chunkatlas.port.Gfx;
+import dev.chunkatlas.port.Input;
 import dev.chunkatlas.port.Keys;
 import dev.chunkatlas.port.Reg;
 import java.util.ArrayList;
@@ -36,7 +37,6 @@ final class Suggest {
    private int highlighted;
    private int start;
    private String typed = "";
-
    private String hiddenFor;
 
    Suggest(Font font) {
@@ -158,7 +158,7 @@ final class Suggest {
       String lead = rest.substring(0, rest.length() - rest.stripLeading().length());
       b.setSuggestion(null);
       b.setValue(text.substring(0, at) + lead + o.value());
-      b.moveCursorToEnd(false);
+      Input.cursorToEnd(b);
       this.close();
    }
 
@@ -190,14 +190,13 @@ final class Suggest {
       }
 
       g.layer();
-      g.fill(b[0], b[1], b[0] + b[2], b[1] + b[3], 0xF0101216);
-      g.outline(b[0], b[1], b[2], b[3], 0x60FFFFFF);
+      UiPieces.TOOLTIP.draw(g, b[0], b[1], b[2], b[3]);
       String q = this.typed.toLowerCase(Locale.ROOT);
       for (int n = 0; n < this.shown.size(); n++) {
          int y = b[1] + 2 + n * ROW;
          boolean over = mouseX >= b[0] && mouseX < b[0] + b[2] && mouseY >= y && mouseY < y + ROW;
          if (over || n == this.highlighted) {
-            g.fill(b[0] + 1, y, b[0] + b[2] - 1, y + ROW, over && n != this.highlighted ? 0x24FFFFFF : 0x40FFFFFF);
+            g.fill(b[0] + 1, y, b[0] + b[2] - 1, y + ROW, over && n != this.highlighted ? Glass.TINT : Glass.LIFT);
          }
 
          Suggest.Option o = this.shown.get(n);
@@ -310,6 +309,28 @@ final class Suggest {
 
       out.sort(Comparator.comparing(Suggest.Option::value));
       return List.copyOf(out);
+   }
+
+   private static List<Suggest.Option> entities;
+
+   static List<Suggest.Option> entities() {
+      if (entities == null) {
+         List<Suggest.Option> out = new ArrayList<>();
+         Set<String> spaces = new LinkedHashSet<>();
+         for (String id : Reg.entityIds()) {
+            out.add(Suggest.Option.of(id));
+            spaces.add(id.substring(0, id.indexOf(':') + 1) + "*");
+         }
+
+         for (String all : spaces) {
+            out.add(new Suggest.Option(all, Ui.t("chunkatlas_minimap.settings.radar_filter.all")));
+         }
+
+         out.sort(Comparator.comparing(Suggest.Option::value));
+         entities = List.copyOf(out);
+      }
+
+      return entities;
    }
 
    static List<Suggest.Option> booleans() {

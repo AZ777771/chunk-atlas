@@ -24,7 +24,6 @@ final class GenerateCard extends AtlasScreen {
    private final ChunkSelection chunks;
    private final List<Ui.Hit> hits = new ArrayList<>();
    private final boolean single = this.mc.getSingleplayerServer() != null;
-
    private final int[][] counts = new int[2][];
    private int speed = Settings.generateSpeed();
    private boolean finish = Settings.generateFinish();
@@ -35,6 +34,10 @@ final class GenerateCard extends AtlasScreen {
       this.map = map;
       this.view = view;
       this.chunks = chunks;
+   }
+
+   private boolean holds() {
+      return this.hold && Settings.mapPause();
    }
 
    private int[] count() {
@@ -53,7 +56,7 @@ final class GenerateCard extends AtlasScreen {
       }
 
       Game.open(this.mc, this.map);
-      if (!this.view.start(this.chunks, ChunkGeneration.Speed.of(this.speed), this.finish, this.hold)) {
+      if (!this.view.start(this.chunks, ChunkGeneration.Speed.of(this.speed), this.finish, this.holds())) {
          this.map.seedTell(Ui.t("chunkatlas.generate.failed"), Ui.YELLOW);
       }
    }
@@ -65,7 +68,7 @@ final class GenerateCard extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
@@ -103,7 +106,7 @@ final class GenerateCard extends AtlasScreen {
    @Override
    protected void draw(Gfx g, int mouseX, int mouseY, float partial) {
       this.map.drawUnder(g, partial);
-      g.fill(0, 0, this.width, this.height, 0x66000000);
+      UiPieces.BACKDROP.draw(g, 0, 0, this.width, this.height);
       this.hits.clear();
       int[] n = this.count();
       boolean note = n[1] > 0;
@@ -114,8 +117,7 @@ final class GenerateCard extends AtlasScreen {
       int cx = this.width / 2;
       int left = cardX + 16;
       int right = cardX + cardW - 16;
-      Glass.panel(g, cardX, y, cardW, h);
-      g.fill(cardX, y, cardX + cardW, y + h, 0x66000000);
+      Glass.card(g, cardX, y, cardW, h);
       y += 14;
       g.centered(this.font, Component.literal(Ui.plural("chunkatlas.generate.title", n[0])).withStyle(ChatFormatting.BOLD), cx, y, Ui.WHITE);
       y += 10;
@@ -144,10 +146,14 @@ final class GenerateCard extends AtlasScreen {
       });
       y += 16;
       if (this.single) {
-         Glass.check(g, this.font, this.hits, left, y, Ui.t("chunkatlas.generate.hold"), this.hold, () -> {
+         Glass.check(g, this.font, this.hits, left, y, Ui.t("chunkatlas.generate.hold"), this.holds(), !Settings.mapPause() ? null : () -> {
             this.hold = !this.hold;
             Settings.generatePause(this.hold);
          });
+         if (!Settings.mapPause() && Glass.over(mouseX, mouseY, left, y - 2, 12 + this.font.width(Ui.t("chunkatlas.generate.hold")), 12)) {
+            tip = Glass.tip(Ui.t("chunkatlas.generate.hold.off"), null);
+         }
+
          y += 16;
       }
 
@@ -160,8 +166,8 @@ final class GenerateCard extends AtlasScreen {
          g.text(this.font, GenerateView.about(n[0] / Generating.rate(ChunkGeneration.Speed.of(this.speed))), left, y + 6, Glass.LABEL);
       }
 
-      Glass.button(g, this.font, this.hits, right - yw, y, yw, 20, yes, Glass.ACCENT, mouseX, mouseY, n[0] > 0 ? this::go : null);
-      Glass.button(g, this.font, this.hits, right - yw - 8 - nw, y, nw, 20, no, Ui.WHITE, mouseX, mouseY, this::onClose);
+      Glass.button(g, this.font, this.hits, right - yw, y, yw, Glass.BUTTON_H, yes, ButtonKind.MAIN, mouseX, mouseY, n[0] > 0 ? this::go : null);
+      Glass.button(g, this.font, this.hits, right - yw - 8 - nw, y, nw, Glass.BUTTON_H, no, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
       if (tip != null) {
          g.tooltip(this.font, tip, mouseX, mouseY);
       }

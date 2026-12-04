@@ -4,7 +4,9 @@ import dev.chunkatlas.engine.ChunkCopy;
 import dev.chunkatlas.engine.ClipArchive;
 import dev.chunkatlas.engine.PasteLimit;
 import dev.chunkatlas.net.AtlasNet;
+import dev.chunkatlas.port.ChunkIo;
 import dev.chunkatlas.port.Ids;
+import dev.chunkatlas.port.ServerNet;
 import dev.chunkatlas.port.Version;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -20,9 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -122,7 +122,6 @@ final class Transfers {
       List<CompletableFuture<?>> all = new ArrayList<>(chunks);
       all.addAll(entities);
       all.addAll(poi);
-
       CompletableFuture.allOf(all.toArray(CompletableFuture[]::new)).handleAsync((v, failed) -> {
          byte[] packed = null;
          String problem = null;
@@ -190,7 +189,7 @@ final class Transfers {
    }
 
    static CompoundTag tag(byte[] raw) throws IOException {
-      return NbtIo.read(new DataInputStream(new ByteArrayInputStream(raw)), NbtAccounter.create(ClipArchive.MAX_CHUNK));
+      return NbtIo.read(new DataInputStream(new ByteArrayInputStream(raw)), ChunkIo.limit(ClipArchive.MAX_CHUNK));
    }
 
    static void pasteStart(MinecraftServer server, ServerPlayer player, AtlasNet.PasteStart req) {
@@ -216,6 +215,12 @@ final class Transfers {
    static void piece(MinecraftServer server, ServerPlayer player, AtlasNet.UpPiece piece) {
       Up up = ups.get(player.getUUID());
       if (up == null || piece.id() != up.start.id()) {
+         return;
+      }
+
+      if (!ServerEdits.mayEdit(player)) {
+         ups.remove(player.getUUID());
+         ServerEdits.reply(player, piece.id(), false, "chunkatlas.server.not_allowed", 0, 0);
          return;
       }
 
@@ -286,10 +291,14 @@ final class Transfers {
             return true;
          }
 
+         if (!Peers.canSend(p, AtlasNet.DownPiece.TYPE)) {
+            return true;
+         }
+
          for (int k = 0; k < 2 && d.at < d.data.length; k++) {
             int n = Math.min(AtlasNet.DOWN_PIECE, d.data.length - d.at);
             byte[] part = java.util.Arrays.copyOfRange(d.data, d.at, d.at + n);
-            ServerPlayNetworking.send(p, new AtlasNet.DownPiece(d.id, d.seq++, d.data.length, part));
+            ServerNet.send(p, new AtlasNet.DownPiece(d.id, d.seq++, d.data.length, part));
             d.at += n;
          }
 

@@ -188,7 +188,7 @@ public final class ChunkFields {
       Object retro = root.remove("below_zero_retrogen");
       String target = Nbt.string(retro, "target_status");
       String status = Nbt.string(root, "Status");
-      if (status != null && status.substring(status.indexOf(':') + 1).equals("empty")) {
+      if (status != null && (retro != null || status.substring(status.indexOf(':') + 1).equals("empty"))) {
          root.put("Status", target == null || target.isEmpty() ? "minecraft:full" : (target.contains(":") ? target : "minecraft:" + target));
       }
    }

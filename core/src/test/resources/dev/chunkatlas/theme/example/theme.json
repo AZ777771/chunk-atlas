@@ -1,0 +1,9 @@
+{
+  "name": "My theme",
+  "parent": "simple",
+  "colours": { "accent": "#FFB13D" },
+  "numbers": { "margin": 6 },
+  "pieces": {
+    "menu": { "texture": "menu.png", "size": [16, 16], "cut": [3, 3, 3, 3], "tile": true }
+  }
+}

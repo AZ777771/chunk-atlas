@@ -107,7 +107,6 @@ class LiveWorkTest {
       work.tick(4, 16, world);
       assertEquals(16, world.looked);
       assertFalse(work.idle());
-
       for (int t = 0; t < 6; t++) {
          work.tick(4, 16, world);
       }
@@ -123,7 +122,6 @@ class LiveWorkTest {
    @Test
    void editsToTheSameChunkKeepTheirOrder() {
       LiveWork work = new LiveWork();
-
       ServerEdit paste = ServerEdit.liveEdit(1, ChunkEdits.Kind.COPY, "minecraft:overworld", "op", "", 0, 0, 0,
          new long[]{ServerEdit.spot(5, 0)}, new byte[]{ServerEdit.PLACE});
       work.add(paste);
@@ -131,7 +129,6 @@ class LiveWorkTest {
       Pretend world = new Pretend();
       world.near.add(ServerEdit.spot(5, 0));
       work.tick(10, 10, world);
-
       assertEquals(List.of("2@6,0"), world.made);
       world.near.clear();
       work.tick(10, 10, world);
@@ -155,7 +152,6 @@ class LiveWorkTest {
       }
 
       Pretend world = new Pretend();
-
       world.near.add(ServerEdit.spot(3, 0));
       LiveWork.Step s = work.tick(2, 16, world);
       save(journal, work, s.finished());
@@ -188,7 +184,6 @@ class LiveWorkTest {
       }
 
       assertEquals(7, world.made.size());
-
       assertTrue(world.made.indexOf("2@2,0") < world.made.indexOf("3@2,0"));
       EditJournal<ServerEdit> last = new EditJournal<>(EditJournal.file(f), ServerEdit.CODEC);
       last.load();

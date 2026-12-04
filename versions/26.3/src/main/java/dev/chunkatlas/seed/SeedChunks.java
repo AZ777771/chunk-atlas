@@ -7,7 +7,9 @@ import dev.chunkatlas.engine.Surface;
 import dev.chunkatlas.port.Heights;
 import dev.chunkatlas.port.Ids;
 import dev.chunkatlas.port.Reg;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -22,10 +24,14 @@ import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.Beardifier;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -39,9 +45,9 @@ import net.minecraft.world.level.levelgen.densityfunction.DensityBufferPool;
 import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
+import net.minecraft.world.ticks.ProtoChunkTicks;
 
 final class SeedChunks {
-   private static final int CAVE_ROOF = 8;
    private final NoiseBasedChunkGenerator generator;
    private final NoiseGeneratorSettings settings;
    private final RandomState random;
@@ -84,7 +90,13 @@ final class SeedChunks {
       }
    }
 
-   ProtoChunk read(int cx, int cz, int caveY, int lo, int hi, BiomeResolver outside, Surface into, MapColumns map, int ox, int oz) {
+   ProtoChunk read(int cx, int cz, int caveY, int caveRoof, int lo, int hi, BiomeResolver outside, Surface into, int ox, int oz) {
+      ProtoChunk chunk = this.terrain(cx, cz, lo, hi, outside);
+      this.columns(chunk, caveY, caveRoof, into, ox, oz, false);
+      return chunk;
+   }
+
+   ProtoChunk terrain(int cx, int cz, int lo, int hi, BiomeResolver outside) {
       ChunkPos pos = new ChunkPos(cx, cz);
       ProtoChunk chunk = new ProtoChunk(pos, UpgradeData.EMPTY, this.height, this.containers, null);
       DensityBufferPool pool = this.random.acquireDensityBufferPool();
@@ -98,9 +110,8 @@ final class SeedChunks {
          this.random.releaseDensityBufferPool(pool);
       }
 
-      chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
+      chunk.setPersistedStatus(ChunkStatus.BIOMES);
       NoiseSettings ns = this.settings.noiseSettings().clampToHeightAccessor(chunk.getHeightAccessorForGeneration());
-
       int low = Math.max(ns.minY(), Math.floorDiv(lo, 8) * 8);
       int high = Math.min(ns.minY() + ns.height(), Math.floorDiv(hi + 7, 8) * 8);
       DensityVolume volume = new DensityVolume(16, Math.max(8, high - low), 16, pos.getMinBlockX(), Math.min(low, high - 8), pos.getMinBlockZ());
@@ -113,106 +124,113 @@ final class SeedChunks {
       try (NoiseChunk noise = new NoiseChunk(this.random, Beardifier.EMPTY, this.settings, this.fluids, Blender.empty(), volume)) {
          this.generator.doFill(noise, chunk);
          this.generator.buildSurface(chunk, noise, this.random, biomes, this.possible, this.rule);
-         chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN);
+         chunk.setPersistedStatus(ChunkStatus.TERRAIN);
       }
 
-      this.columns(chunk, caveY, into, map, ox, oz);
+      Heightmap.primeHeightmaps(chunk, ChunkStatus.FINAL_HEIGHTMAPS);
       return chunk;
    }
 
-   private void columns(ProtoChunk chunk, int caveY, Surface into, MapColumns map, int ox, int oz) {
+   ProtoChunk copy(ProtoChunk chunk) {
+      LevelChunkSection[] from = chunk.getSections();
+      LevelChunkSection[] sections = new LevelChunkSection[from.length];
+      for (int i = 0; i < from.length; i++) {
+         sections[i] = new LevelChunkSection(from[i].getStates().copy(), from[i].getBiomes().copy());
+      }
+
+      ProtoChunk copy = new ProtoChunk(chunk.getPos(), UpgradeData.EMPTY, sections, new ProtoChunkTicks<>(), new ProtoChunkTicks<>(), this.height, this.containers, null);
+      copy.setPersistedStatus(chunk.getPersistedStatus());
+      for (Map.Entry<Heightmap.Types, Heightmap> e : chunk.getHeightmaps()) {
+         copy.setHeightmap(e.getKey(), e.getValue().getRawData());
+      }
+
+      return copy;
+   }
+
+   Changes changes(ProtoChunk before, ProtoChunk after) {
+      LevelChunkSection[] a = before.getSections();
+      LevelChunkSection[] b = after.getSections();
+      int minY = Heights.min(before);
+      int n = 0;
+      int[] at = new int[64];
+      BlockState[] states = new BlockState[64];
+      for (int i = 0; i < a.length; i++) {
+         if (a[i].hasOnlyAir() && b[i].hasOnlyAir()) {
+            continue;
+         }
+
+         PalettedContainer<BlockState> was = a[i].getStates();
+         PalettedContainer<BlockState> now = b[i].getStates();
+         for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+               for (int x = 0; x < 16; x++) {
+                  BlockState s = now.get(x, y, z);
+                  if (s != was.get(x, y, z)) {
+                     if (n == at.length) {
+                        at = Arrays.copyOf(at, n * 2);
+                        states = Arrays.copyOf(states, n * 2);
+                     }
+
+                     at[n] = (i * 16 + y) << 8 | z << 4 | x;
+                     states[n++] = s;
+                  }
+               }
+            }
+         }
+      }
+
+      return new Changes(minY, Arrays.copyOf(at, n), Arrays.copyOf(states, n));
+   }
+
+   void apply(ProtoChunk into, Changes changes) {
+      BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+      int x0 = into.getPos().getMinBlockX();
+      int z0 = into.getPos().getMinBlockZ();
+      for (int i = 0; i < changes.at().length; i++) {
+         int a = changes.at()[i];
+         into.setBlockState(pos.set(x0 + (a & 15), changes.minY() + (a >> 8), z0 + (a >> 4 & 15)), changes.states()[i], 0);
+      }
+   }
+
+   record Changes(int minY, int[] at, BlockState[] states) {
+   }
+
+   void columns(ProtoChunk chunk, int caveY, int caveRoof, Surface into, int ox, int oz, boolean decorated) {
       Scratch s = this.scratch.get();
       s.surface = caveY == SeedWorld.NO_CAVE;
+      s.decorated = decorated;
       int minY = Heights.min(chunk);
       int sky = minY;
       for (int lz = 0; lz < 16; lz++) {
          for (int lx = 0; lx < 16; lx++) {
-            sky = Math.max(sky, chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz));
+            sky = Math.max(sky, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz));
          }
       }
 
-      sky = Math.min(Heights.maxInclusive(chunk), sky + 40);
+      sky = Math.min(Heights.maxInclusive(chunk), sky + 1);
       int x0 = chunk.getPos().getMinBlockX();
       int z0 = chunk.getPos().getMinBlockZ();
       for (int lz = 0; lz < 16; lz++) {
          for (int lx = 0; lx < 16; lx++) {
             int i = lz * 16 + lx;
-            int start = caveY == SeedWorld.NO_CAVE ? sky : this.caveStart(chunk, x0 + lx, z0 + lz, caveY, minY, s);
+            int start = caveY == SeedWorld.NO_CAVE ? sky : this.caveStart(chunk, x0 + lx, z0 + lz, caveY, caveRoof, minY, s);
             s.clear(i, minY);
             if (start != Integer.MIN_VALUE) {
-               this.mapColumn(chunk, x0 + lx, z0 + lz, start, minY, i, s);
                this.column(chunk, x0 + lx, z0 + lz, start, minY, i, s);
             }
          }
       }
 
       into.putChunk(ox, oz, s.top, s.cover, s.height, s.depth, s.biome, s.light);
-      if (map != null) {
-         map.putChunk(ox, oz, s.map, s.mapHeight, s.mapWater);
-      }
    }
 
-   private void mapColumn(ProtoChunk chunk, int x, int z, int startY, int minY, int i, Scratch s) {
-      int waterTop = Integer.MIN_VALUE;
-      int waterColour = 0;
-      for (int y = startY; y >= minY; y--) {
-         int c = this.mapColour(chunk.getBlockState(s.pos.set(x, y, z)).getBlock(), s);
-         if (c == 0) {
-            continue;
-         }
-
-         if ((c & WET) == 0) {
-            if (waterTop != Integer.MIN_VALUE) {
-               s.map[i] = waterColour;
-               s.mapHeight[i] = (short)waterTop;
-               s.mapWater[i] = (byte)Math.min(255, waterTop - y);
-            } else {
-               s.map[i] = 0xFF000000 | c & 0xFFFFFF;
-               s.mapHeight[i] = (short)y;
-            }
-
-            return;
-         }
-
-         if (waterTop == Integer.MIN_VALUE) {
-            waterTop = y;
-            waterColour = 0xFF000000 | c & 0xFFFFFF;
-         } else if (waterTop - y >= 255) {
-            break;
-         }
-      }
-
-      if (waterTop != Integer.MIN_VALUE) {
-         s.map[i] = waterColour;
-         s.mapHeight[i] = (short)waterTop;
-         s.mapWater[i] = (byte)255;
-      }
-   }
-
-   private static final int WET = 0x01000000;
-   private static final int DRY = 0x02000000;
-
-   private int mapColour(Block block, Scratch s) {
-      Integer known = s.mapColours.get(block);
-      if (known == null) {
-         String name = Reg.blockId(block);
-         int colour = this.colours.colour(name);
-         boolean wet = name.equals("minecraft:water") || name.equals("minecraft:bubble_column") || name.endsWith("seagrass") || name.equals("minecraft:kelp")
-            || name.equals("minecraft:kelp_plant");
-         if (wet && colour == 0) {
-            colour = -12566273;
-         }
-
-         known = colour == 0 ? 0 : colour & 0xFFFFFF | (wet ? WET : DRY);
-         s.mapColours.put(block, known);
-      }
-
-      return known;
-   }
-
-   private int caveStart(ProtoChunk chunk, int x, int z, int caveY, int minY, Scratch s) {
+   private int caveStart(ProtoChunk chunk, int x, int z, int caveY, int caveRoof, int minY, Scratch s) {
       int y = Math.max(minY, caveY);
-      int roof = y - CAVE_ROOF;
+      if (caveRoof < 0) {
+         return y;
+      }
+
+      int roof = y - caveRoof;
       while (y > roof && this.solid(chunk, x, y, z, s)) {
          y--;
       }
@@ -293,27 +311,15 @@ final class SeedChunks {
       }
 
       s.biome[i] = n;
-      if (s.surface && biome.value().coldEnoughToSnow(s.pos.set(x, topY + 1, z), this.settings.seaLevel())) {
+      if (!s.decorated && (s.surface || topY + 1 >= chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x & 15, z & 15)) && biome.value().coldEnoughToSnow(s.pos.set(x, topY + 1, z), this.settings.seaLevel())) {
          if (s.depth[i] != 0) {
             s.cover[i] = Surface.cover(this.look(net.minecraft.world.level.block.Blocks.ICE, s), true);
-            int ice = this.mapColour(net.minecraft.world.level.block.Blocks.ICE, s);
-            if (ice != 0) {
-               s.map[i] = 0xFF000000 | ice & 0xFFFFFF;
-               s.mapWater[i] = 0;
-            }
-         } else {
-            int snowMap = this.mapColour(net.minecraft.world.level.block.Blocks.SNOW, s);
-            if (snowMap != 0 && s.mapWater[i] == 0) {
-               s.map[i] = 0xFF000000 | snowMap & 0xFFFFFF;
-            }
-
-            if (s.cover[i] == 0) {
-               long snow = this.look(net.minecraft.world.level.block.Blocks.SNOW, s);
-               if (Look.is(snow, Look.COVER) || Look.is(snow, Look.CLEAR)) {
-                  s.cover[i] = Surface.cover(snow, false);
-               } else {
-                  s.top[i] = Surface.top(snow);
-               }
+         } else if (s.cover[i] == 0) {
+            long snow = this.look(net.minecraft.world.level.block.Blocks.SNOW, s);
+            if (Look.is(snow, Look.COVER) || Look.is(snow, Look.CLEAR)) {
+               s.cover[i] = Surface.cover(snow, false);
+            } else {
+               s.top[i] = Surface.top(snow);
             }
          }
       }
@@ -336,14 +342,11 @@ final class SeedChunks {
       final byte[] depth = new byte[256];
       final short[] biome = new short[256];
       final byte[] light = new byte[256];
-      final int[] map = new int[256];
-      final short[] mapHeight = new short[256];
-      final byte[] mapWater = new byte[256];
       final IdentityHashMap<Block, Long> looks = new IdentityHashMap<>();
-      final IdentityHashMap<Block, Integer> mapColours = new IdentityHashMap<>();
       final IdentityHashMap<Biome, Short> biomes = new IdentityHashMap<>();
       final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
       boolean surface;
+      boolean decorated;
 
       void clear(int i, int minY) {
          this.top[i] = 0;
@@ -352,9 +355,6 @@ final class SeedChunks {
          this.depth[i] = 0;
          this.biome[i] = -1;
          this.light[i] = 0;
-         this.map[i] = 0;
-         this.mapHeight[i] = (short)minY;
-         this.mapWater[i] = 0;
       }
    }
 }

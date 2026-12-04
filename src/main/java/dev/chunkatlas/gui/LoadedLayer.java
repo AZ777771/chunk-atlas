@@ -4,8 +4,10 @@ import dev.chunkatlas.LoadedChunks;
 import dev.chunkatlas.ServerLink;
 import dev.chunkatlas.Settings;
 import dev.chunkatlas.engine.ChunkLoads;
+import dev.chunkatlas.engine.TopLayout;
 import dev.chunkatlas.port.Gfx;
 import dev.chunkatlas.port.Tex;
+import dev.chunkatlas.port.Tickets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -14,32 +16,24 @@ import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 final class LoadedLayer {
    private static final int ALPHA = 0x66;
    private static final long FADE = 2000L;
-
    private static final long REPAINT = 100L;
-   private static final int[] LEVELS = {0x5AD65A, 0xFFD84A, 0xE8903A, 0xA0A0A0};
-   private static final int[] REASONS = {0x8FB8FF, 0xFF7AD1, 0x2EC4A0, 0xC58FFF, 0xA0A0A0};
-   private static final int[] RAMP = {0x3A3A8A, 0x2E9A8A, 0x9AD04A, 0xF0D040, 0xE8603A};
    private static final String[] LEVEL_KEYS = {"entity", "block", "border", "loading"};
    private static final String[] REASON_KEYS = {"player", "portal", "pearl", "forced", "other"};
    private static final String[] TAB_KEYS = {"level", "reason", "generation"};
    private static final int ROW = 16;
-   private static final List<ChunkStatus> STATUSES = ChunkStatus.getStatusList();
+   private static final List<String> STATUSES = Tickets.statusNames();
    private final Minecraft mc = Minecraft.getInstance();
    private final MapScreen map;
-
    private final Map<Long, Tex> pictures = new HashMap<>();
-
    private final Map<Long, long[]> fading = new HashMap<>();
    private ChunkLoads.Snapshot shown;
    private int paintedTab = -1;
    private long paintedAt;
    private boolean dirty;
-
    private double[] anchor;
    private double[] jumped;
 
@@ -96,9 +90,7 @@ final class LoadedLayer {
       }
 
       for (Map.Entry<Long, Tex> e : this.pictures.entrySet()) {
-         int x = ((int)(e.getKey() >> 32) - baseRx) * 512;
-         int z = ((int)e.getKey().longValue() - baseRz) * 512;
-         g.blit(e.getValue(), x, z, 0.0F, 0.0F, 512, 512, 32, 32, 32, 32);
+         this.map.blitRegion(g, e.getValue(), 32, (int)(e.getKey() >> 32), (int)e.getKey().longValue(), baseRx, baseRz);
       }
    }
 
@@ -158,18 +150,18 @@ final class LoadedLayer {
 
    private int colour(ChunkLoads.Snapshot s, int i, int tab) {
       return switch (tab) {
-         case 1 -> REASONS[s.reason(i)];
+         case 1 -> MapInk.REASONS[s.reason(i)];
          case 2 -> ramp(s.status(i) / (double)Math.max(1, STATUSES.size() - 1));
-         default -> LEVELS[s.level(i)];
+         default -> MapInk.LEVELS[s.level(i)];
       };
    }
 
    private static int ramp(double t) {
-      double at = Math.max(0.0, Math.min(1.0, t)) * (RAMP.length - 1);
-      int n = Math.min(RAMP.length - 2, (int)at);
+      double at = Math.max(0.0, Math.min(1.0, t)) * (MapInk.STEPS.length - 1);
+      int n = Math.min(MapInk.STEPS.length - 2, (int)at);
       double f = at - n;
-      int a = RAMP[n];
-      int b = RAMP[n + 1];
+      int a = MapInk.STEPS[n];
+      int b = MapInk.STEPS[n + 1];
       int r = (int)Math.round((a >> 16 & 0xFF) + ((b >> 16 & 0xFF) - (a >> 16 & 0xFF)) * f);
       int gr = (int)Math.round((a >> 8 & 0xFF) + ((b >> 8 & 0xFF) - (a >> 8 & 0xFF)) * f);
       int bl = (int)Math.round((a & 0xFF) + ((b & 0xFF) - (a & 0xFF)) * f);
@@ -193,7 +185,7 @@ final class LoadedLayer {
 
    private int at(int cx, int cz) {
       ChunkLoads.Snapshot s = this.shown;
-      return this.on() && s != null && s.dimension().equals(this.map.seedDimension()) ? s.find(cx, cz) : -1;
+      return this.on() && s != null && s.dimension().equals(this.map.seedDimension()) && !this.map.outside(cx, cz) ? s.find(cx, cz) : -1;
    }
 
    void hover(int cx, int cz, List<String> parts) {
@@ -222,11 +214,21 @@ final class LoadedLayer {
          return "?";
       }
 
-      String id = STATUSES.get(index).getName();
+      String id = STATUSES.get(index);
       return Ui.t("chunkatlas.loaded.status." + id.substring(id.indexOf(':') + 1));
    }
 
-   List<Component> drawKey(Gfx g, List<Ui.Hit> hits, int mouseX, int mouseY, boolean covered) {
+   private record Key(
+      int tab, String[] tabs, List<String> names, List<Integer> colours, String empty, String full, List<int[]> groups, int now, String count, int arrow, boolean words, int w, int h
+   ) {
+   }
+
+   int[] keySize() {
+      Key k = this.key();
+      return k == null ? null : new int[]{k.w(), k.h()};
+   }
+
+   private Key key() {
       if (!this.on() || this.map.seedDimension() == null) {
          return null;
       }
@@ -242,9 +244,9 @@ final class LoadedLayer {
 
       List<String> names = new ArrayList<>();
       List<Integer> colours = new ArrayList<>();
-      for (int i = 0; tab != 2 && i < (tab == 0 ? LEVELS.length : REASONS.length); i++) {
+      for (int i = 0; tab != 2 && i < (tab == 0 ? MapInk.LEVELS.length : MapInk.REASONS.length); i++) {
          names.add(Ui.t(tab == 0 ? "chunkatlas.loaded.level." + LEVEL_KEYS[i] : "chunkatlas.loaded.reason." + REASON_KEYS[i]));
-         colours.add(tab == 0 ? LEVELS[i] : REASONS[i]);
+         colours.add(tab == 0 ? MapInk.LEVELS[i] : MapInk.REASONS[i]);
       }
 
       String empty = Ui.t("chunkatlas.loaded.empty");
@@ -254,7 +256,6 @@ final class LoadedLayer {
       String count = groups.isEmpty() ? "0/0" : now + 1 + "/" + groups.size();
       int arrow = font.width("◂") + 6;
       int stepW = 2 * arrow + font.width(count) + 4;
-
       boolean words = true;
       int keyW = 0;
       for (int pass = 0; pass < 2; pass++) {
@@ -273,8 +274,31 @@ final class LoadedLayer {
 
       int w = Glass.INSET * 2 + tabsW + 9 + keyW + 9 + stepW;
       int h = Glass.INSET * 2 + ROW;
-      int x = (this.map.width - w) / 2;
-      int y = this.map.height - Glass.MARGIN - 9 - 4 - h;
+      return new Key(tab, tabs, names, colours, empty, full, groups, now, count, arrow, words, w, h);
+   }
+
+   List<Component> drawKey(Gfx g, List<Ui.Hit> hits, int mouseX, int mouseY, boolean covered, TopLayout.Box at) {
+      Key k = this.key();
+      if (k == null || at == null) {
+         return null;
+      }
+
+      Font font = this.mc.font;
+      int tab = k.tab();
+      String[] tabs = k.tabs();
+      List<String> names = k.names();
+      List<Integer> colours = k.colours();
+      String empty = k.empty();
+      String full = k.full();
+      List<int[]> groups = k.groups();
+      int now = k.now();
+      String count = k.count();
+      int arrow = k.arrow();
+      boolean words = k.words();
+      int x = at.x();
+      int y = at.y();
+      int w = at.w();
+      int h = at.h();
       Glass.panel(g, x, y, w, h);
       hits.add(new Ui.Hit(x, y, x + w, y + h, () -> {
       }));
@@ -373,10 +397,41 @@ final class LoadedLayer {
       }
 
       double[] from = this.anchor;
-      List<int[]> groups = new ArrayList<>(s.clusters());
+      List<int[]> groups = new ArrayList<>(this.visible(s));
       groups.sort(Comparator.comparingDouble(c -> distance(c, from[0], from[1])));
       return groups;
    }
+
+   private List<int[]> visible(ChunkLoads.Snapshot s) {
+      if (!this.map.hidingNow()) {
+         return s.clusters();
+      }
+
+      long explored = this.map.exploredGeneration();
+      if (this.visibleOf != s || this.visibleAt != explored) {
+         List<int[]> out = new ArrayList<>();
+         for (int[] c : s.clusters()) {
+            boolean any = false;
+            for (int i = 0; !any && i < s.size(); i++) {
+               any = s.x(i) >= c[0] && s.x(i) <= c[2] && s.z(i) >= c[1] && s.z(i) <= c[3] && !this.map.outside(s.x(i), s.z(i));
+            }
+
+            if (any) {
+               out.add(c);
+            }
+         }
+
+         this.visibleOf = s;
+         this.visibleAt = explored;
+         this.visibleGroups = out;
+      }
+
+      return this.visibleGroups;
+   }
+
+   private ChunkLoads.Snapshot visibleOf;
+   private long visibleAt;
+   private List<int[]> visibleGroups = List.of();
 
    private int nearest(List<int[]> groups) {
       int best = 0;
@@ -404,8 +459,8 @@ final class LoadedLayer {
          return "no snapshot (" + (this.unavailable() == null ? "waiting" : this.unavailable()) + ")";
       }
 
-      int[] levels = new int[LEVELS.length];
-      int[] reasons = new int[REASONS.length];
+      int[] levels = new int[MapInk.LEVELS.length];
+      int[] reasons = new int[MapInk.REASONS.length];
       int[] statuses = new int[STATUSES.size()];
       List<String> forced = new ArrayList<>();
       for (int i = 0; i < s.size(); i++) {

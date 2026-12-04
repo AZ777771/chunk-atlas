@@ -12,23 +12,37 @@ public final class Tile {
    public final RegionFacts facts;
    public final long regionSize;
    public final long regionModified;
-
    public int cave = Integer.MIN_VALUE;
-
    public int style;
-
+   public Style paint;
+   public long land;
+   public long[] drawn;
+   public byte[] seen;
+   public int[] motion;
+   public boolean masked;
+   public LiveLand live;
    public boolean stale;
+
+   static int side(int level) {
+      return level < 0 ? SIZE * 2 : SIZE >> level;
+   }
 
    Tile(String dimension, int rx, int rz, int level, int[] argb, RegionFacts facts, long regionSize, long regionModified) {
       this.dimension = dimension;
       this.rx = rx;
       this.rz = rz;
       this.level = level;
-      this.size = 512 >> level;
+      this.size = argb == null ? side(level) : Math.min(side(level), (int)Math.round(Math.sqrt(argb.length)));
       this.argb = argb;
       this.facts = facts;
       this.regionSize = regionSize;
       this.regionModified = regionModified;
+   }
+
+   Tile moving(boolean masked, int[] motion) {
+      this.masked = masked;
+      this.motion = motion;
+      return this;
    }
 
    static int[] half(int[] src, int size) {

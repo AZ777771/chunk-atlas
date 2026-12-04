@@ -26,7 +26,7 @@ public final class TaskWire {
             }
 
             infos.add(new AtlasNet.TaskInfo(
-               v.id(), v.dimension(), v.area() == null ? "" : v.area().write(), v.state().ordinal(), v.done(), v.total(), (float)v.rate(), v.secondsLeft(), v.flying(), dealt
+               v.id(), v.dimension(), v.area() == null ? "" : v.area().write(), v.state().ordinal(), v.done(), v.total(), (float)v.rate(), v.secondsLeft(), v.flying(), dealt, v.hold()
             ));
          }
       }
@@ -50,7 +50,7 @@ public final class TaskWire {
       return out;
    }
 
-   public static String apply(ChunkTasks tasks, Borders borders, AtlasNet.TaskCommand c) {
+   public static String apply(ChunkTasks tasks, Borders borders, AtlasNet.TaskCommand c, String starter) {
       switch (c.action()) {
          case AtlasNet.TaskCommand.ADD -> {
             Area area = Area.read(c.area());
@@ -64,7 +64,7 @@ public final class TaskWire {
                return why;
             }
 
-            return tasks.add(c.dimension(), area, use, c.size(), c.speed(), c.finish()) == null ? "chunkatlas.tasks.failed" : null;
+            return tasks.add(c.dimension(), area, use, c.size(), c.speed(), c.finish(), c.load(), starter) == null ? "chunkatlas.tasks.failed" : null;
          }
          case AtlasNet.TaskCommand.PAUSE, AtlasNet.TaskCommand.RESUME -> {
             if (tasks != null) {

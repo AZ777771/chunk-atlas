@@ -109,6 +109,12 @@ public final class Perf {
       };
    }
 
+   public static String compareFrames(String run, String phase) {
+      float[] f = Arrays.copyOf(frameMs, frames);
+      Arrays.sort(f);
+      return String.format(Locale.ROOT, "compare frames run=%s phase=%s frames=%d median_ms=%.2f p99_ms=%.2f max_ms=%.2f", run, phase, frames, at(f, 0.5), at(f, 0.99), at(f, 1.0));
+   }
+
    private static float at(float[] sorted, double q) {
       if (sorted.length == 0) {
          return 0.0F;

@@ -15,7 +15,6 @@ final class Aside {
    private final Path sourceWorld;
    private final WorldLayout.Dimension source;
    private final ChunkSelection chunks;
-
    private final Path lock;
    private volatile Path folder;
 
@@ -80,7 +79,6 @@ final class Aside {
    void drop() {
       Path f = this.folder;
       this.folder = null;
-
       EditSnapshots.drop(this.home, f);
    }
 }

@@ -1,6 +1,7 @@
 package dev.chunkatlas.port;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.chunkatlas.theme.Canvas;
 import java.io.IOException;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -12,7 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 
-public final class Tex implements AutoCloseable {
+public final class Tex implements Canvas.Picture {
    private static final AtomicInteger COUNT = new AtomicInteger();
    private final String label;
    private final NativeImage image;
@@ -34,10 +35,12 @@ public final class Tex implements AutoCloseable {
       return id != null && Minecraft.getInstance().getResourceManager().getResource(id).isPresent();
    }
 
+   @Override
    public int width() {
       return this.image.getWidth();
    }
 
+   @Override
    public int height() {
       return this.image.getHeight();
    }
@@ -115,6 +118,7 @@ public final class Tex implements AutoCloseable {
       this.image.writeToFile(file);
    }
 
+   @Override
    public void close() {
       if (this.closed) {
          return;

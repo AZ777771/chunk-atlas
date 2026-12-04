@@ -76,10 +76,10 @@ final class SeedTour {
          }
       });
       this.steps.add((mc, since) -> {
-         if (Game.screen(mc) instanceof SeedMapWarningScreen w) {
+         if (Game.screen(mc) instanceof ChoiceCard w) {
             if (since > 800L) {
                this.shot(mc, "warning");
-               w.show();
+               w.accept();
                return true;
             }
 
@@ -217,7 +217,6 @@ final class SeedTour {
          this.say("nearest partly generated chunk: " + (spot == null ? "none" : spot[0] + ", " + spot[1]));
          if (spot != null) {
             this.map.seedCentre(spot[0], spot[1]);
-
             this.map.tourZoom(4.0);
          }
       });
@@ -241,7 +240,7 @@ final class SeedTour {
          if (mc.level != null) {
             this.map = null;
             Game.leaveLevel(mc.level);
-            mc.disconnect(new TitleScreen(), false);
+            Game.disconnect(mc, new TitleScreen());
             return false;
          }
 
@@ -253,7 +252,7 @@ final class SeedTour {
          Path saves = mc.gameDirectory.toPath().resolve("saves");
          if (Files.isDirectory(saves.resolve(folder))) {
             this.say("opening " + folder);
-            mc.createWorldOpenFlows().openWorld(folder, () -> this.say("could not open " + folder));
+            Game.openWorld(mc, folder, () -> this.say("could not open " + folder));
          } else if (preset != null) {
             this.say("creating " + folder + " as " + preset);
             Game.createWorld(mc, this.title);
@@ -274,7 +273,7 @@ final class SeedTour {
                ui.setName(folder);
                ui.setSeed("chunkatlas");
                ui.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
-               ui.setAllowCommands(true);
+               Game.allowCommands(ui);
                ResourceKey<net.minecraft.world.level.levelgen.presets.WorldPreset> key = Ids.key(Registries.WORLD_PRESET, preset);
                boolean set = false;
                List<WorldCreationUiState.WorldTypeEntry> all = new ArrayList<>(ui.getNormalPresetList());
@@ -287,7 +286,6 @@ final class SeedTour {
                }
 
                this.say("world type " + preset + (set ? " set" : " not found") + ", folder " + ui.getTargetFolder());
-
                try {
                   create.onCreate();
                } catch (RuntimeException e) {

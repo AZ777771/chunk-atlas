@@ -12,6 +12,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 final class GoToScreen extends AtlasScreen {
+   private static final int PAGE_PAD = 10;
    private static final int W = 100;
    private final Screen parent;
    private final BiConsumer<Integer, Integer> onGo;
@@ -36,14 +37,14 @@ final class GoToScreen extends AtlasScreen {
       this.x = this.number(cx - W - 4, y, this.startX, "chunkatlas.goto.x");
       this.z = this.number(cx + 4, y, this.startZ, "chunkatlas.goto.z");
       y += 32;
-      this.addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), b -> this.onClose()).bounds(cx - W - 4, y, W, 20).build());
-      this.go = this.addRenderableWidget(Button.builder(Component.translatable("chunkatlas.goto.go"), b -> this.go()).bounds(cx + 4, y, W, 20).build());
+      this.addRenderableWidget(new TextButton(Component.translatable("gui.cancel"), cx - W - 4, y, W, 20, b -> this.onClose()));
+      this.go = this.addRenderableWidget(new TextButton(Component.translatable("chunkatlas.goto.go"), cx + 4, y, W, 20, b -> this.go()));
       this.setInitialFocus(this.x);
       this.refresh();
    }
 
    private EditBox number(int left, int y, int value, String name) {
-      EditBox box = new EditBox(this.font, left, y, W, 20, Component.translatable(name));
+      EditBox box = new TextBox(this.font, left, y, W, 20, Component.translatable(name));
       box.setMaxLength(9);
       box.setValue(Integer.toString(value));
       box.setResponder(text -> {
@@ -97,13 +98,14 @@ final class GoToScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
    protected void draw(Gfx g, int mouseX, int mouseY, float partial) {
       int cx = this.width / 2;
       int y = this.height / 2 - 14;
+      UiPieces.PAGE.draw(g, cx - W - 4 - PAGE_PAD, y - 30 - PAGE_PAD, 2 * (W + 4 + PAGE_PAD), 82 + 2 * PAGE_PAD);
       g.centered(this.font, this.title, cx, y - 30, Ui.WHITE);
       g.text(this.font, "X", cx - W - 4, y - 11, Ui.GREY);
       g.text(this.font, "Z", cx + 4, y - 11, Ui.GREY);

@@ -21,24 +21,19 @@ import java.util.zip.InflaterInputStream;
 public final class LiveRegion {
    public static final String INFO = "live.properties";
    private static final int MAGIC = 0x43414C31;
-   private static final int FORMAT = 2;
+   private static final int FORMAT = 3;
    private static final int SIZE = 512;
    private static final Pattern NAME = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.live");
 
    public final int rx;
    public final int rz;
-   public final int[] colour = new int[SIZE * SIZE];
    public final short[] height = new short[SIZE * SIZE];
    public final byte[] water = new byte[SIZE * SIZE];
    public final long[] known = new long[16];
-
    public final int[] top = new int[SIZE * SIZE];
    public final int[] cover = new int[SIZE * SIZE];
    public final short[] biome = new short[SIZE * SIZE];
    public final byte[] light = new byte[SIZE * SIZE];
-
-   boolean old;
-
    private long changes;
    private long saved;
 
@@ -76,17 +71,16 @@ public final class LiveRegion {
       return folder.replace("@", ":").replace("+", "/");
    }
 
-   public synchronized void put(int chunkX, int chunkZ, int[] colour, short[] height, byte[] water, int[] top, int[] cover, short[] biome, byte[] light) {
+   public synchronized void put(int chunkX, int chunkZ, short[] height, byte[] water, int[] top, int[] cover, short[] biome, byte[] light) {
       int ox = (chunkX & 31) * 16;
       int oz = (chunkZ & 31) * 16;
       int i = (chunkZ & 31) * 32 + (chunkX & 31);
-      if ((this.known[i >> 6] & 1L << (i & 63)) != 0L && this.same(ox, oz, colour, height, water, top, cover, biome, light)) {
+      if ((this.known[i >> 6] & 1L << (i & 63)) != 0L && this.same(ox, oz, height, water, top, cover, biome, light)) {
          return;
       }
 
       for (int z = 0; z < 16; z++) {
          int row = (oz + z) * SIZE + ox;
-         System.arraycopy(colour, z * 16, this.colour, row, 16);
          System.arraycopy(height, z * 16, this.height, row, 16);
          System.arraycopy(water, z * 16, this.water, row, 16);
          System.arraycopy(top, z * 16, this.top, row, 16);
@@ -99,12 +93,11 @@ public final class LiveRegion {
       this.changes++;
    }
 
-   private boolean same(int ox, int oz, int[] colour, short[] height, byte[] water, int[] top, int[] cover, short[] biome, byte[] light) {
+   private boolean same(int ox, int oz, short[] height, byte[] water, int[] top, int[] cover, short[] biome, byte[] light) {
       for (int z = 0; z < 16; z++) {
          int row = (oz + z) * SIZE + ox;
          int from = z * 16;
-         if (!java.util.Arrays.equals(colour, from, from + 16, this.colour, row, row + 16)
-            || !java.util.Arrays.equals(height, from, from + 16, this.height, row, row + 16)
+         if (!java.util.Arrays.equals(height, from, from + 16, this.height, row, row + 16)
             || !java.util.Arrays.equals(water, from, from + 16, this.water, row, row + 16)
             || !java.util.Arrays.equals(top, from, from + 16, this.top, row, row + 16)
             || !java.util.Arrays.equals(cover, from, from + 16, this.cover, row, row + 16)
@@ -134,7 +127,6 @@ public final class LiveRegion {
                int oz = (i >> 5) * 16;
                for (int z = 0; z < 16; z++) {
                   int row = (oz + z) * SIZE + ox;
-                  System.arraycopy(saved.colour, row, this.colour, row, 16);
                   System.arraycopy(saved.height, row, this.height, row, 16);
                   System.arraycopy(saved.water, row, this.water, row, 16);
                   System.arraycopy(saved.top, row, this.top, row, 16);
@@ -145,18 +137,16 @@ public final class LiveRegion {
 
                this.known[i >> 6] |= bit;
             }
-
-            this.old |= saved.old;
          }
       }
    }
 
-   record Copy(long changes, int[] colour, short[] height, byte[] water, long[] known, int[] top, int[] cover, short[] biome, byte[] light) {
+   record Copy(long changes, short[] height, byte[] water, long[] known, int[] top, int[] cover, short[] biome, byte[] light) {
    }
 
    synchronized LiveRegion.Copy copy() {
       return new LiveRegion.Copy(
-         this.changes, this.colour.clone(), this.height.clone(), this.water.clone(), this.known.clone(), this.top.clone(), this.cover.clone(),
+         this.changes, this.height.clone(), this.water.clone(), this.known.clone(), this.top.clone(), this.cover.clone(),
          this.biome.clone(), this.light.clone()
       );
    }
@@ -194,7 +184,6 @@ public final class LiveRegion {
    }
 
    private static void writeFile(Path tmp, LiveRegion.Copy copy) throws IOException {
-      int[] c = copy.colour();
       short[] h = copy.height();
       byte[] w = copy.water();
       long[] k = copy.known();
@@ -211,10 +200,6 @@ public final class LiveRegion {
 
          DeflaterOutputStream deflate = new DeflaterOutputStream(out);
          DataOutputStream body = new DataOutputStream(new BufferedOutputStream(deflate, 1 << 16));
-         for (int v : c) {
-            body.writeInt(v);
-         }
-
          for (short v : h) {
             body.writeShort(v);
          }
@@ -229,7 +214,6 @@ public final class LiveRegion {
          }
 
          body.write(li);
-
          java.util.Map<Short, Short> local = new java.util.LinkedHashMap<>();
          for (short b : bi) {
             if (b >= 0 && !local.containsKey(b)) {
@@ -257,8 +241,9 @@ public final class LiveRegion {
       try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), 1 << 16))) {
          int format = readHeader(in, r.known);
          DataInputStream body = new DataInputStream(new BufferedInputStream(new InflaterInputStream(in), 1 << 16));
-         for (int i = 0; i < r.colour.length; i++) {
-            r.colour[i] = body.readInt();
+         int[] colour = new int[format < 3 ? SIZE * SIZE : 0];
+         for (int i = 0; i < colour.length; i++) {
+            colour[i] = body.readInt();
          }
 
          for (int i = 0; i < r.height.length; i++) {
@@ -288,10 +273,9 @@ public final class LiveRegion {
                r.biome[i] = b < 0 || b >= names ? -1 : ids[b];
             }
          } else {
-            r.old = true;
             java.util.Arrays.fill(r.biome, (short)-1);
             for (int i = 0; i < r.top.length; i++) {
-               r.top[i] = r.colour[i] >>> 24 == 0 ? 0 : Surface.top(Look.of(r.colour[i] & 0xFFFFFF, 255, Look.TINT_NONE, 0L, 0));
+               r.top[i] = colour[i] >>> 24 == 0 ? 0 : Surface.top(Look.of(colour[i] & 0xFFFFFF, 255, Look.TINT_NONE, 0L, 0));
             }
          }
       }

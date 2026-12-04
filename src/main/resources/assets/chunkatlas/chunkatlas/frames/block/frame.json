@@ -1,0 +1,9 @@
+{
+  "name": "Block",
+  "numbers": { "minimap-frame-width": 4, "minimap-block-dark": 25 },
+  "pieces": {
+    "minimap-frame-square": { "block": "player" },
+    "minimap-frame-round": { "block": "player" },
+    "info-box": { "block": "player", "text": "#FFFFFFFF" }
+  }
+}

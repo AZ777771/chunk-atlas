@@ -34,4 +34,12 @@ public final class Input {
    public static void press(AbstractButton button) {
       button.onPress(new KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0));
    }
+
+   public static void cursorToEnd(net.minecraft.client.gui.components.EditBox box) {
+      box.moveCursorToEnd(false);
+   }
+
+   public static void cursorToStart(net.minecraft.client.gui.components.EditBox box) {
+      box.moveCursorToStart(false);
+   }
 }

@@ -16,9 +16,7 @@ import java.util.zip.Inflater;
 
 public final class ClipArchive {
    private static final int MAGIC = 0x43415458;
-
    private static final int VERSION = 2;
-
    public static final int MAX_CHUNK = 16 << 20;
 
    public record Header(String source, String dimension, int dataVersion, int count) {
@@ -79,7 +77,7 @@ public final class ClipArchive {
          throw new IOException("too many chunks: " + count);
       }
 
-      List<Entry> entries = new ArrayList<>(count);
+      List<Entry> entries = new ArrayList<>(Math.min(count, in.available() / (version >= 2 ? 21 : 17)));
       for (int i = 0; i < count; i++) {
          int cx = in.readInt();
          int cz = in.readInt();

@@ -5,21 +5,20 @@ import dev.chunkatlas.engine.Area;
 import dev.chunkatlas.engine.BorderBook;
 import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.ChunkTasks;
-import dev.chunkatlas.engine.WorldLayout;
-import dev.chunkatlas.engine.WorldMap;
+import dev.chunkatlas.engine.TaskBook;
 import dev.chunkatlas.port.Gfx;
 import dev.chunkatlas.port.Pos;
 import dev.chunkatlas.port.Tex;
-import java.util.Map;
 
 public final class TaskLayer {
    private static final int HATCH = 6;
    private static final int HATCH_TEX = 256;
-   private static final int FLYING = 0xB08FB8FF;
-   private static final int PREVIEW = 0x1A8FB8FF;
-   private static final int BORDER = 0xFFFFFFFF;
-   private static final int SHADOW = 0x73000000;
+   private static final int FLYING_FROM = 4;
    private static Tex hatch;
+
+   private static int accent(int alpha) {
+      return alpha << 24 | MapInk.SELECTED;
+   }
 
    private TaskLayer() {
    }
@@ -34,23 +33,22 @@ public final class TaskLayer {
       }
    }
 
-   static void draw(Gfx g, View v, String dimension, WorldMap.Index index, Area preview) {
+   static void draw(Gfx g, View v, String dimension, ChunkTest shown, boolean files, Area preview) {
       if (dimension == null) {
          return;
       }
 
       g.scissor(v.left, v.top, v.right, v.bottom);
-      Map<Long, long[]> saved = index == null ? Map.of() : index.present();
       for (ChunkTasks.View t : TaskClient.tasks()) {
-         if (!dimension.equals(t.dimension()) || t.state().ended()) {
+         if (!dimension.equals(t.dimension()) || t.state().ended() && t.state() != TaskBook.State.DONE) {
             continue;
          }
 
-         ChunkSelection dealt = TaskClient.dealt(t.id());
          if (t.area() != null) {
+            ChunkSelection dealt = files ? null : TaskClient.dealt(t.id());
             Area a = t.area();
-            cells(g, v, a.chunkBounds(), (x, z) -> a.containsChunk(x, z) && !dealt.contains(x, z) && !isSaved(saved, x, z), true);
-            dashed(g, v, a.outline(), Glass.ACCENT);
+            cells(g, v, a.chunkBounds(), (x, z) -> a.containsChunk(x, z) && !shown.in(x, z) && (dealt == null || !dealt.contains(x, z)), true);
+            dashed(g, v, a.outline(), MapInk.FOUND);
          }
 
          for (long p : t.flying()) {
@@ -60,32 +58,28 @@ public final class TaskLayer {
             int y0 = (int)Math.floor(v.sy(cz * 16.0));
             int x1 = Math.max(x0 + 1, (int)Math.floor(v.sx(cx * 16.0 + 16.0)));
             int y1 = Math.max(y0 + 1, (int)Math.floor(v.sy(cz * 16.0 + 16.0)));
-            g.fill(x0, y0, x1, y1, FLYING);
+            if (x1 - x0 >= FLYING_FROM) {
+               g.outline(x0, y0, x1 - x0, y1 - y0, accent(0xB0));
+            }
          }
       }
 
       if (preview != null) {
          cells(g, v, preview.chunkBounds(), preview::containsChunk, false);
-         dashed(g, v, preview.outline(), Glass.ACCENT);
+         dashed(g, v, preview.outline(), MapInk.FOUND);
       }
 
       BorderBook.Border b = TaskClient.border(dimension);
       if (b != null) {
          double[] p = b.area().outline();
-         solid(g, v, p, 1, 1, SHADOW);
-         solid(g, v, p, 0, 0, BORDER);
+         solid(g, v, p, 1, 1, Glass.SHADOW);
+         solid(g, v, p, 0, 0, MapInk.EDGE);
       }
 
       g.unscissor();
    }
 
-   private static boolean isSaved(Map<Long, long[]> saved, int x, int z) {
-      long[] bits = saved.get(WorldLayout.key(x >> 5, z >> 5));
-      int i = ChunkSelection.index(x, z);
-      return bits != null && (bits[i >> 6] & 1L << (i & 63)) != 0L;
-   }
-
-   private interface ChunkTest {
+   interface ChunkTest {
       boolean in(int chunkX, int chunkZ);
    }
 
@@ -121,7 +115,7 @@ public final class TaskLayer {
                if (tex != null) {
                   hatchRect(g, tex, Math.max(x0, v.left), Math.max(y0, v.top), Math.min(x1, v.right), Math.min(y1, v.bottom));
                } else {
-                  g.fill(x0, y0, x1, y1, PREVIEW);
+                  g.fill(x0, y0, x1, y1, accent(0x1A));
                }
 
                runFrom = Integer.MIN_VALUE;
@@ -143,10 +137,13 @@ public final class TaskLayer {
 
    private static Tex hatch() {
       if (hatch == null || hatch.closed()) {
+         if (hatch != null && !hatch.closed()) {
+            hatch.close();
+         }
          hatch = Tex.create("chunkatlas_hatch", HATCH_TEX, HATCH_TEX);
          for (int y = 0; y < HATCH_TEX; y++) {
             for (int x = 0; x < HATCH_TEX; x++) {
-               hatch.set(x, y, Math.floorMod(x - y, HATCH) == 0 ? 0x668FB8FF : 0x0F8FB8FF);
+               hatch.set(x, y, Math.floorMod(x - y, HATCH) == 0 ? accent(0x66) : accent(0x0F));
             }
          }
 

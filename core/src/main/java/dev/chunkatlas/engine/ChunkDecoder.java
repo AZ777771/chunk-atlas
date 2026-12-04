@@ -26,9 +26,7 @@ public final class ChunkDecoder {
       "LiquidsToBeTicked",
       "CarvingMasks",
       "UpgradeData",
-      "blending_data",
-      "HeightMap",
-      "below_zero_retrogen"
+      "HeightMap"
    );
    static final Set<String> COUNT = Set.of("block_entities", "TileEntities", "Entities", "entities");
    static final Set<String> SKIP_BLOCKS;
@@ -36,27 +34,24 @@ public final class ChunkDecoder {
    static final Set<String> SKIP_BUT_BIOMES_AND_LIGHT;
    static final int ALIGNED_SINCE = 2529;
    private final BlockColours colours;
-   private final Map<String, int[]> names = new HashMap<>();
-   private int[] legacy;
-   public final int[] colour = new int[256];
    public final int[] height = new int[256];
    public final int[] water = new int[256];
-
    public int caveY = Integer.MIN_VALUE;
-   public int caveRoof = 8;
-
-   public boolean dry;
-
-   public boolean biomes;
-   private static final int NOT_LOOKED_UP = 33554432;
-
-   public boolean detailed;
-
+   public int caveRoof = CaveRule.ROOF;
    public boolean night;
    public final int[] top = new int[256];
    public final int[] cover = new int[256];
    public final short[] biome = new short[256];
    public final byte[] light = new byte[256];
+   public boolean withSides;
+   public short[] openSouth;
+   public final short[] openNorth = new short[16];
+   private static final short NOT_KNOWN = Short.MIN_VALUE;
+   private static final short NOTHING = Short.MIN_VALUE + 1;
+   private static final short ROCK = Short.MAX_VALUE;
+   private short[] rock;
+   private int[] clearY;
+   private final Map<String, Boolean> solids = new HashMap<>();
    private final Map<String, Long> looks = new HashMap<>();
    private long[] legacyLooks;
 
@@ -82,7 +77,14 @@ public final class ChunkDecoder {
             status = status.substring(10);
          }
 
-         full = status.equals("full") || status.equals("fullchunk") || status.equals("postprocessed");
+         full = finished(status);
+         String before = full ? null : Nbt.string(Nbt.map(level, "below_zero_retrogen"), "target_status");
+         if (before != null) {
+            before = before.startsWith("minecraft:") ? before.substring(10) : before;
+            full = finished(before) || before.equals("spawn") || before.equals("heightmaps");
+         } else if (!full) {
+            full = status.equals("spawn") && Nbt.has(level, "blending_data");
+         }
       }
 
       int sections = Math.max(Nbt.count(level, "sections"), Nbt.count(level, "Sections"));
@@ -101,15 +103,25 @@ public final class ChunkDecoder {
       );
    }
 
+   private static boolean finished(String status) {
+      return status.equals("full") || status.equals("fullchunk") || status.equals("postprocessed");
+   }
+
    public boolean decode(Map<String, Object> root, ChunkDecoder.Facts facts) {
-      Arrays.fill(this.colour, 0);
       Arrays.fill(this.height, 0);
       Arrays.fill(this.water, 0);
-      if (this.detailed) {
-         Arrays.fill(this.top, 0);
-         Arrays.fill(this.cover, 0);
-         Arrays.fill(this.biome, (short)-1);
-         Arrays.fill(this.light, (byte)0);
+      Arrays.fill(this.top, 0);
+      Arrays.fill(this.cover, 0);
+      Arrays.fill(this.biome, (short)-1);
+      Arrays.fill(this.light, (byte)0);
+      if (this.withSides) {
+         if (this.clearY == null) {
+            this.clearY = new int[256];
+         }
+
+         Arrays.fill(this.clearY, Integer.MIN_VALUE);
+         this.runCount = 0;
+         this.rock = this.caveY == Integer.MIN_VALUE ? null : new short[16];
       }
 
       Map<String, Object> level = Nbt.map(root, "Level");
@@ -133,10 +145,11 @@ public final class ChunkDecoder {
          }
 
          if (sections.isEmpty()) {
-            return false;
+            return this.nothing();
          }
 
          sections.sort((a, b) -> Integer.compare(b.y, a.y));
+         this.index(sections);
          this.readOldBiomes(level);
          if (this.caveY != Integer.MIN_VALUE) {
             for (int z = 0; z < 16; z++) {
@@ -144,70 +157,43 @@ public final class ChunkDecoder {
                   int start = this.caveStart(sections, x, z);
                   if (start != Integer.MIN_VALUE) {
                      this.column(sections, x, z, start);
+                  } else if (this.rock != null) {
+                     this.rock[z] |= (short)(1 << x);
                   }
                }
             }
-
-            return true;
+         } else {
+            int[] top = facts.fullyGenerated() ? surface(level, sections) : null;
+            for (int z = 0; z < 16; z++) {
+               for (int x = 0; x < 16; x++) {
+                  this.column(sections, x, z, top == null ? Integer.MAX_VALUE : top[z * 16 + x]);
+               }
+            }
          }
 
-         int[] top = facts.fullyGenerated() ? surface(level, sections) : null;
-
-         for (int z = 0; z < 16; z++) {
-            for (int x = 0; x < 16; x++) {
-               this.column(sections, x, z, top == null ? Integer.MAX_VALUE : top[z * 16 + x]);
-            }
+         if (this.withSides) {
+            this.readSides(this.lowestY * 16, (sections.get(0).y - this.lowestY + 1) * 16);
          }
 
          return true;
       } else {
-         return false;
+         return this.nothing();
       }
+   }
+
+   private boolean nothing() {
+      if (this.withSides) {
+         Arrays.fill(this.runsOf, (byte)0);
+         Arrays.fill(this.openNorth, NOTHING);
+      }
+
+      return false;
    }
 
    private void column(List<ChunkDecoder.Section> sections, int x, int z, int startY) {
-      if (this.detailed) {
-         this.detailedColumn(sections, x, z, startY);
-         return;
-      }
-
-      this.columnTop(sections, x, z, startY);
-      int at = z * 16 + x;
-      if (this.biomes && this.colour[at] != 0) {
-         int b = this.biomeAt(sections, x, this.height[at], z);
-         if (b == 0 && this.oldBiomes != null) {
-            String name = BiomeIndex.name(this.oldBiome(x, this.height[at], z));
-            b = name == null ? 0 : BiomePalette.colour(name);
-         }
-
-         if (b != 0) {
-            this.colour[at] = b;
-         }
-      }
-   }
-
-   private int biomeAt(List<ChunkDecoder.Section> sections, int x, int y, int z) {
-      int sy = Math.floorDiv(y, 16);
-      for (ChunkDecoder.Section s : sections) {
-         if (s.y == sy && s.biomeColours != null) {
-            int cell = ((y & 15) >> 2) << 4 | (z >> 2) << 2 | x >> 2;
-            int p = 0;
-            if (s.biomeData != null && s.biomeBits > 0) {
-               int per = 64 / s.biomeBits;
-               long word = s.biomeData[Math.min(s.biomeData.length - 1, cell / per)];
-               p = (int)(word >>> cell % per * s.biomeBits & (1L << s.biomeBits) - 1L);
-            }
-
-            return p < s.biomeColours.length ? s.biomeColours[p] : 0;
-         }
-      }
-
-      return 0;
-   }
-
-   private void detailedColumn(List<ChunkDecoder.Section> sections, int x, int z, int startY) {
       int at = z * 16 + x;
       int waterTop = Integer.MIN_VALUE;
+      int level = 0;
       long coverLook = 0L;
       boolean coverDry = false;
       int coverY = Integer.MIN_VALUE;
@@ -232,6 +218,10 @@ public final class ChunkDecoder {
                   coverY = y;
                }
 
+               if (this.withSides && this.clearY[at] == Integer.MIN_VALUE && Look.is(look, Look.CLEAR)) {
+                  this.clearY[at] = y;
+               }
+
                if (Look.is(look, Look.WATER) && waterTop == Integer.MIN_VALUE) {
                   waterTop = y;
                }
@@ -242,6 +232,7 @@ public final class ChunkDecoder {
             if (Look.is(look, Look.WATER)) {
                if (waterTop == Integer.MIN_VALUE) {
                   waterTop = y;
+                  level = this.night ? levelAt(s, ly << 8 | z << 4 | x) : 0;
                }
 
                continue;
@@ -249,60 +240,274 @@ public final class ChunkDecoder {
 
             int topY = waterTop != Integer.MIN_VALUE ? waterTop : y;
             this.height[at] = topY;
-            int biomeTop = this.biomes ? this.biomeTop(sections, x, topY, z, 0L) : 0;
-            if (biomeTop != 0) {
-               this.top[at] = Look.is(look, Look.LEAVES) ? this.biomeTop(sections, x, topY, z, look) : biomeTop;
-               this.finishDetailed(sections, at, x, z, topY, 0L, false);
-               return;
-            }
-
-            this.top[at] = Surface.top(look);
+            this.top[at] = Surface.top(look) | Surface.plantMark(coverLook, waterTop != Integer.MIN_VALUE);
             this.water[at] = waterTop != Integer.MIN_VALUE ? Math.min(254, waterTop - y) : 0;
-            this.finishDetailed(sections, at, x, z, topY, coverLook, coverDry && waterTop != Integer.MIN_VALUE);
+            this.finish(sections, at, x, z, topY, coverLook, coverDry && waterTop != Integer.MIN_VALUE, level);
             return;
          }
       }
 
-      int deep = this.biomes && waterTop != Integer.MIN_VALUE ? this.biomeTop(sections, x, waterTop, z, 0L) : 0;
-      if (deep != 0) {
-         this.height[at] = waterTop;
-         this.top[at] = deep;
-         this.finishDetailed(sections, at, x, z, waterTop, 0L, false);
-      } else if (waterTop != Integer.MIN_VALUE) {
+      if (waterTop != Integer.MIN_VALUE) {
          this.height[at] = waterTop;
          this.water[at] = 255;
-         this.finishDetailed(sections, at, x, z, waterTop, coverLook, coverDry);
+         this.finish(sections, at, x, z, waterTop, coverLook, coverDry, level);
       } else if (coverLook != 0L) {
          this.height[at] = coverY;
-         this.finishDetailed(sections, at, x, z, coverY, coverLook, false);
+         this.finish(sections, at, x, z, coverY, coverLook, false, 0);
       }
    }
 
-   private void finishDetailed(List<ChunkDecoder.Section> sections, int at, int x, int z, int topY, long coverLook, boolean above) {
+   private static final int BLIND = 40;
+   private static final int BLIND_GAP = 8;
+   private static final int FALL = 4;
+   private final byte[] runsOf = new byte[256];
+   private short[] runs = new short[2048];
+   private int runCount;
+   private int[] runColours;
+   private int colourCount;
+   private long[] colourLooks;
+   private int lastColour = 1;
+   private ChunkDecoder.Section[] byY = new ChunkDecoder.Section[32];
+   private int lowestY;
+   private boolean biomesKept;
+
+   public Sides.Chunk sides() {
+      return new Sides.Chunk(this.runsOf, this.runs, this.runCount, this.runColours, this.colourCount, this.rock);
+   }
+
+   public interface Blocks {
+      long look(int column, int y);
+   }
+
+   private ChunkDecoder.Blocks blocks;
+
+   public Sides.Chunk sides(Surface surface, int[] clearY, ChunkDecoder.Blocks blocks, int floor, int tall) {
+      for (int i = 0; i < 256; i++) {
+         this.top[i] = surface.top[i];
+         this.cover[i] = surface.cover[i];
+         this.height[i] = surface.height[i];
+         this.water[i] = surface.depth[i] & 255;
+      }
+
+      this.clearY = clearY;
+      this.rock = null;
+      this.blocks = blocks;
+      try {
+         this.readSides(floor, tall);
+      } finally {
+         this.blocks = null;
+      }
+
+      return this.sides();
+   }
+
+   private void index(List<ChunkDecoder.Section> sections) {
+      int lowest = sections.get(sections.size() - 1).y;
+      int many = sections.get(0).y - lowest + 1;
+      if (this.byY.length < many) {
+         this.byY = new ChunkDecoder.Section[many];
+      }
+
+      Arrays.fill(this.byY, null);
+      this.lowestY = lowest;
+      this.biomesKept = false;
+      for (ChunkDecoder.Section s : sections) {
+         this.byY[s.y - lowest] = s;
+         this.biomesKept |= s.biomeIds != null;
+      }
+   }
+
+   private ChunkDecoder.Section at(int sy) {
+      int i = sy - this.lowestY;
+      return i < 0 || i >= this.byY.length ? null : this.byY[i];
+   }
+
+   private void readSides(int floor, int tall) {
+      if (this.runColours == null) {
+         this.runColours = new int[Sides.MOST + 1];
+         this.colourLooks = new long[Sides.MOST + 1];
+      }
+
+      this.runCount = 0;
+      this.colourCount = 1;
+      short[] open = this.openNorth;
+      if (this.openSouth == null) {
+         Arrays.fill(open, NOT_KNOWN);
+      } else if (this.openSouth != open) {
+         System.arraycopy(this.openSouth, 0, open, 0, 16);
+      }
+
+      for (int z = 15; z >= 0; z--) {
+         for (int x = 0; x < 16; x++) {
+            int from = this.runCount;
+            open[x] = this.sideColumn(x, z, open[x], floor, tall);
+            this.runsOf[z * 16 + x] = (byte)(this.runCount - from);
+         }
+      }
+   }
+
+   private short sideColumn(int x, int z, short south, int floor, int tall) {
+      int at = z * 16 + x;
+      int deep = this.water[at];
+      if (this.top[at] == 0) {
+         return this.rock != null && (this.rock[z] >> x & 1) != 0 ? ROCK : NOTHING;
+      }
+
+      int topY = this.height[at] - deep;
+      boolean known = south != NOT_KNOWN;
+      int bottom = known ? floor : this.lowest(at, floor, topY, tall);
+      int limit = known ? south : bottom > floor ? NOTHING : topY - BLIND;
+      int y = topY - 1;
+      boolean open = false;
+      int last = -1;
+      if (deep > 0 && this.cover[at] > 0) {
+         int weed = 0;
+         while (weed < deep - 1 && (this.lookDown(at, topY + 1 + weed, floor, tall) & (Look.WATER | Look.COVER)) == (Look.WATER | Look.COVER)) {
+            weed++;
+         }
+
+         if (weed > 0) {
+            this.run(Sides.WEED, Math.min(255, weed));
+         }
+      }
+
+      if (this.clearY[at] > this.height[at] + (deep > 0 ? 1 : 0)) {
+         int rise = Math.min(255, this.clearY[at] - topY);
+         this.run(Sides.RISE, rise);
+         y = topY + rise;
+         open = true;
+      } else if (y < limit) {
+         return (short)(topY + 1);
+      }
+
+      int lowestOpen = topY + 1;
+      int from = this.runCount;
+      int opaque = -1;
+      for (; y >= bottom; y--) {
+         if (y == topY) {
+            last = -1;
+            open = false;
+            continue;
+         }
+
+         if (y < topY && y < limit && !open) {
+            break;
+         }
+
+         int e = this.colourNumber(this.lookDown(at, y, floor, tall));
+         boolean through = e == Sides.GAP || (this.runColours[e] & Sides.CLEAR) != 0;
+         if (through && !known && !open && y < topY - BLIND_GAP) {
+            if (opaque < 0) {
+               break;
+            }
+
+            e = opaque;
+            through = false;
+         }
+
+         if (through) {
+            if (known && y < limit - FALL && y < topY) {
+               break;
+            }
+
+            lowestOpen = Math.min(lowestOpen, y);
+         } else {
+            opaque = e;
+         }
+
+         open = through;
+         if (e == last && (this.runs[this.runCount - 1] >> 8 & 255) != 255) {
+            this.runs[this.runCount - 1] += 256;
+         } else if (this.runCount - from < 200) {
+            this.run(e, 1);
+         } else {
+            break;
+         }
+
+         last = e;
+      }
+
+      if ((known || open || bottom > floor) && y < bottom) {
+         this.run(Sides.GAP, 0);
+         return NOTHING;
+      }
+
+      return (short)lowestOpen;
+   }
+
+   private int lowest(int column, int floor, int top, int tall) {
+      int y = floor;
+      while (y < top && this.lookDown(column, y, floor, tall) == 0L) {
+         y++;
+      }
+
+      return y;
+   }
+
+   private void run(int number, int length) {
+      if (this.runCount == this.runs.length) {
+         this.runs = Arrays.copyOf(this.runs, this.runCount * 2);
+      }
+
+      this.runs[this.runCount++] = (short)(number | length << 8);
+   }
+
+   private long lookDown(int column, int y, int floor, int tall) {
+      if (this.blocks != null) {
+         return this.blocks.look(column, y);
+      }
+
+      int up = y - floor;
+      ChunkDecoder.Section s = up < 0 || up >= tall ? null : this.byY[up >> 4];
+      return s == null ? 0L : this.lookAt(s, (up & 15) << 8 | column);
+   }
+
+   private int colourNumber(long look) {
+      if (look == 0L || (look & (Look.COVER | Look.WATER)) == Look.COVER) {
+         return Sides.GAP;
+      }
+
+      if (Look.is(look, Look.WATER)) {
+         look = Look.WATER;
+      }
+
+      if (this.lastColour < this.colourCount && this.colourLooks[this.lastColour] == look) {
+         return this.lastColour;
+      }
+
+      for (int i = 1; i < this.colourCount; i++) {
+         if (this.colourLooks[i] == look) {
+            this.lastColour = i;
+            return i;
+         }
+      }
+
+      int colour = look == Look.WATER ? Sides.WATER
+         : Surface.top(look) | (Look.is(look, Look.CLEAR) && Look.emission(look) < 10 ? Sides.CLEAR : 0);
+      if (this.colourCount > Sides.MOST) {
+         return Sides.MOST;
+      }
+
+      this.colourLooks[this.colourCount] = look;
+      this.runColours[this.colourCount] = colour;
+      return this.colourCount++;
+   }
+
+   private void finish(List<ChunkDecoder.Section> sections, int at, int x, int z, int topY, long coverLook, boolean above, int level) {
       if (coverLook != 0L) {
          this.cover[at] = Surface.cover(coverLook, above);
       }
 
       this.biome[at] = this.biomeIdAt(sections, x, topY, z);
       if (this.night) {
-         this.light[at] = (byte)this.blockLightAt(sections, x, topY + 1, z);
+         this.light[at] = Surface.light(this.blockLightAt(x, topY + 1, z), level);
       }
-   }
-
-   private int biomeTop(List<ChunkDecoder.Section> sections, int x, int y, int z, long look) {
-      String name = BiomeIndex.name(this.biomeIdAt(sections, x, y, z));
-      int c = name == null ? 0 : BiomePalette.colour(name);
-      return c == 0 ? (look == 0L ? 0 : Surface.top(look)) : Surface.top(Look.of(c, 255, Look.TINT_NONE, Look.is(look, Look.LEAVES) ? Look.LEAVES : 0L, 0));
    }
 
    private int[] oldBiomes;
 
    private void readOldBiomes(Map<String, Object> level) {
       this.oldBiomes = null;
-      if (!this.biomes && !this.detailed) {
-         return;
-      }
-
       Object b = level.get("Biomes");
       if (b instanceof int[] ints) {
          this.oldBiomes = ints;
@@ -336,23 +541,19 @@ public final class ChunkDecoder {
    }
 
    private short biomeIdAt(List<ChunkDecoder.Section> sections, int x, int y, int z) {
-      int sy = Math.floorDiv(y, 16);
-      ChunkDecoder.Section best = null;
-      for (ChunkDecoder.Section s : sections) {
-         if (s.biomeIds != null) {
-            if (s.y == sy) {
-               best = s;
-               break;
-            }
+      if (!this.biomesKept) {
+         return this.oldBiome(x, y, z);
+      }
 
-            if (best == null || Math.abs(s.y - sy) < Math.abs(best.y - sy)) {
+      int sy = Math.floorDiv(y, 16);
+      ChunkDecoder.Section best = this.at(sy);
+      if (best == null || best.biomeIds == null) {
+         best = null;
+         for (ChunkDecoder.Section s : sections) {
+            if (s.biomeIds != null && (best == null || Math.abs(s.y - sy) < Math.abs(best.y - sy))) {
                best = s;
             }
          }
-      }
-
-      if (best == null) {
-         return this.oldBiome(x, y, z);
       }
 
       int ly = best.y == sy ? y & 15 : best.y < sy ? 15 : 0;
@@ -367,15 +568,21 @@ public final class ChunkDecoder {
       return p < best.biomeIds.length ? best.biomeIds[p] : -1;
    }
 
-   private int blockLightAt(List<ChunkDecoder.Section> sections, int x, int y, int z) {
-      int sy = Math.floorDiv(y, 16);
-      for (ChunkDecoder.Section s : sections) {
-         if (s.y == sy) {
-            return s.blockLight == null ? 0 : nibble(s.blockLight, (y & 15) << 8 | z << 4 | x);
-         }
+   private int blockLightAt(int x, int y, int z) {
+      ChunkDecoder.Section s = this.at(Math.floorDiv(y, 16));
+      return s == null || s.blockLight == null ? 0 : nibble(s.blockLight, (y & 15) << 8 | z << 4 | x);
+   }
+
+   private static int levelAt(ChunkDecoder.Section s, int index) {
+      int level;
+      if (s.blocks != null) {
+         level = s.meta == null ? 0 : nibble(s.meta, index);
+      } else {
+         int p = s.levels == null ? 0 : get(s, index);
+         level = s.levels == null || p >= s.levels.length ? 0 : s.levels[p];
       }
 
-      return 0;
+      return level > 7 ? 0 : level;
    }
 
    private long lookAt(ChunkDecoder.Section s, int index) {
@@ -423,85 +630,6 @@ public final class ChunkDecoder {
       return v;
    }
 
-   private void columnTop(List<ChunkDecoder.Section> sections, int x, int z, int startY) {
-      int at = z * 16 + x;
-      int waterTop = Integer.MIN_VALUE;
-      int waterColour = 0;
-      int si = 0;
-
-      for (int n = sections.size(); si < n; si++) {
-         ChunkDecoder.Section s = sections.get(si);
-         int base = s.y * 16;
-         if (base <= startY) {
-            int from = Math.min(15, startY - base);
-
-            for (int ly = from; ly >= 0; ly--) {
-               int index = ly << 8 | z << 4 | x;
-               int c;
-               boolean wet;
-               if (s.blocks != null) {
-                  int id = s.blocks[index] & 255;
-                  if (s.add != null) {
-                     id |= nibble(s.add, index) << 8;
-                  }
-
-                  if (id == 0) {
-                     continue;
-                  }
-
-                  int packed = this.legacy(id, s.meta == null ? 0 : nibble(s.meta, index));
-                  c = packed | 0xFF000000;
-                  wet = (packed & 0xFF000000) == 16777216;
-                  if ((packed & 0xFF000000) == 0) {
-                     continue;
-                  }
-               } else {
-                  int p = get(s, index);
-                  if (p >= s.colours.length) {
-                     continue;
-                  }
-
-                  c = s.colours[p];
-                  if (c == 0) {
-                     continue;
-                  }
-
-                  wet = s.wet[p];
-               }
-
-               if (this.dry && wet) {
-                  continue;
-               }
-
-               int y = base + ly;
-               if (!wet) {
-                  if (waterTop != Integer.MIN_VALUE) {
-                     this.colour[at] = waterColour;
-                     this.height[at] = waterTop;
-                     this.water[at] = Math.min(255, waterTop - y);
-                  } else {
-                     this.colour[at] = c;
-                     this.height[at] = y;
-                  }
-
-                  return;
-               }
-
-               if (waterTop == Integer.MIN_VALUE) {
-                  waterTop = y;
-                  waterColour = c;
-               }
-            }
-         }
-      }
-
-      if (waterTop != Integer.MIN_VALUE) {
-         this.colour[at] = waterColour;
-         this.height[at] = waterTop;
-         this.water[at] = 255;
-      }
-   }
-
    private int caveStart(List<ChunkDecoder.Section> sections, int x, int z) {
       if (this.caveRoof < 0) {
          return this.caveY;
@@ -534,12 +662,12 @@ public final class ChunkDecoder {
                return false;
             }
 
-            int packed = this.legacy(id, s.meta == null ? 0 : nibble(s.meta, index));
-            return (packed & 0xFF000000) != 0 && (packed & 0xFF000000) != 16777216;
+            String name = BlockColours.legacyName(id, s.meta == null ? 0 : nibble(s.meta, index));
+            return name == null || this.solid(name);
          }
 
          int p = get(s, index);
-         return p < s.colours.length && s.colours[p] != 0 && !s.wet[p];
+         return p < s.solid.length && s.solid[p];
       }
 
       return false;
@@ -571,43 +699,20 @@ public final class ChunkDecoder {
       return (int)(v & mask);
    }
 
-   private int legacy(int id, int data) {
-      if (this.legacy == null) {
-         this.legacy = new int[65536];
-         Arrays.fill(this.legacy, 33554432);
-      }
-
-      int key = (id & 4095) << 4 | data & 15;
-      int v = this.legacy[key];
-      if (v == 33554432) {
-         String name = BlockColours.legacyName(id, data);
-         int[] c = name == null ? new int[]{BlockColours.neutral("legacy:" + id), 0} : this.name(name);
-         v = c[0] == 0 ? 0 : c[0] & 16777215 | (c[1] != 0 ? 16777216 : -16777216);
-         this.legacy[key] = v;
-      }
-
-      return v;
-   }
-
-   private int[] name(String name) {
-      int[] c = this.names.get(name);
-      if (c == null) {
-         int colour = this.colours.colour(name);
+   private boolean solid(String name) {
+      Boolean v = this.solids.get(name);
+      if (v == null) {
          boolean wet = name.equals("minecraft:water")
             || name.equals("minecraft:flowing_water")
             || name.equals("minecraft:bubble_column")
             || name.endsWith("seagrass")
             || name.equals("minecraft:kelp")
             || name.equals("minecraft:kelp_plant");
-         if (wet && colour == 0) {
-            colour = -12566273;
-         }
-
-         c = new int[]{colour, wet ? 1 : 0};
-         this.names.put(name, c);
+         v = !wet && this.colours.colour(name) != 0;
+         this.solids.put(name, v);
       }
 
-      return c;
+      return v;
    }
 
    static String blockName(Object entry) {
@@ -629,6 +734,11 @@ public final class ChunkDecoder {
       }
    }
 
+   private static String level(Object entry) {
+      Map<String, Object> m = Nbt.map(entry, "Properties");
+      return Nbt.string(m == null ? Nbt.map(entry, "properties") : m, "level");
+   }
+
    private ChunkDecoder.Section section(Object o, int dataVersion) {
       if (!(o instanceof Map)) {
          return null;
@@ -640,29 +750,26 @@ public final class ChunkDecoder {
          s.blockLight = light;
       }
 
-      if (this.biomes || this.detailed) {
-         Map<String, Object> b = Nbt.map(o, "biomes");
-         List<Object> names = b == null ? null : Nbt.list(b, "palette");
-         if (names != null && !names.isEmpty()) {
-            s.biomeColours = new int[names.size()];
-            s.biomeIds = new short[names.size()];
-            for (int i = 0; i < names.size(); i++) {
-               s.biomeColours[i] = names.get(i) instanceof String id ? BiomePalette.colour(id) : 0;
-               s.biomeIds[i] = names.get(i) instanceof String id ? BiomeIndex.of(id) : -1;
-            }
+      Map<String, Object> b = Nbt.map(o, "biomes");
+      List<Object> names = b == null ? null : Nbt.list(b, "palette");
+      if (names != null && !names.isEmpty()) {
+         s.biomeIds = new short[names.size()];
+         for (int i = 0; i < names.size(); i++) {
+            s.biomeIds[i] = names.get(i) instanceof String id ? BiomeIndex.of(id) : -1;
+         }
 
-            if (b.get("data") instanceof long[] words && words.length > 0) {
-               s.biomeData = words;
-               s.biomeBits = Math.max(1, 32 - Integer.numberOfLeadingZeros(names.size() - 1));
-            }
+         if (b.get("data") instanceof long[] words && words.length > 0) {
+            s.biomeData = words;
+            s.biomeBits = Math.max(1, 32 - Integer.numberOfLeadingZeros(names.size() - 1));
          }
       }
-      if (((Map)o).get("Blocks") instanceof byte[] b) {
-         if (b.length < 4096) {
+
+      if (((Map)o).get("Blocks") instanceof byte[] blocks) {
+         if (blocks.length < 4096) {
             return null;
          }
 
-         s.blocks = b;
+         s.blocks = blocks;
          s.add = ((Map)o).get("Add") instanceof byte[] a && a.length >= 2048 ? a : null;
          s.meta = ((Map)o).get("Data") instanceof byte[] d && d.length >= 2048 ? d : null;
          return s;
@@ -680,23 +787,24 @@ public final class ChunkDecoder {
 
          if (palette != null && !palette.isEmpty()) {
             int n = palette.size();
-            s.colours = new int[n];
-            s.wet = new boolean[n];
-            if (this.detailed) {
-               s.looks = new long[n];
-            }
+            boolean caves = this.caveY != Integer.MIN_VALUE;
+            s.solid = new boolean[n];
+            s.looks = new long[n];
 
             boolean any = false;
 
             for (int i = 0; i < n; i++) {
                String name = blockName(palette.get(i));
-               int[] c = name == null ? new int[]{0, 0} : this.name(name);
-               s.colours[i] = c[0];
-               s.wet[i] = c[1] != 0;
-               any |= c[0] != 0;
-               if (s.looks != null && name != null) {
+               if (name != null) {
+                  s.solid[i] = caves && this.solid(name);
                   s.looks[i] = this.lookOf(name);
-                  any |= s.looks[i] != 0L;
+                  String level = this.night && Look.is(s.looks[i], Look.WATER) ? level(palette.get(i)) : null;
+                  if (level != null && level.length() == 1 && level.charAt(0) > '0' && level.charAt(0) < '8') {
+                     s.levels = s.levels == null ? new byte[n] : s.levels;
+                     s.levels[i] = (byte)(level.charAt(0) - '0');
+                  }
+
+                  any |= s.solid[i] || s.looks[i] != 0L;
                }
             }
 
@@ -830,8 +938,7 @@ public final class ChunkDecoder {
 
    private static final class Section {
       int y;
-      int[] colours;
-      boolean[] wet;
+      boolean[] solid;
       long[] data;
       int bits;
       int perWord;
@@ -839,9 +946,9 @@ public final class ChunkDecoder {
       byte[] blocks;
       byte[] add;
       byte[] meta;
-      int[] biomeColours;
       short[] biomeIds;
       long[] looks;
+      byte[] levels;
       byte[] blockLight;
       long[] biomeData;
       int biomeBits;

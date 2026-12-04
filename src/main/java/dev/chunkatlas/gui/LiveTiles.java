@@ -1,16 +1,10 @@
 package dev.chunkatlas.gui;
 
-import dev.chunkatlas.GameColours;
 import dev.chunkatlas.LiveChunks;
-import dev.chunkatlas.engine.BiomeIndex;
-import dev.chunkatlas.engine.BiomePalette;
-import dev.chunkatlas.engine.Look;
-import dev.chunkatlas.engine.RegionFacts;
-import dev.chunkatlas.engine.Shader;
-import dev.chunkatlas.engine.Surface;
-import dev.chunkatlas.engine.TileRenderer;
-import dev.chunkatlas.port.Gfx;
-import dev.chunkatlas.port.Tex;
+import dev.chunkatlas.engine.LiveHands;
+import dev.chunkatlas.engine.RefreshMarks;
+import dev.chunkatlas.engine.TurnOrder;
+import dev.chunkatlas.engine.WorldMap;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -22,32 +16,33 @@ import net.minecraft.client.Minecraft;
 
 final class LiveTiles {
    private static final int MAX_CHUNKS = 16384;
-
    private static final long TAKE_NS = 2_500_000L;
-
-   private static final int PAINTS = 4;
-   private static final long REPAINT_MS = 250L;
-
-   private static final long REREAD_MS = 10_000L;
+   private static final long REREAD_MS = 5_000L;
+   private static final int REREAD_REGIONS = 64;
+   private static final long SAVED_MS = 10_000L;
    private final Minecraft mc = Minecraft.getInstance();
    private final MapScreen map;
-   private final Map<Long, Region> regions = new LinkedHashMap<>(16, 0.75F, true);
+   private final Map<Long, Region> regions = new LinkedHashMap<>();
    private final Set<Long> fresh = new HashSet<>();
+   private final RefreshMarks marks = new RefreshMarks();
+   private Set<Long> shown = new HashSet<>();
+   private final Set<Long> notQueued = java.util.concurrent.ConcurrentHashMap.newKeySet();
+   private final TurnOrder queueTurns = new TurnOrder();
+   private final TurnOrder readTurns = new TurnOrder();
+   private int[] viewKey;
+   private Set<Long> viewSet = new HashSet<>();
    private int chunks;
    private long rereadAt;
-
+   private final Set<Long> drawn = new HashSet<>();
+   private String started;
    private int taken;
+   private int evicted;
 
    private static final class Region {
       final int rx;
       final int rz;
-      final int[][] pixels = new int[1024][];
       final long[] at = new long[1024];
       int count;
-      Tex texture;
-      int size;
-      boolean dirty;
-      long paintedAt;
 
       Region(int rx, int rz) {
          this.rx = rx;
@@ -57,69 +52,62 @@ final class LiveTiles {
 
    LiveTiles(MapScreen map) {
       this.map = map;
+      this.hands = new LiveHands(System::currentTimeMillis, (dim, where) -> map.paints() != null && map.paints().painting(dim, where));
    }
 
    private static long key(int x, int z) {
       return (long)x << 32 | z & 0xFFFFFFFFL;
    }
 
-   void draw(Gfx g, int baseRx, int baseRz, int level) {
+   void frame() {
+      this.drawn.clear();
       String dim = this.map.seedDimension();
-      int style = this.map.liveStyle();
-
-      if (this.map.live() == null || dim == null || style < 0 || this.map.liveCave()) {
+      if (this.map.live() == null || dim == null || this.map.paints() == null || this.map.liveCave()) {
          return;
       }
 
-      LiveChunks.watch(dim);
-      this.take(dim, style);
-      this.reread();
-      if (this.regions.isEmpty()) {
-         return;
+      boolean missed = LiveChunks.watch(dim);
+      if (missed) {
+         this.clear();
       }
 
-      double zoom = this.map.seedZoom();
-      double halfW = this.map.width / 2.0 / zoom;
-      double halfH = (this.map.seedBottom() - this.map.seedTop()) / 2.0 / zoom;
-      int rx0 = Math.floorDiv((int)Math.floor(this.map.seedCx() - halfW), 512);
-      int rx1 = Math.floorDiv((int)Math.floor(this.map.seedCx() + halfW), 512);
-      int rz0 = Math.floorDiv((int)Math.floor(this.map.seedCz() - halfH), 512);
-      int rz1 = Math.floorDiv((int)Math.floor(this.map.seedCz() + halfH), 512);
-      int size = 512 >> Math.max(0, Math.min(4, level));
-      int paints = PAINTS;
-      long now = System.currentTimeMillis();
-      for (Region r : new ArrayList<>(this.regions.values())) {
-         boolean seen = r.rx >= rx0 && r.rx <= rx1 && r.rz >= rz0 && r.rz <= rz1;
-         if (!seen) {
-            this.release(r);
-            continue;
-         }
-
-         if ((r.texture == null || r.size != size || r.dirty && now - r.paintedAt >= REPAINT_MS) && paints > 0) {
-            this.paint(r, size);
-            r.paintedAt = now;
-            paints--;
-         }
-
-         if (r.texture != null) {
-            g.blit(r.texture, (r.rx - baseRx) * 512, (r.rz - baseRz) * 512, 0.0F, 0.0F, 512, 512, r.size, r.size, r.size, r.size);
-         }
+      if (missed || !dim.equals(this.started)) {
+         this.started = dim;
+         LiveChunks.queueLoaded(dim, (int)Math.floor(this.map.seedCx() / 16.0), (int)Math.floor(this.map.seedCz() / 16.0));
       }
+
+      this.take(dim);
+      this.refresh(dim);
+      this.reread(dim);
+      this.drawn.addAll(this.regions.keySet());
    }
 
-   private void take(String dim, int style) {
+   Set<Long> drawnRegions() {
+      return this.drawn;
+   }
+
+   long[] drawnBits(long region) {
+      Region r = this.drawn.contains(region) ? this.regions.get(region) : null;
+      if (r == null) {
+         return null;
+      }
+
+      long[] out = new long[16];
+      for (int i = 0; i < 1024; i++) {
+         if (r.at[i] != 0L) {
+            out[i >> 6] |= 1L << (i & 63);
+         }
+      }
+
+      return out;
+   }
+
+   private void take(String dim) {
       long start = System.nanoTime();
-      Shader.Options options = (style & TileRenderer.DETAILED) != 0 ? TileRenderer.options(style, 1, GameColours.get()) : null;
+      WorldMap painting = this.map.paints();
       LiveChunks.Columns c;
       while (System.nanoTime() - start < TAKE_NS && (c = LiveChunks.poll()) != null) {
          if (!c.dimension().equals(dim)) {
-            continue;
-         }
-
-         int[] px;
-         try {
-            px = shade(c, style, options);
-         } catch (RuntimeException e) {
             continue;
          }
 
@@ -128,161 +116,208 @@ final class LiveTiles {
          int rz = c.cz() >> 5;
          Region r = this.regions.computeIfAbsent(k, x -> new Region(rx, rz));
          int i = (c.cz() & 31) * 32 + (c.cx() & 31);
-         if (r.pixels[i] == null) {
+         boolean held = r.at[i] != 0L;
+         r.at[i] = c.at();
+         this.taken++;
+         if (held && !this.waiting.containsKey(key(c.cx(), c.cz()))
+            && !painting.changed(dim, c.cx(), c.cz(), c.surface(), c.sides(), c.south(), c.at())) {
+            continue;
+         }
+
+         if (!held) {
             r.count++;
             this.chunks++;
          }
 
-         r.pixels[i] = px;
-         r.at[i] = c.at();
-         r.dirty = true;
+         this.waiting.put(key(c.cx(), c.cz()), c);
          this.fresh.add(k);
-         this.taken++;
       }
 
-      Iterator<Region> it = this.regions.values().iterator();
-      while (this.chunks > MAX_CHUNKS && it.hasNext()) {
-         Region r = it.next();
-         this.chunks -= r.count;
-         this.release(r);
+      if (this.hands.due() && !this.waiting.isEmpty()) {
+         Set<Long> where = new HashSet<>();
+         for (LiveChunks.Columns w : this.waiting.values()) {
+            painting.made(w.dimension(), w.cx(), w.cz(), w.surface(), w.sides(), w.south(), w.at());
+            where.add(key(w.cx() >> 5, w.cz() >> 5));
+         }
+
+         this.hands.handed(dim, where);
+         this.waiting.clear();
+      }
+
+      while (this.chunks > MAX_CHUNKS && !this.regions.isEmpty()) {
+         int[] view = this.viewRegions();
+         double vx = this.map.seedCx() / 512.0;
+         double vz = this.map.seedCz() / 512.0;
+         Region far = null;
+         double farRank = -1.0;
+         for (Region r : this.regions.values()) {
+            boolean seen = r.rx >= view[0] && r.rx <= view[2] && r.rz >= view[1] && r.rz <= view[3];
+            double d = (r.rx + 0.5 - vx) * (r.rx + 0.5 - vx) + (r.rz + 0.5 - vz) * (r.rz + 0.5 - vz);
+            double rank = seen ? d : d + 1.0e12;
+            if (rank > farRank) {
+               far = r;
+               farRank = rank;
+            }
+         }
+
+         if (far.rx >= view[0] && far.rx <= view[2] && far.rz >= view[1] && far.rz <= view[3]) {
+            this.marks.drop(key(far.rx, far.rz), System.currentTimeMillis());
+         }
+
+         this.gone(far, dim, null);
+         this.chunks -= far.count;
+         this.evicted += far.count;
+         this.regions.remove(key(far.rx, far.rz));
+      }
+   }
+
+   private final Map<Long, LiveChunks.Columns> waiting = new LinkedHashMap<>();
+   private final LiveHands hands;
+
+   void asked() {
+      this.hands.asked();
+   }
+
+   private void gone(Region r, String dim, long[] chunks) {
+      this.waiting.values().removeIf(c -> c.cx() >> 5 == r.rx && c.cz() >> 5 == r.rz && (chunks == null || (chunks[(c.cz() & 31) >> 1] & 1L << ((c.cz() & 1) * 32 + (c.cx() & 31))) != 0L));
+      WorldMap painting = this.map.paints();
+      if (painting != null) {
+         long[] all = chunks;
+         if (all == null) {
+            all = new long[16];
+            java.util.Arrays.fill(all, -1L);
+         }
+
+         painting.madeSaved(dim, r.rx, r.rz, all);
+      }
+   }
+
+   Set<Long> regionKeys() {
+      return this.regions.keySet();
+   }
+
+   private int[] viewRegions() {
+      double zoom = this.map.seedZoom();
+      double halfW = this.map.width / 2.0 / zoom;
+      double halfH = (this.map.seedBottom() - this.map.seedTop()) / 2.0 / zoom;
+      return new int[]{Math.floorDiv((int)Math.floor(this.map.seedCx() - halfW), 512), Math.floorDiv((int)Math.floor(this.map.seedCz() - halfH), 512),
+         Math.floorDiv((int)Math.floor(this.map.seedCx() + halfW), 512), Math.floorDiv((int)Math.floor(this.map.seedCz() + halfH), 512)};
+   }
+
+   private Set<Long> inView() {
+      int[] v = this.viewRegions();
+      if (!java.util.Arrays.equals(v, this.viewKey)) {
+         Set<Long> set = new HashSet<>();
+         for (int z = v[1]; z <= v[3]; z++) {
+            for (int x = v[0]; x <= v[2]; x++) {
+               set.add(key(x, z));
+            }
+         }
+
+         this.viewKey = v;
+         this.viewSet = set;
+      }
+
+      return this.viewSet;
+   }
+
+   private void refresh(String dim) {
+      Set<Long> view = this.inView();
+      this.marks.keepOnly(view);
+      long now = System.currentTimeMillis();
+      for (long k : LiveChunks.takeDropped(dim)) {
+         if (view.contains(k)) {
+            this.marks.drop(k, now);
+         }
+      }
+
+      Set<Long> back = new HashSet<>();
+      for (Iterator<Long> it = this.notQueued.iterator(); it.hasNext();) {
+         back.add(it.next());
          it.remove();
       }
-   }
 
-   private static int[] shade(LiveChunks.Columns c, int style, Shader.Options options) {
-      int a = LiveChunks.APRON;
-      int side = LiveChunks.SIDE;
-      boolean biomes = (style & TileRenderer.BIOMES) != 0;
-      int[] out;
-      if (options != null) {
-         Surface s = c.surface();
-         if (biomes) {
-            s = s.copy();
-            for (int i = 0; i < s.top.length; i++) {
-               int colour = s.drawn(i) ? biomeColour(s.biome[i]) : 0;
-               if (colour != 0) {
-                  s.top[i] = Surface.top(Look.of(colour, 255, Look.TINT_NONE, (s.top[i] & Surface.LEAVES) != 0 ? Look.LEAVES : 0L, 0));
-                  s.depth[i] = 0;
-                  s.cover[i] = 0;
-               }
-            }
-         }
-
-         out = Shader.shade(s, a, options, new int[256]);
-      } else {
-         int[] base = c.colour();
-         if (biomes) {
-            base = base.clone();
-            for (int i = 0; i < base.length; i++) {
-               int colour = base[i] != 0 ? biomeColour(c.surface().biome[i]) : 0;
-               if (colour != 0) {
-                  base[i] = 0xFF000000 | colour;
-               }
-            }
-         }
-
-         int[] all = TileRenderer.shadeVanilla(base, c.height(), c.water(), side, (style & TileRenderer.CONTOURS) != 0);
-         out = new int[256];
-         for (int z = 0; z < 16; z++) {
-            System.arraycopy(all, (z + a) * side + a, out, z * 16, 16);
+      this.shown.removeAll(back);
+      Set<Long> waiting = new HashSet<>();
+      for (long k : view) {
+         if (!this.shown.contains(k) && LiveChunks.reaches(k)) {
+            waiting.add(k);
          }
       }
 
-      return out;
+      Set<Long> entering = new HashSet<>(this.queueTurns.pick(waiting, this.map.seedCx() / 512.0, this.map.seedCz() / 512.0, REREAD_REGIONS));
+      this.shown.retainAll(view);
+      this.shown.addAll(entering);
+      LiveChunks.queueRegions(dim, entering, left -> this.notQueued.addAll(left));
    }
 
-   private static int biomeColour(int biome) {
-      String name = biome < 0 ? null : BiomeIndex.name(biome);
-      return name == null ? 0 : BiomePalette.colour(name);
-   }
-
-   private void paint(Region r, int size) {
-      if (r.texture == null || r.size != size) {
-         this.release(r);
-         r.size = size;
-         r.texture = Tex.create("Chunk Atlas live chunks", size, size);
-      }
-
-      int per = size / 32;
-      int step = 16 / per;
-      int[] abgr = new int[size * size];
-      for (int i = 0; i < 1024; i++) {
-         int[] px = r.pixels[i];
-         if (px == null) {
-            continue;
-         }
-
-         int ox = (i & 31) * per;
-         int oz = (i >> 5) * per;
-         for (int z = 0; z < per; z++) {
-            for (int x = 0; x < per; x++) {
-               abgr[(oz + z) * size + ox + x] = abgr(average(px, x * step, z * step, step));
-            }
-         }
-      }
-
-      r.texture.putAbgr(abgr);
-      r.texture.upload();
-      r.dirty = false;
-   }
-
-   private static int average(int[] px, int x0, int z0, int step) {
-      if (step == 1) {
-         return px[z0 * 16 + x0];
-      }
-
-      int red = 0;
-      int green = 0;
-      int blue = 0;
-      int n = 0;
-      for (int z = z0; z < z0 + step; z++) {
-         for (int x = x0; x < x0 + step; x++) {
-            int c = px[z * 16 + x];
-            if (c >>> 24 != 0) {
-               red += c >> 16 & 0xFF;
-               green += c >> 8 & 0xFF;
-               blue += c & 0xFF;
-               n++;
-            }
-         }
-      }
-
-      return n == 0 ? 0 : 0xFF000000 | red / n << 16 | green / n << 8 | blue / n;
-   }
-
-   private static int abgr(int c) {
-      return c & 0xFF00FF00 | (c >> 16 & 0xFF) | (c & 0xFF) << 16;
-   }
-
-   private void reread() {
+   private void reread(String dim) {
       long now = System.currentTimeMillis();
-      if (this.fresh.isEmpty() || now - this.rereadAt < REREAD_MS) {
+      if (now - this.rereadAt < REREAD_MS) {
          return;
       }
 
+      this.release(dim, now);
+      double vx = this.map.seedCx() / 512.0;
+      double vz = this.map.seedCz() / 512.0;
+      List<Long> due = this.marks.due(now, this.inView(), vx, vz, Integer.MAX_VALUE);
+      Set<Long> want = new HashSet<>(this.fresh);
+      want.addAll(due);
+      if (want.isEmpty()) {
+         return;
+      }
+
+      Set<Long> batch = new HashSet<>(this.readTurns.pick(want, vx, vz, REREAD_REGIONS));
       this.rereadAt = now;
-      this.map.reread(Set.copyOf(this.fresh));
-      this.fresh.clear();
+      if (this.map.reread(batch)) {
+         this.fresh.removeAll(batch);
+         for (Region r : this.regions.values()) {
+            long k = key(r.rx, r.rz);
+            if (batch.contains(k)) {
+               this.fresh.add(k);
+            }
+         }
+
+         List<Long> refreshed = new ArrayList<>(due);
+         refreshed.retainAll(batch);
+         this.marks.done(refreshed, now);
+         LiveChunks.queueRegions(dim, new HashSet<>(refreshed), left -> { });
+      }
    }
 
-   void saved(long region, long modified, long[] drawn, RegionFacts facts) {
-      Region r = this.regions.get(region);
-      if (r == null) {
-         return;
-      }
+   void again(Set<Long> regions) {
+      this.fresh.addAll(regions);
+   }
 
-      for (int i = 0; i < 1024; i++) {
-         if (r.pixels[i] != null && (drawn[i >> 6] & 1L << (i & 63)) != 0L && modified >= r.at[i] && (facts == null || facts.state[i] == RegionFacts.FULL)) {
-            r.pixels[i] = null;
+   private void release(String dim, long now) {
+      for (Iterator<Region> it = this.regions.values().iterator(); it.hasNext();) {
+         Region r = it.next();
+         long[] left = this.map.paints().madeInFile(dim, r.rx, r.rz);
+         boolean any = false;
+         for (int i = 0; i < 1024; i++) {
+            long bit = 1L << (i & 63);
+            if ((left[i >> 6] & bit) == 0L) {
+               continue;
+            }
+
+            if (r.at[i] == 0L || now - r.at[i] < SAVED_MS || this.waiting.containsKey(key(r.rx * 32 + (i & 31), r.rz * 32 + (i >> 5)))) {
+               left[i >> 6] &= ~bit;
+               continue;
+            }
+
+            any = true;
+            r.at[i] = 0L;
             r.count--;
             this.chunks--;
-            r.dirty = true;
          }
-      }
 
-      if (r.count == 0) {
-         this.release(r);
-         this.regions.remove(region);
+         if (any) {
+            this.gone(r, dim, left);
+         }
+
+         if (r.count == 0) {
+            it.remove();
+         }
       }
    }
 
@@ -302,38 +337,74 @@ final class LiveTiles {
       return b;
    }
 
-   private void release(Region r) {
-      if (r.texture != null) {
-         r.texture.close();
-         r.texture = null;
-      }
-   }
-
    void clear() {
-      for (Region r : this.regions.values()) {
-         this.release(r);
+      this.regions.clear();
+      this.waiting.clear();
+      if (this.map.paints() != null) {
+         this.map.paints().forgetMade();
       }
 
-      this.regions.clear();
       this.fresh.clear();
+      this.marks.clear();
+      this.shown.clear();
+      this.queueTurns.clear();
+      this.readTurns.clear();
+      this.viewKey = null;
+      this.viewSet = new HashSet<>();
       this.chunks = 0;
+      this.started = null;
    }
 
    String tourSummary() {
-      int pictures = 0;
       List<String> where = new ArrayList<>();
       for (Region r : this.regions.values()) {
-         pictures += r.texture == null ? 0 : 1;
          if (where.size() < 6) {
             where.add(r.rx + "," + r.rz + " (" + r.count + ")");
          }
       }
 
-      return LiveChunks.tourCounts() + "; " + this.taken + " chunks taken live, " + this.chunks + " held in " + this.regions.size() + " regions " + where + ", " + pictures + " pictures";
+      return LiveChunks.tourCounts() + "; " + this.taken + " chunks taken live, " + this.chunks + " held in " + this.regions.size() + " regions " + where;
+   }
+
+   int[] tourLive(java.util.function.Function<Long, int[][]> rects, java.util.function.BiPredicate<Integer, Integer> explored) {
+      int drawn = 0;
+      int has = 0;
+      for (Region r : this.regions.values()) {
+         for (int[] c : rects.apply(key(r.rx, r.rz))) {
+            for (int z = c[1]; z < c[1] + c[3]; z++) {
+               for (int x = c[0]; x < c[0] + c[2]; x++) {
+                  drawn += r.at[z * 32 + x] == 0L ? 0 : 1;
+               }
+            }
+         }
+
+         for (int i = 0; i < 1024; i++) {
+            has += r.at[i] != 0L && explored.test(r.rx * 32 + (i & 31), r.rz * 32 + (i >> 5)) ? 1 : 0;
+         }
+      }
+
+      return new int[]{this.chunks, drawn, has};
+   }
+
+   int tourHeld() {
+      return this.chunks;
+   }
+
+   int tourRefreshing() {
+      return this.marks.size();
+   }
+
+   int tourEvicted() {
+      return this.evicted;
+   }
+
+   boolean tourPainted(int cx, int cz) {
+      Region r = this.regions.get(key(cx >> 5, cz >> 5));
+      return r != null && r.at[(cz & 31) * 32 + (cx & 31)] != 0L && !this.waiting.containsKey(key(cx, cz));
    }
 
    boolean tourHas(int cx, int cz) {
       Region r = this.regions.get(key(cx >> 5, cz >> 5));
-      return r != null && r.pixels[(cz & 31) * 32 + (cx & 31)] != null;
+      return r != null && r.at[(cz & 31) * 32 + (cx & 31)] != 0L;
    }
 }

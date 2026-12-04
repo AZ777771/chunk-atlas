@@ -37,12 +37,10 @@ public final class LiveWork {
    }
 
    private final List<Item> items = new ArrayList<>();
-
    private final Map<Key, ArrayDeque<Long>> waiting = new HashMap<>();
    private int item;
    private int spot;
    private int left;
-
    private long sinceMade;
 
    public synchronized void add(ServerEdit edit) {

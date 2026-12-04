@@ -20,17 +20,28 @@ import net.minecraft.world.level.storage.LevelResource;
 
 public final class Borders {
    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Chunk Atlas");
-
    private static final double JUMP = 12.0;
-
    private static final double MARGIN = 1.5;
-
-   private static final double SHOW_WITHIN = 16.0;
+   private static final String COLOURED = "minecraft:dust";
    private static final int MESSAGE_EVERY = 40;
+   private static final int CHAT_MESSAGE_EVERY = 200;
+   private static final int NO_SPOT_WAIT = 20;
    private static volatile Borders current;
 
-   public record Options(String message, String sound, String effect, boolean edge, String edgeParticle) {
-      public static final Options DEFAULT = new Options("You can't go past the border", "minecraft:entity.enderman.teleport", "minecraft:portal", true, "minecraft:end_rod");
+   public record Options(
+      String message, String sound, String effect, boolean edge, String edgeParticle, boolean opsCross, boolean chat, int edgeRange, int edgeColour, boolean mobsOutside
+   ) {
+      public static final Options DEFAULT = new Options(
+         "You can't go past the border", "minecraft:entity.enderman.teleport", "minecraft:portal", true, "minecraft:end_rod", false, false, 16, -1, true
+      );
+
+      public int range() {
+         return this.edgeRange <= 8 ? 8 : this.edgeRange >= 32 ? 32 : 16;
+      }
+   }
+
+   public static boolean takesColour(String particle) {
+      return particle != null && particle.strip().equals(COLOURED);
    }
 
    private record Spot(String dimension, double x, double y, double z) {
@@ -43,6 +54,7 @@ public final class Borders {
    private volatile Map<String, BorderBook.Border> shown = Map.of();
    private final Map<UUID, Spot> lastInside = new HashMap<>();
    private final Map<UUID, Integer> toldAt = new HashMap<>();
+   private final Map<UUID, Integer> noSpotUntil = new HashMap<>();
    private int ticks;
    private volatile int version;
 
@@ -79,6 +91,16 @@ public final class Borders {
    public static Borders of(MinecraftServer server) {
       Borders now = current;
       return now != null && now.server == server ? now : null;
+   }
+
+   public static boolean blocksSpawn(ServerLevel level, BlockPos pos) {
+      Borders now = current;
+      if (options.mobsOutside() || now == null || now.server != level.getServer()) {
+         return false;
+      }
+
+      BorderBook.Border b = now.shown.get(Ids.of(level.dimension()));
+      return b != null && !b.area().contains(pos.getX() + 0.5, pos.getZ() + 0.5);
    }
 
    public static void stopping(MinecraftServer server) {
@@ -134,6 +156,7 @@ public final class Borders {
       if (this.ticks % 200 == 0) {
          this.lastInside.keySet().removeIf(id -> this.server.getPlayerList().getPlayer(id) == null);
          this.toldAt.keySet().removeIf(id -> this.server.getPlayerList().getPlayer(id) == null);
+         this.noSpotUntil.keySet().removeIf(id -> this.server.getPlayerList().getPlayer(id) == null);
       }
    }
 
@@ -142,7 +165,7 @@ public final class Borders {
       String dim = Ids.of(level.dimension());
       BorderBook.Border b = this.book.get(dim);
       UUID id = p.getUUID();
-      if (b == null || p.isSpectator()) {
+      if (b == null || p.isSpectator() || o.opsCross() && Players.isOp(p)) {
          this.lastInside.remove(id);
          return;
       }
@@ -152,7 +175,7 @@ public final class Borders {
       Area area = b.area();
       if (area.contains(x, z)) {
          this.lastInside.put(id, new Spot(dim, x, p.getY(), z));
-         if (o.edge() && this.ticks % 10 == 0 && area.edgeDistance(x, z) < SHOW_WITHIN) {
+         if (o.edge() && this.ticks % 10 == 0 && area.edgeDistance(x, z) < o.range()) {
             this.edge(level, p, area, o);
          }
 
@@ -161,13 +184,23 @@ public final class Borders {
 
       Spot was = this.lastInside.get(id);
       boolean jumped = was == null || !was.dimension().equals(dim) || Math.hypot(was.x() - x, was.z() - z) > JUMP;
-      if (p.isPassenger()) {
+      Integer waitUntil = this.noSpotUntil.get(id);
+      double[] land = b.wrap() && !jumped && (waitUntil == null || this.ticks >= waitUntil) ? landing(level, area, p) : null;
+      if (b.wrap() && !jumped && land == null && (waitUntil == null || this.ticks >= waitUntil)) {
+         this.noSpotUntil.put(id, this.ticks + NO_SPOT_WAIT);
+      }
+
+      if (p.isPassenger() && land == null) {
          p.stopRiding();
       }
 
-      if (b.wrap() && !jumped) {
-         double[] to = area.wrap(x, z, MARGIN + 1.0);
-         Players.teleport(p, level, to[0], ground(level, to[0], to[1], p.getY()), to[1]);
+      if (land != null) {
+         if (p.isPassenger()) {
+            Players.teleportWithVehicle(p, level, land[0], land[1], land[2]);
+         } else {
+            Players.teleport(p, level, land[0], land[1], land[2]);
+         }
+
          p.resetFallDistance();
          Players.sound(level, p, o.sound());
       } else if (jumped) {
@@ -193,13 +226,13 @@ public final class Borders {
 
    private boolean tell(ServerPlayer p, Options o) {
       Integer at = this.toldAt.get(p.getUUID());
-      if (at != null && this.ticks - at < MESSAGE_EVERY) {
+      if (at != null && this.ticks - at < (o.chat() ? CHAT_MESSAGE_EVERY : MESSAGE_EVERY)) {
          return false;
       }
 
       this.toldAt.put(p.getUUID(), this.ticks);
       if (o.message() != null && !o.message().isBlank()) {
-         p.sendSystemMessage(Component.literal(o.message()), true);
+         p.sendSystemMessage(Component.literal(o.message()), !o.chat());
       }
 
       return true;
@@ -219,11 +252,63 @@ public final class Borders {
       for (int k = -12; k <= 12; k += 2) {
          double[] q = area.nearestEdge(e[0] + tx * k, e[1] + tz * k);
          for (int h = 0; h < 3; h++) {
-            if (!Players.particles(level, p, o.edgeParticle(), q[0], p.getY() + 0.3 + h, q[1], 1, 0.0)) {
+            if (!Players.particles(level, p, o.edgeParticle(), takesColour(o.edgeParticle()) ? o.edgeColour() : -1, q[0], p.getY() + 0.3 + h, q[1], 1, 0.0)) {
                return;
             }
          }
       }
+   }
+
+   private static double[] landing(ServerLevel level, Area area, ServerPlayer p) {
+      double[] to = area.wrap(p.getX(), p.getZ(), MARGIN + 1.0);
+      int lo = dev.chunkatlas.port.Heights.min(level);
+      int hi = dev.chunkatlas.port.Heights.maxInclusive(level);
+      boolean keep = p.getAbilities().flying || p.isFallFlying();
+      boolean roof = level.dimensionType().hasCeiling();
+      byte[] column = new byte[hi - lo + 1];
+      int top = roof ? Math.min(column.length, level.dimensionType().logicalHeight()) : column.length;
+      for (int[] d : WrapSpot.offsets(WrapSpot.SEARCH)) {
+         double px = to[0] + d[0];
+         double pz = to[1] + d[1];
+         if (!area.contains(px, pz) || area.edgeDistance(px, pz) < 1.0) {
+            continue;
+         }
+
+         int bx = (int)Math.floor(px);
+         int bz = (int)Math.floor(pz);
+         level.getChunk(bx >> 4, bz >> 4);
+         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+         for (int i = 0; i < column.length; i++) {
+            column[i] = kind(level, pos.set(bx, lo + i, bz));
+         }
+
+         int feet = WrapSpot.stand(column, (int)Math.floor(p.getY()) - lo, keep, roof, top);
+         if (feet >= 0) {
+            return new double[]{px, lo + feet, pz};
+         }
+      }
+
+      return null;
+   }
+
+   private static final java.util.Set<net.minecraft.world.level.block.Block> HARMFUL = java.util.Set.of(
+      net.minecraft.world.level.block.Blocks.MAGMA_BLOCK, net.minecraft.world.level.block.Blocks.CACTUS,
+      net.minecraft.world.level.block.Blocks.SWEET_BERRY_BUSH, net.minecraft.world.level.block.Blocks.WITHER_ROSE,
+      net.minecraft.world.level.block.Blocks.POWDER_SNOW, net.minecraft.world.level.block.Blocks.NETHER_PORTAL,
+      net.minecraft.world.level.block.Blocks.END_PORTAL, net.minecraft.world.level.block.Blocks.END_GATEWAY,
+      net.minecraft.world.level.block.Blocks.POINTED_DRIPSTONE);
+
+   private static byte kind(ServerLevel level, BlockPos pos) {
+      net.minecraft.world.level.block.state.BlockState state = level.getBlockState(pos);
+      if (state.is(net.minecraft.tags.BlockTags.FIRE) || state.is(net.minecraft.tags.BlockTags.CAMPFIRES) || state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA) || HARMFUL.contains(state.getBlock())) {
+         return WrapSpot.DEADLY;
+      }
+
+      if (!state.getCollisionShape(level, pos).isEmpty()) {
+         return WrapSpot.SOLID;
+      }
+
+      return state.getFluidState().isEmpty() ? WrapSpot.AIR : WrapSpot.WATER;
    }
 
    static double ground(ServerLevel level, double x, double z, double nearY) {
@@ -236,9 +321,10 @@ public final class Borders {
       int from = (int)Math.floor(nearY);
       int lo = dev.chunkatlas.port.Heights.min(level);
       int hi = dev.chunkatlas.port.Heights.maxInclusive(level);
+      int top = lo + Math.min(hi - lo + 1, level.dimensionType().logicalHeight());
       for (int d = 0; d < 64; d++) {
          for (int y : new int[]{from - d, from + d}) {
-            if (y > lo && y + 1 < hi && free(level, bx, y, bz) && free(level, bx, y + 1, bz) && !free(level, bx, y - 1, bz)) {
+            if (y > lo && y + 1 < top && free(level, bx, y, bz) && free(level, bx, y + 1, bz) && !free(level, bx, y - 1, bz)) {
                return y;
             }
          }

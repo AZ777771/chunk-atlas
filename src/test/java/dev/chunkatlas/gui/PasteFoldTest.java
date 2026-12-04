@@ -75,10 +75,8 @@ class PasteFoldTest {
       int full = PasteFold.width(PasteFold.bar(PasteFold.FULL, w, false), WIDE);
       assertEquals(PasteFold.FULL, PasteFold.fit(full, w, false, WIDE), "the whole row when it fits");
       assertTrue(PasteFold.fit(full - 1, w, false, WIDE) >= PasteFold.OPTIONS);
-
       int at2 = PasteFold.fit(scaled(854, 2) - 2 * Glass.MARGIN, w, false, WIDE);
       assertTrue(at2 >= PasteFold.OPTIONS && at2 < PasteFold.MOVE, "level " + at2);
-
       int last = Integer.MAX_VALUE;
       for (int level = PasteFold.FULL; level < PasteFold.LEVELS; level++) {
          int width = PasteFold.width(PasteFold.bar(level, w, false), WIDE);

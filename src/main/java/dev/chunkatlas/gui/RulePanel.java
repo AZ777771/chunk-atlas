@@ -5,6 +5,7 @@ import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.RegionFacts;
 import dev.chunkatlas.engine.WorldMap;
 import dev.chunkatlas.port.Gfx;
+import dev.chunkatlas.theme.Drawn;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -13,17 +14,18 @@ import net.minecraft.client.gui.Font;
 
 final class RulePanel {
    static final int CTRL = 16;
-
    static final int ROW = 20;
    static final int PAD = 8;
    static final int HEADER = 24;
    static final int FOOTER = 30;
    static final int COL_GAP = 12;
+   private static final int RIGHT_W = 104;
 
-   static final int RIGHT_W = 104;
+   static int rightW() {
+      return RIGHT_W + (UiPieces.SHEET.picture() ? 10 : 0);
+   }
 
    static final int BAR_W = 2;
-
    static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
       Thread t = new Thread(r, "Chunk Atlas rule count");
       t.setDaemon(true);
@@ -37,25 +39,34 @@ final class RulePanel {
    static int[] bounds(int width, int height) {
       int x = Glass.MARGIN;
       int y = Glass.MARGIN + Glass.tabsHeight() + 4;
-      int w = Math.min(width - 2 * Glass.MARGIN, Math.max(300, Math.min(460, width * 2 / 3)));
+      int w = Math.min(width - 2 * Glass.MARGIN, Math.max(300 + rightW() - RIGHT_W, Math.min(460, width * 2 / 3)));
       int h = Math.max(120, Math.min(310, height - y - Glass.MARGIN));
       return new int[]{x, y, w, h};
    }
 
    static int frame(Gfx g, Font font, int[] b, String title, String lead) {
-      Glass.panel(g, b[0], b[1], b[2], b[3]);
-      g.fill(b[0] + 1, b[1] + 1, b[0] + b[2] - 1, b[1] + b[3] - 1, 0x40000000);
+      if (UiPieces.SHEET.picture()) {
+         UiPieces.SHEET.draw(g, b[0], b[1], b[2], b[3]);
+      } else {
+         Glass.panel(g, b[0], b[1], b[2], b[3]);
+         UiPieces.SHEET.draw(g, b[0] + 1, b[1] + 1, b[2] - 2, b[3] - 2);
+      }
+
       int tx = b[0] + PAD;
       int ty = b[1] + (HEADER - 8) / 2;
-      g.text(font, title, tx, ty, Ui.WHITE);
+      Glass.parts(g, b[0], b[1], b[2], b[3], b[1] + HEADER, b[1] + b[3] - FOOTER);
+      if (lead == null || lead.isEmpty()) {
+         Glass.title(g, font, title, b[0], b[2], tx, b[0] + b[2] - 80, ty);
+      } else {
+         g.text(font, title, tx, ty, Ui.WHITE);
+      }
+
       if (lead != null && !lead.isEmpty()) {
          int lx = tx + font.width(title);
          String more = " · " + lead;
          g.text(font, font.plainSubstrByWidth(more, b[0] + b[2] - PAD - lx), lx, ty, Glass.LABEL);
       }
 
-      g.fill(b[0] + 1, b[1] + HEADER, b[0] + b[2] - 1, b[1] + HEADER + 1, Glass.RULE);
-      g.fill(b[0] + 1, b[1] + b[3] - FOOTER, b[0] + b[2] - 1, b[1] + b[3] - FOOTER + 1, Glass.RULE);
       return b[1] + HEADER + 1;
    }
 
@@ -72,11 +83,11 @@ final class RulePanel {
    }
 
    static int leftW(int[] b) {
-      return b[2] - 2 * PAD - COL_GAP - RIGHT_W;
+      return b[2] - 2 * PAD - COL_GAP - rightW();
    }
 
    static int rightX(int[] b) {
-      return b[0] + b[2] - PAD - RIGHT_W;
+      return b[0] + b[2] - PAD - rightW();
    }
 
    static int buttonWidth(Font font, String text) {
@@ -89,8 +100,7 @@ final class RulePanel {
 
    static void radio(Gfx g, Font font, List<Ui.Hit> hits, int x, int y, String label, boolean on, Runnable action) {
       boolean usable = action != null;
-      g.fill(x, y, x + 8, y + 8, usable ? 0xFFA0A0A0 : 0xFF555555);
-      g.fill(x + 1, y + 1, x + 7, y + 7, 0xFF1E1E1E);
+      Glass.box(g, x, y, false, usable);
       if (on) {
          g.fill(x + 2, y + 2, x + 6, y + 6, usable ? Glass.ACCENT : Ui.DIM);
       }
@@ -108,7 +118,7 @@ final class RulePanel {
          g.fill(x, y, x + w, y + h, Glass.TINT);
       }
 
-      int colour = !usable ? 0x30FFFFFF : hover ? 0xC0FFFFFF : 0x66FFFFFF;
+      int colour = !usable ? Glass.LINE : hover ? Glass.HOVER_EDGE : Glass.OUTLINE;
       for (int dx = 0; dx < w; dx += 4) {
          int to = Math.min(x + dx + 2, x + w);
          g.fill(x + dx, y, to, y + 1, colour);
@@ -121,7 +131,7 @@ final class RulePanel {
          g.fill(x + w - 1, y + dy, x + w, to, colour);
       }
 
-      g.text(font, text, x + (w - font.width(text)) / 2, y + (h - 8) / 2, usable ? Glass.SOFT : Glass.OFF, usable);
+      g.text(font, text, x + (w - font.width(text)) / 2, y + (h - 8) / 2, usable ? Glass.SOFT : Glass.OFF, usable && UiPieces.PANEL.shadow);
       if (usable) {
          hits.add(new Ui.Hit(x, y, x + w, y + h, action));
       }
@@ -130,11 +140,10 @@ final class RulePanel {
    static void dropdown(Gfx g, Font font, List<Ui.Hit> hits, int x, int y, int w, String text, int mouseX, int mouseY, Runnable action) {
       boolean usable = action != null;
       boolean hover = usable && Glass.over(mouseX, mouseY, x, y, w, CTRL);
-      g.fill(x, y, x + w, y + CTRL, hover ? Glass.HOT : Glass.TINT);
-      g.outline(x, y, w, CTRL, hover ? 0xC0FFFFFF : 0x38FFFFFF);
+      Drawn piece = Glass.drop(g, x, y, w, CTRL, usable || !UiPieces.DROP_OFF.picture(), hover);
       int arrow = font.width("▾");
-      g.text(font, font.plainSubstrByWidth(text, w - arrow - 9), x + 4, y + (CTRL - 8) / 2, usable ? Ui.WHITE : Glass.OFF);
-      g.text(font, "▾", x + w - arrow - 3, y + (CTRL - 8) / 2, usable ? Glass.SOFT : Glass.OFF);
+      g.text(font, font.plainSubstrByWidth(text, w - arrow - 9), x + 4, y + (CTRL - 8) / 2, usable ? piece.text : Glass.OFF, piece.shadow);
+      g.text(font, "▾", x + w - arrow - 3, y + (CTRL - 8) / 2, usable ? Glass.ARROW : Glass.OFF, piece.shadow);
       if (usable) {
          hits.add(new Ui.Hit(x, y, x + w, y + CTRL, action));
       }
@@ -142,32 +151,33 @@ final class RulePanel {
 
    static void stepper(Gfx g, Font font, List<Ui.Hit> hits, int x, int y, int w, String text, int mouseX, int mouseY, Runnable less, Runnable more) {
       int bw = CTRL;
-      Glass.button(g, font, hits, x, y, bw, CTRL, "−", Ui.WHITE, mouseX, mouseY, less);
+      Glass.button(g, font, hits, x, y, bw, CTRL, "−", ButtonKind.NORMAL, mouseX, mouseY, less);
       int vx = x + bw + 3;
       int vw = w - 2 * (bw + 3);
-      g.fill(vx, y, vx + vw, y + CTRL, 0xFF000000);
-      g.outline(vx, y, vw, CTRL, 0xFF6A6A6A);
+      UiPieces.FIELD.draw(g, vx, y, vw, CTRL);
       g.text(font, font.plainSubstrByWidth(text, vw - 6), vx + (vw - font.width(font.plainSubstrByWidth(text, vw - 6))) / 2, y + (CTRL - 8) / 2, Glass.ACCENT);
-      Glass.button(g, font, hits, x + w - bw, y, bw, CTRL, "+", Ui.WHITE, mouseX, mouseY, more);
+      Glass.button(g, font, hits, x + w - bw, y, bw, CTRL, "+", ButtonKind.NORMAL, mouseX, mouseY, more);
    }
 
    static void slider(Gfx g, int x, int y, int w, int h, double fraction, boolean hot) {
       int ty = y + h / 2;
-      g.fill(x, ty - 1, x + w, ty + 1, 0x33FFFFFF);
+      Glass.sliderTrack(g, x, ty, w, true);
       int kx = x + 2 + (int)Math.round((w - 4) * Math.max(0.0, Math.min(1.0, fraction)));
-      g.fill(x, ty - 1, kx, ty + 1, hot ? Glass.ACCENT : 0x998FB8FF);
-      g.fill(kx - 3, ty - 5, kx + 3, ty + 5, 0xFF000000);
-      g.fill(kx - 2, ty - 4, kx + 2, ty + 4, hot ? Ui.WHITE : Glass.ACCENT);
+      Glass.sliderFill(g, x, ty, kx - x, hot);
+      if (!Glass.sliderKnob(g, x, w, kx, ty, true)) {
+         UiPieces.SLIDER_KNOB.draw(g, kx - 3, ty - 5, 6, 10);
+         g.fill(kx - 2, ty - 4, kx + 2, ty + 4, hot ? Ui.WHITE : Glass.ACCENT);
+      }
    }
 
    static void fades(Gfx g, int x, int y, int w, int h, boolean top, boolean bottom) {
       int d = Math.min(10, h / 3);
       if (top) {
-         g.gradient(x, y, x + w, y + d, 0xC0000000, 0x00000000);
+         g.gradient(x, y, x + w, y + d, Glass.FADE, Glass.FADE & 0xFFFFFF);
       }
 
       if (bottom) {
-         g.gradient(x, y + h - d, x + w, y + h, 0x00000000, 0xC0000000);
+         g.gradient(x, y + h - d, x + w, y + h, Glass.FADE & 0xFFFFFF, Glass.FADE);
       }
    }
 
@@ -178,8 +188,7 @@ final class RulePanel {
 
       int knob = Math.max(12, h * h / Math.max(1, content));
       int at = y + (h - knob) * scroll / Math.max(1, content - h);
-      g.fill(x, y, x + BAR_W, y + h, 0x20FFFFFF);
-      g.fill(x, at, x + BAR_W, at + knob, hot ? 0xC0FFFFFF : 0x80FFFFFF);
+      Glass.scrollbar(g, x, y, h, at, knob, hot);
    }
 
    static int[] knob(int y, int h, int content, int scroll) {
@@ -188,7 +197,7 @@ final class RulePanel {
    }
 
    static void progress(Gfx g, int x, int y, int w, double fraction) {
-      g.fill(x, y, x + w, y + 2, 0xFF262A30);
+      g.fill(x, y, x + w, y + 2, Glass.SPLIT);
       g.fill(x, y, x + (int)Math.round(w * Math.max(0.0, Math.min(1.0, fraction))), y + 2, Glass.ACCENT);
    }
 

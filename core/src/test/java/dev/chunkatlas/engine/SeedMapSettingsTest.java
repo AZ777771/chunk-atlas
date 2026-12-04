@@ -52,7 +52,6 @@ class SeedMapSettingsTest {
       assertTrue(next.kindShown("minecraft:mineshaft"));
       assertFalse(next.kindShown("minecraft:village"));
       assertTrue(next.featuresOpen());
-
       assertNull(next.seed());
 
       next.show(false);
@@ -64,5 +63,23 @@ class SeedMapSettingsTest {
       assertFalse(third.shown());
       assertFalse(third.accepted());
       assertTrue(third.slime());
+   }
+
+   @Test
+   void turningTheLastChoiceOffMakesNewWorldsStartWithTheSeedMapOff() throws Exception {
+      Path home = this.dir.resolve("home");
+      SeedMapSettings.hideLast(home);
+      assertFalse(Files.exists(home.resolve("seedmap").resolve("last.properties")));
+      SeedMapSettings first = SeedMapSettings.load(home, Files.createDirectories(this.dir.resolve("a")));
+      first.accept();
+      first.show(true);
+      first.slime(true);
+      first.save();
+      assertTrue(SeedMapSettings.load(home, Files.createDirectories(this.dir.resolve("b"))).shown());
+      SeedMapSettings.hideLast(home);
+      SeedMapSettings next = SeedMapSettings.load(home, Files.createDirectories(this.dir.resolve("c")));
+      assertFalse(next.shown());
+      assertTrue(next.slime());
+      assertTrue(SeedMapSettings.load(home, this.dir.resolve("a")).shown());
    }
 }

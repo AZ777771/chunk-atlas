@@ -33,11 +33,15 @@ final class Thumbnail {
    }
 
    static void frame(Gfx g, int x, int y, int w, int h) {
-      g.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xFF000000);
+      g.fill(x - 1, y - 1, x + w + 1, y + h + 1, Glass.FIELD);
       g.fill(x, y, x + w, y + h, MapScreen.NOT_MADE);
    }
 
    static void draw(Gfx g, MapScreen map, int x, int y, int w, int h, ChunkSelection sel, int tone, boolean guards) {
+      draw(g, map, x, y, w, h, sel, tone, guards, null);
+   }
+
+   static void draw(Gfx g, MapScreen map, int x, int y, int w, int h, ChunkSelection sel, int tone, boolean guards, PasteView.Picture pic) {
       frame(g, x, y, w, h);
       int[] b = sel == null ? null : bounds(sel);
       if (b == null) {
@@ -48,7 +52,6 @@ final class Thumbnail {
       int minZ = b[1];
       int maxX = b[2];
       int maxZ = b[3];
-
       int cw = maxX - minX + 5;
       int ch = maxZ - minZ + 5;
       double px = Math.max(0.25, Math.min(8.0, Math.min(w / (double)cw, h / (double)ch)));
@@ -67,9 +70,19 @@ final class Thumbnail {
                int tz = (int)Math.floor(oz + rz * 32 * px);
                int size = (int)Math.ceil(32 * px);
                int tex = (Integer)held[1];
-               g.blit((Tex)held[0], tx, tz, 0.0F, 0.0F, size, size, tex, tex, tex, tex);
+               if (map.drawLit(g, rx, rz, tx, tz, size)) {
+                  continue;
+               }
+
+               g.blit((Tex)held[0], tx, tz, 0.0F, 0.0F, size, size, tex, tex, tex, ((Tex)held[0]).height());
             }
          }
+      }
+
+      boolean terrain = pic != null && pic.hasTerrain();
+      if (pic != null) {
+         pic.drawTerrain(g, ox, oz, px);
+         pic.drawBlend(g, ox, oz, px);
       }
 
       int rgb = tone & 0xFFFFFF;
@@ -88,7 +101,7 @@ final class Thumbnail {
             int z0 = (int)Math.floor(oz + cz * px);
             int x1 = Math.max(x0 + 1, (int)Math.floor(ox + (cx + 1) * px));
             int z1 = Math.max(z0 + 1, (int)Math.floor(oz + (cz + 1) * px));
-            g.fill(x0, z0, x1, z1, (map == null ? 0x90000000 : 0x50000000) | rgb);
+            g.fill(x0, z0, x1, z1, (terrain ? MapInk.SMALL_TERRAIN : map == null ? MapInk.SMALL_BARE : MapInk.SMALL) | rgb);
             if (px >= 2.0) {
                if (!sel.contains(cx, cz - 1)) {
                   g.fill(x0, z0, x1, z0 + 1, 0xFF000000 | rgb);
@@ -121,12 +134,12 @@ final class Thumbnail {
                int z0 = (int)Math.floor(oz + cz * px);
                int x1 = (int)Math.floor(ox + (cx + 1) * px);
                int z1 = (int)Math.floor(oz + (cz + 1) * px);
-               g.fill(x0, z0, x1, z1, 0x40FFD84A);
+               g.fill(x0, z0, x1, z1, MapInk.MATCH | MapInk.SMALL_WARNED);
                for (int d = x0 - z1; d < x1 - z0; d += 3) {
                   for (int zz = z0; zz < z1; zz++) {
                      int xx = zz + d;
                      if (xx >= x0 && xx < x1) {
-                        g.fill(xx, zz, xx + 1, zz + 1, 0xA0FFD84A);
+                        g.fill(xx, zz, xx + 1, zz + 1, MapInk.MATCH | MapInk.SMALL_WARNED_DOT);
                      }
                   }
                }

@@ -1,5 +1,7 @@
 package dev.chunkatlas;
 
+import dev.chunkatlas.engine.TrailSteps;
+import dev.chunkatlas.port.Events;
 import dev.chunkatlas.port.Ids;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -8,13 +10,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.world.level.storage.LevelResource;
 
 public final class Footsteps {
    private static final int STEP = 4;
+   private static final double FAST = 1.0;
    private static final int KEEP = 20_000;
    private static final long SAVE_MS = 30_000L;
 
@@ -24,16 +26,17 @@ public final class Footsteps {
    private static int count;
    private static long savedAt;
    private static boolean dirty;
-
    private static int changes;
+   private static double lastX = Double.NaN;
+   private static double lastZ = Double.NaN;
 
    private Footsteps() {
    }
 
    static void register() {
-      ClientTickEvents.END_CLIENT_TICK.register(Footsteps::tick);
-      net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> save());
-      net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> save());
+      Events.clientTick(Footsteps::tick);
+      Events.clientStopping(() -> save());
+      Events.left(mc -> save());
    }
 
    public static String key(String worldFolderName, boolean server) {
@@ -42,7 +45,7 @@ public final class Footsteps {
 
    private static void tick(Minecraft mc) {
       String k = null;
-      if (mc.level != null && mc.player != null) {
+      if (mc.level != null && mc.player != null && Settings.footsteps()) {
          IntegratedServer server = mc.getSingleplayerServer();
          if (server != null) {
             k = key(server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName().toString(), false);
@@ -58,6 +61,7 @@ public final class Footsteps {
          dimension = dim;
          count = 0;
          changes++;
+         lastX = Double.NaN;
          if (k != null) {
             load(file(k, dim));
          }
@@ -69,7 +73,15 @@ public final class Footsteps {
 
       int x = mc.player.getBlockX();
       int z = mc.player.getBlockZ();
-      if (count == 0 || Math.abs(x - points[3 * count - 3]) >= STEP || Math.abs(z - points[3 * count - 2]) >= STEP) {
+      double speed = Double.isNaN(lastX) ? 0.0 : Math.hypot(mc.player.getX() - lastX, mc.player.getZ() - lastZ);
+      lastX = mc.player.getX();
+      lastZ = mc.player.getZ();
+      if (count > 0 && speed > FAST && speed < 64.0) {
+         int[] along = TrailSteps.between(points[3 * count - 3], points[3 * count - 2], x, z, STEP);
+         for (int i = 0; i < along.length; i += 2) {
+            add(along[i], along[i + 1]);
+         }
+      } else if (count == 0 || Math.abs(x - points[3 * count - 3]) >= STEP || Math.abs(z - points[3 * count - 2]) >= STEP) {
          add(x, z);
       }
 
@@ -98,6 +110,15 @@ public final class Footsteps {
 
    public static int changes() {
       return changes;
+   }
+
+   public static int[] liveTail(int max) {
+      if (key == null) {
+         return new int[0];
+      }
+
+      int from = Math.max(0, count - max);
+      return Arrays.copyOfRange(points, 3 * from, 3 * count);
    }
 
    public static boolean walking(String trailKey, String dim) {

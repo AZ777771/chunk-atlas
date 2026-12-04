@@ -20,7 +20,6 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 final class SeedPanel {
    private static final int MIN_W = 220;
    private static final int PAD = 6;
-
    private static final int ROW = 18;
    private static final int BIOME_ROW = 12;
    private static final int BOX_H = 16;
@@ -116,7 +115,7 @@ final class SeedPanel {
 
    private EditBox seedBox() {
       if (this.seedBox == null) {
-         this.seedBox = new EditBox(this.font, 0, 0, 100, BOX_H, Component.translatable("chunkatlas.seed.server.hint"));
+         this.seedBox = new TextBox(this.font, 0, 0, 100, BOX_H, Component.translatable("chunkatlas.seed.server.hint"));
          this.seedBox.setMaxLength(64);
       }
 
@@ -125,7 +124,7 @@ final class SeedPanel {
 
    private EditBox search() {
       if (this.search == null) {
-         this.search = new EditBox(this.font, 0, 0, 100, BOX_H, Component.translatable("chunkatlas.seed.biomes.search"));
+         this.search = new TextBox(this.font, 0, 0, 100, BOX_H, Component.translatable("chunkatlas.seed.biomes.search"));
          this.search.setHint(Texts.searchHint(Component.translatable("chunkatlas.seed.biomes.search")));
          this.search.setMaxLength(40);
          this.search.setResponder(text -> {
@@ -150,6 +149,7 @@ final class SeedPanel {
    private void useSeed() {
       Long seed = SeedMapSettings.parseSeed(this.seedBox().getValue());
       if (seed != null) {
+         dev.chunkatlas.engine.RecentSeeds.remember(dev.chunkatlas.ChunkAtlas.home(), this.seedBox().getValue());
          this.layer.useSeed(seed);
          this.editingSeed = false;
          this.unfocus();
@@ -304,11 +304,9 @@ final class SeedPanel {
       List<Component> tip = null;
       int row = this.y + 5;
       g.text(this.font, Ui.t("chunkatlas.seed.pill"), this.x + PAD, row, Ui.WHITE);
-
       String shownLabel = Ui.t("chunkatlas.seed.panel.shown");
       int cx = this.x + this.w - PAD - 12 - this.font.width(shownLabel);
       Glass.check(g, this.font, hits, cx, row, shownLabel, this.layer.shown(), ready || needsSeed ? this.layer::toggle : null);
-
       row += 13;
       String terrainLabel = Ui.t("chunkatlas.seed.menu.terrain");
       String structuresLabel = Ui.t("chunkatlas.seed.menu.structures");
@@ -342,9 +340,9 @@ final class SeedPanel {
 
          boolean any = !all.isEmpty() && ready;
          int bw = this.font.width(Ui.t("chunkatlas.seed.types.all")) + 12;
-         Glass.button(g, this.font, hits, this.x + PAD, row, bw, 14, Ui.t("chunkatlas.seed.types.all"), Ui.WHITE, mx, my, any ? () -> this.setAll(all, true) : null);
+         Glass.button(g, this.font, hits, this.x + PAD, row, bw, Glass.SMALL_BUTTON_H, Ui.t("chunkatlas.seed.types.all"), ButtonKind.NORMAL, mx, my, any ? () -> this.setAll(all, true) : null);
          int bw2 = this.font.width(Ui.t("chunkatlas.seed.types.none")) + 12;
-         Glass.button(g, this.font, hits, this.x + PAD + bw + 3, row, bw2, 14, Ui.t("chunkatlas.seed.types.none"), Ui.WHITE, mx, my, any ? () -> this.setAll(all, false) : null);
+         Glass.button(g, this.font, hits, this.x + PAD + bw + 3, row, bw2, Glass.SMALL_BUTTON_H, Ui.t("chunkatlas.seed.types.none"), ButtonKind.NORMAL, mx, my, any ? () -> this.setAll(all, false) : null);
          listTop = row + subH;
       } else {
          EditBox box = this.search();
@@ -371,8 +369,12 @@ final class SeedPanel {
          int track = this.list[3];
          int knob = Math.max(6, track * track / this.contentH);
          int at = listTop + (track - knob) * this.scroll / Math.max(1, this.contentH - track);
-         g.fill(this.x + this.w - 3, listTop, this.x + this.w - 2, listBottom, Glass.RULE);
-         g.fill(this.x + this.w - 3, at, this.x + this.w - 2, at + knob, Glass.QUIET);
+         if (UiPieces.SCROLL_KNOB.picture()) {
+            Glass.scrollbar(g, this.x + this.w - 4, listTop, track, at, knob, false);
+         } else {
+            g.fill(this.x + this.w - 3, listTop, this.x + this.w - 2, listBottom, Glass.RULE);
+            g.fill(this.x + this.w - 3, at, this.x + this.w - 2, at + knob, Glass.QUIET);
+         }
       }
 
       if (this.tab == SeedPanel.Tab.BIOMES) {
@@ -390,12 +392,12 @@ final class SeedPanel {
          String use = Ui.t("chunkatlas.seed.server.use");
          int useW = this.font.width(use) + 14;
          boolean canUse = SeedMapSettings.parseSeed(this.seedBox().getValue()) != null;
-         Glass.button(g, this.font, hits, right - useW, row, useW, BOX_H, use, Glass.ACCENT, mx, my, canUse ? this::useSeed : null);
+         Glass.button(g, this.font, hits, right - useW, row, useW, BOX_H, use, ButtonKind.MAIN, mx, my, canUse ? this::useSeed : null);
          right -= useW + 3;
          if (this.layer.offline()) {
             String random = Ui.t("chunkatlas.preview.random");
             int rw = this.font.width(random) + 12;
-            Glass.button(g, this.font, hits, right - rw, row, rw, BOX_H, random, Ui.WHITE, mx, my, this::randomSeed);
+            Glass.button(g, this.font, hits, right - rw, row, rw, BOX_H, random, ButtonKind.NORMAL, mx, my, this::randomSeed);
             right -= rw + 3;
          }
 
@@ -415,11 +417,11 @@ final class SeedPanel {
       if (this.layer.seedEditable()) {
          String change = Ui.t("chunkatlas.seed.panel.change");
          changeW = this.font.width(change) + 12;
-         Glass.button(g, this.font, hits, right - changeW, row, changeW, BOX_H, change, Ui.WHITE, mx, my, this::editSeed);
+         Glass.button(g, this.font, hits, right - changeW, row, changeW, BOX_H, change, ButtonKind.NORMAL, mx, my, this::editSeed);
          changeW += 3;
       }
 
-      Glass.button(g, this.font, hits, right - changeW - copyW, row, copyW, BOX_H, copy, Ui.WHITE, mx, my, seed == null ? null : this::copySeed);
+      Glass.button(g, this.font, hits, right - changeW - copyW, row, copyW, BOX_H, copy, ButtonKind.NORMAL, mx, my, seed == null ? null : this::copySeed);
       if (!Glass.over(mx, my, right - changeW - copyW, row, copyW, BOX_H)) {
          tip = null;
       } else {
@@ -542,9 +544,8 @@ final class SeedPanel {
          }
 
          pixelCheck(g, left + 2, ry + 2, on, true);
-
          int sx = left + 14;
-         g.fill(sx, ry + 1, sx + 10, ry + 11, 0xFF000000);
+         g.fill(sx, ry + 1, sx + 10, ry + 11, Glass.FIELD);
          g.fill(sx + 1, ry + 2, sx + 9, ry + 10, 0xFF000000 | b.colour());
          int colour = on ? Glass.ACCENT : lit.isEmpty() ? Ui.WHITE : Glass.SOFT;
          g.text(this.font, this.font.plainSubstrByWidth(b.name(), width - 30), sx + 14, ry + 2, colour);
@@ -559,10 +560,10 @@ final class SeedPanel {
       int right = this.x + this.w - PAD;
       String find = Ui.t("chunkatlas.seed.types.find");
       int fw = this.font.width(find) + 12;
-      Glass.button(g, this.font, hits, right - fw, row, fw, BOX_H, find, Glass.ACCENT, mx, my, n > 0 && !this.layer.finding() ? this::findNearestBiome : null);
+      Glass.button(g, this.font, hits, right - fw, row, fw, BOX_H, find, ButtonKind.MAIN, mx, my, n > 0 && !this.layer.finding() ? this::findNearestBiome : null);
       String clear = Ui.t("chunkatlas.seed.panel.clear");
       int cw = this.font.width(clear) + 12;
-      Glass.button(g, this.font, hits, right - fw - 3 - cw, row, cw, BOX_H, clear, Ui.WHITE, mx, my, n > 0 ? () -> this.layer.highlight(-1) : null);
+      Glass.button(g, this.font, hits, right - fw - 3 - cw, row, cw, BOX_H, clear, ButtonKind.NORMAL, mx, my, n > 0 ? () -> this.layer.highlight(-1) : null);
       String note = n == 0 ? Ui.t("chunkatlas.seed.biomes.ticked.none") : Ui.plural("chunkatlas.seed.biomes.ticked", n);
       int room = right - fw - 3 - cw - 4 - (this.x + PAD);
       g.text(this.font, this.font.plainSubstrByWidth(note, Math.max(10, room)), this.x + PAD, row + 4, Glass.NOTE);
@@ -584,16 +585,7 @@ final class SeedPanel {
    }
 
    private static void pixelCheck(Gfx g, int x, int y, boolean on, boolean usable) {
-      g.fill(x, y, x + 8, y + 8, usable ? 0xFFA0A0A0 : 0xFF555555);
-      g.fill(x + 1, y + 1, x + 7, y + 7, 0xFF1E1E1E);
-      if (on) {
-         int c = usable ? Ui.WHITE : Ui.DIM;
-         g.fill(x + 2, y + 4, x + 3, y + 5, c);
-         g.fill(x + 3, y + 5, x + 4, y + 6, c);
-         g.fill(x + 4, y + 4, x + 5, y + 5, c);
-         g.fill(x + 5, y + 3, x + 6, y + 4, c);
-         g.fill(x + 6, y + 2, x + 7, y + 3, c);
-      }
+      Glass.box(g, x, y, on, usable);
    }
 
    void tourTab(SeedPanel.Tab tab) {

@@ -1,0 +1,8 @@
+{
+  "name": "Soft",
+  "numbers": {
+    "minimap-frame-width": 0,
+    "minimap-fade-square": 8, "minimap-fade-square-steps": 5,
+    "minimap-fade-round": 14, "minimap-fade-round-steps": 6
+  }
+}

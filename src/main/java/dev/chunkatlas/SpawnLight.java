@@ -12,24 +12,27 @@ import net.minecraft.world.level.dimension.DimensionType;
 
 public final class SpawnLight {
    public static final byte NONE = 0;
-
    public static final byte NIGHT = 1;
-
    public static final byte ALWAYS = 2;
-
    public static final int ALWAYS_TINT = 0x80FF2828;
    public static final int NIGHT_TINT = 0x70FFC81E;
-
    private static final EntityType<?> ZOMBIE = MobLook.type("minecraft:zombie");
-
    private static final int ROOM = 2;
-
    private static final int DARK_SKY = 7;
 
    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+   private int blockLimit = -1;
+
+   public void blockLimit(int limit) {
+      this.blockLimit = limit;
+   }
 
    public static int tint(byte spawn) {
-      return spawn == ALWAYS ? ALWAYS_TINT : spawn == NIGHT ? NIGHT_TINT : 0;
+      return tint(spawn, ALWAYS_TINT);
+   }
+
+   public static int tint(byte spawn, int always) {
+      return spawn == ALWAYS ? always : spawn == NIGHT ? NIGHT_TINT : 0;
    }
 
    public byte column(Level level, LevelChunk chunk, int x, int z, int top, int bottom, boolean surface) {
@@ -80,7 +83,7 @@ public final class SpawnLight {
 
       this.pos.set(x, y + 1, z);
       DimensionType type = level.dimensionType();
-      if (level.getBrightness(LightLayer.BLOCK, this.pos) > type.monsterSpawnBlockLightLimit()) {
+      if (level.getBrightness(LightLayer.BLOCK, this.pos) > Math.max(type.monsterSpawnBlockLightLimit(), this.blockLimit)) {
          return NONE;
       }
 

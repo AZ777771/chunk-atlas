@@ -1,0 +1,11 @@
+{
+  "name": "Vanilla",
+  "numbers": {
+    "minimap-frame-width": 5
+  },
+  "pieces": {
+    "minimap-frame-square": { "sprite": "minecraft:popup/background", "texture": "frame.png", "size": [16, 16], "cut": [5, 5, 5, 5], "fill": "#FF2F2F2F", "edge": "#FFC6C6C6" },
+    "minimap-frame-round": { "like": "minimap-frame-square" },
+    "info-box": { "sprite": "minecraft:widget/text_field", "fill": "#FF000000", "edge": "#FFA0A0A0" }
+  }
+}

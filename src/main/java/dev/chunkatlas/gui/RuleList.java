@@ -3,6 +3,7 @@ package dev.chunkatlas.gui;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.chunkatlas.engine.ChunkContents;
 import dev.chunkatlas.engine.ChunkFilter;
+import dev.chunkatlas.engine.ChunkTags;
 import dev.chunkatlas.engine.RuleIds;
 import dev.chunkatlas.port.Gfx;
 import dev.chunkatlas.port.Reg;
@@ -39,13 +40,10 @@ final class RuleList {
    private final Runnable onChange;
    private final List<ChunkFilter.Field> fields = new ArrayList<>();
    private final boolean hasSpawn;
-
    private final boolean canLookInside;
-
    private final Map<ChunkFilter.Field, List<RuleList.Suggestion>> names = new EnumMap<>(ChunkFilter.Field.class);
    private final List<Object> items = new ArrayList<>();
    boolean matchAll = true;
-
    boolean dirty;
    private int left;
    private int width;
@@ -53,12 +51,11 @@ final class RuleList {
    private int addY;
    private int top;
    private int bottom;
-
    private RuleList.Row menuRow;
    private boolean menuOp;
    private boolean menuMatch;
+   private RuleList.Group menuGroup;
    private int[] menuAt;
-
    private RuleList.Row suggesting;
    private List<RuleList.Suggestion> shown = List.of();
    private int highlighted;
@@ -78,7 +75,16 @@ final class RuleList {
          this.names.put(ChunkFilter.Field.BLOCK, this.blockNames());
          this.names.put(ChunkFilter.Field.BIOME, this.worldNames(Registries.BIOME, RuleIds.VANILLA_BIOMES, false));
          this.names.put(ChunkFilter.Field.STRUCTURE, this.worldNames(Registries.STRUCTURE, RuleIds.VANILLA_STRUCTURES, true));
+         this.names.put(ChunkFilter.Field.MOBS, this.entityNames());
       }
+   }
+
+   private boolean named(ChunkFilter.Field field) {
+      return field.deep() || field == ChunkFilter.Field.MOBS && this.canLookInside;
+   }
+
+   private boolean oldTyped(RuleList.Row r) {
+      return r.field == ChunkFilter.Field.MOBS && !this.canLookInside && !r.id.isEmpty();
    }
 
    boolean canLookInside() {
@@ -91,16 +97,13 @@ final class RuleList {
       this.matchAll = start.matchAll();
       Map<Integer, RuleList.Group> groups = new LinkedHashMap<>();
       for (ChunkFilter.Condition c : start.conditions()) {
-         if (!this.fields.contains(c.field())) {
-            continue;
-         }
-
          RuleList.Row row = this.row(c);
          if (c.group() == 0) {
             this.items.add(row);
          } else {
             groups.computeIfAbsent(c.group(), k -> {
                RuleList.Group g = new RuleList.Group();
+               g.mode = start.groupMode(c.group());
                this.items.add(g);
                return g;
             }).rows.add(row);
@@ -117,7 +120,11 @@ final class RuleList {
    private RuleList.Row row(ChunkFilter.Condition c) {
       RuleList.Row row = new RuleList.Row(c.field(), c.op(), c.field().takesNumber(c.op()) ? Long.toString(c.value()) : "");
       row.id = c.id();
-      row.idText = c.field().deep() ? c.id() : "";
+      row.idText = this.named(c.field()) ? c.id() : "";
+      if (c.field() == ChunkFilter.Field.NBT) {
+         row.text = c.text();
+      }
+
       return row;
    }
 
@@ -144,6 +151,7 @@ final class RuleList {
 
    ChunkFilter filter(int buffer) {
       List<ChunkFilter.Condition> list = new ArrayList<>();
+      List<ChunkFilter.GroupMode> modes = new ArrayList<>();
       int group = 0;
       for (Object it : this.items) {
          if (it instanceof RuleList.Row r) {
@@ -153,6 +161,7 @@ final class RuleList {
             }
          } else if (it instanceof RuleList.Group g) {
             group++;
+            modes.add(g.mode);
             for (RuleList.Row r : g.rows) {
                ChunkFilter.Condition c = r.condition(group);
                if (c != null) {
@@ -162,12 +171,12 @@ final class RuleList {
          }
       }
 
-      return new ChunkFilter(list, this.matchAll, 0, buffer);
+      return new ChunkFilter(list, this.matchAll, 0, buffer, modes);
    }
 
    String note() {
       for (RuleList.Row r : this.rows()) {
-         if (r.field.deep() && !r.id.isEmpty() && !this.known(r.field, r.id)) {
+         if (this.named(r.field) && !r.id.isEmpty() && !this.known(r.field, r.id)) {
             return Ui.t("chunkatlas.rules.unknown", r.idText.trim());
          }
       }
@@ -182,13 +191,25 @@ final class RuleList {
       for (RuleList.Row row : this.rows()) {
          row.numberBox = null;
          row.nameBox = null;
-         if (row.field.takesNumber(row.op)) {
-            EditBox box = new EditBox(this.font, 0, 0, 40, H, Component.translatable("chunkatlas.filter.number.narration"));
-            box.setMaxLength(9);
+         if (RuleList.hasValue(row.field, row.op)) {
+            boolean tag = row.field == ChunkFilter.Field.NBT;
+            EditBox box = new TextBox(this.font, 0, 0, 40, H, Component.translatable("chunkatlas.filter.number.narration"));
+            box.setMaxLength(tag ? 100 : 9);
             box.setValue(row.text);
             box.setHint(Component.translatable("chunkatlas.filter.value_hint"));
+            if (tag) {
+               box.setTextColor(row.valueOk() ? Ui.WHITE : Ui.YELLOW);
+            }
+
             box.setResponder(text -> {
-               String digits = text.replaceAll("[^0-9]", "");
+               if (tag) {
+                  row.text = text;
+                  box.setTextColor(row.valueOk() ? Ui.WHITE : Ui.YELLOW);
+                  this.onChange.run();
+                  return;
+               }
+
+               String digits = (row.field.signed() && text.startsWith("-") ? "-" : "") + text.replaceAll("[^0-9]", "");
                if (!digits.equals(text)) {
                   box.setValue(digits);
                   return;
@@ -203,8 +224,8 @@ final class RuleList {
             add.accept(box);
          }
 
-         if (row.field.deep()) {
-            EditBox name = new EditBox(this.font, 0, 0, 60, H, Component.translatable(row.field.langKey()));
+         if (this.named(row.field)) {
+            EditBox name = new TextBox(this.font, 0, 0, 60, H, Component.translatable(row.field.langKey()));
             name.setMaxLength(100);
             name.setValue(row.idText);
             name.setHint(Component.translatable("chunkatlas.rules.hint." + row.field.key()));
@@ -235,15 +256,15 @@ final class RuleList {
       for (Object it : this.items) {
          if (it instanceof RuleList.Row r) {
             this.place(r, x, cy, w);
-            cy += ROW;
+            cy += this.rowHeight(r);
          } else if (it instanceof RuleList.Group g) {
             g.x = x;
             g.y = cy;
             g.w = w;
-            cy += CARD_PAD + 14;
+            cy += CARD_PAD + H + 2;
             for (RuleList.Row r : g.rows) {
                this.place(r, x + CARD_EDGE, cy, w - CARD_EDGE - CARD_PAD);
-               cy += ROW;
+               cy += this.rowHeight(r);
             }
 
             g.addY = cy;
@@ -262,28 +283,36 @@ final class RuleList {
       r.x = x;
       r.y = y;
       r.w = w;
-      r.shown = y >= this.top && y + H <= this.bottom;
+      r.shown = y >= this.top && y + this.rowHeight(r) - ROW + H <= this.bottom;
       int[] geo = this.geometry(r);
       if (r.numberBox != null) {
          r.numberBox.setX(geo[4]);
-         r.numberBox.setY(y);
+         r.numberBox.setY(y + geo[10]);
          r.numberBox.setWidth(geo[5]);
          r.numberBox.visible = r.shown;
       }
 
       if (r.nameBox != null) {
          r.nameBox.setX(geo[6]);
-         r.nameBox.setY(y);
+         r.nameBox.setY(y + geo[9]);
          r.nameBox.setWidth(geo[7]);
          r.nameBox.visible = r.shown;
       }
    }
 
+   private int rowHeight(RuleList.Row r) {
+      return r.field == ChunkFilter.Field.NBT && this.geometry(r)[11] > 1 ? 2 * ROW : ROW;
+   }
+
    private int[] geometry(RuleList.Row r) {
       int fieldW = Math.max(56, Math.min(84, r.w * 36 / 100));
       int opW = 22;
-      for (ChunkFilter.Op op : r.field.ops()) {
-         opW = Math.max(opW, this.font.width(Ui.t(ChunkFilter.opKey(r.field, op))) + 12);
+      if (r.field == ChunkFilter.Field.NBT) {
+         opW = Math.max(opW, this.font.width(Ui.t(ChunkFilter.opKey(r.field, r.op))) + 12);
+      } else {
+         for (ChunkFilter.Op op : r.field.ops()) {
+            opW = Math.max(opW, this.font.width(Ui.t(ChunkFilter.opKey(r.field, op))) + 12);
+         }
       }
 
       opW = Math.min(opW, 64);
@@ -296,7 +325,19 @@ final class RuleList {
       int numW = 0;
       int nameX = 0;
       int nameW = 0;
-      if (r.field.deep()) {
+      int nameDy = 0;
+      int numDy = 0;
+      int lines = 1;
+      if (r.field == ChunkFilter.Field.NBT) {
+         int[] p = RuleList.tagRow(r.w, fieldW, opW, RuleList.hasValue(r.field, r.op));
+         nameX = r.x + p[0];
+         nameW = p[1];
+         nameDy = p[2] * ROW;
+         numX = r.x + p[3];
+         numW = p[4];
+         numDy = p[5] * ROW;
+         lines = p[6];
+      } else if (this.named(r.field) || this.oldTyped(r)) {
          if (r.field.takesNumber(r.op)) {
             numX = vx;
             numW = Math.min(30, vw / 3);
@@ -311,14 +352,38 @@ final class RuleList {
          numW = vw;
       }
 
-      return new int[]{fx, fieldW, ox, opW, numX, numW, nameX, nameW, removeX};
+      return new int[]{fx, fieldW, ox, opW, numX, numW, nameX, nameW, removeX, nameDy, numDy, lines};
+   }
+
+   static final int TAG_PATH_MIN = 60;
+   static final int TAG_VALUE_MIN = 24;
+
+   static int[] tagRow(int w, int fieldW, int opW, boolean hasValue) {
+      int vx = fieldW + GAP + opW + GAP;
+      int avail = w - H - GAP - vx;
+      if (hasValue && avail >= TAG_PATH_MIN + GAP + 40) {
+         int valueW = Math.min(Math.max(40, avail * 2 / 5), avail - GAP - TAG_PATH_MIN);
+         int pathW = avail - GAP - valueW;
+         return new int[]{vx, pathW, 0, vx + pathW + GAP, valueW, 0, 1};
+      }
+
+      if (avail >= TAG_PATH_MIN) {
+         return hasValue ? new int[]{vx, avail, 0, vx, avail, 1, 2} : new int[]{vx, avail, 0, 0, 0, 0, 1};
+      }
+
+      if (!hasValue) {
+         return new int[]{0, w, 1, 0, 0, 0, 2};
+      }
+
+      int valueW = Math.max(TAG_VALUE_MIN, Math.min(w * 2 / 5, w - GAP - TAG_PATH_MIN));
+      int pathW = w - GAP - valueW;
+      return new int[]{0, pathW, 1, pathW + GAP, valueW, 1, 2};
    }
 
    void draw(Gfx g, List<Ui.Hit> hits, int mouseX, int mouseY) {
       int mx = this.overlayOpen() ? -1000 : mouseX;
       int my = this.overlayOpen() ? -1000 : mouseY;
       List<Ui.Hit> none = new ArrayList<>();
-
       boolean matchShown = this.matchY >= this.top && this.matchY + H <= this.bottom;
       List<Ui.Hit> mh = matchShown ? hits : none;
       String lead = Ui.t("chunkatlas.filter.match.lead");
@@ -338,12 +403,22 @@ final class RuleList {
          if (it instanceof RuleList.Row r) {
             this.drawRow(g, r.shown ? hits : none, r, mx, my, this.size() > 1);
          } else if (it instanceof RuleList.Group grp) {
-            g.fill(grp.x, grp.y, grp.x + grp.w, grp.y + grp.h, 0x14FFFFFF);
+            UiPieces.ROW.draw(g, grp.x, grp.y, grp.w, grp.h);
             g.fill(grp.x, grp.y, grp.x + 2, grp.y + grp.h, Glass.ACCENT);
             int hy = grp.y + CARD_PAD;
-            g.text(this.font, Ui.t("chunkatlas.filter.group"), grp.x + CARD_EDGE, hy + 2, Glass.LABEL);
-            boolean headShown = hy >= this.top && hy + 12 <= this.bottom;
-            Glass.button(g, this.font, headShown ? hits : none, grp.x + grp.w - CARD_PAD - 12, hy, 12, 12, "✕", Ui.WHITE, mx, my, () -> this.removeGroup(grp));
+            boolean headShown = hy >= this.top && hy + H <= this.bottom;
+            int mw = this.font.width(Ui.t("chunkatlas.filter.group.none")) + 20;
+            int gx = grp.x + CARD_EDGE;
+            RulePanel.dropdown(g, this.font, headShown ? hits : none, gx, hy, mw, groupLabel(grp.mode), mx, my, () -> {
+               this.closeOverlays();
+               this.menuGroup = grp;
+               this.menuAt = new int[]{gx, hy};
+            });
+            if (headShown && Glass.over(mx, my, gx, hy, mw, H) && !this.overlayOpen()) {
+               g.tooltip(this.font, List.of(Component.translatable("chunkatlas.filter.group.tooltip")), mx, my);
+            }
+
+            Glass.button(g, this.font, headShown ? hits : none, grp.x + grp.w - CARD_PAD - 12, hy + 2, Glass.TINY_BUTTON, Glass.TINY_BUTTON, "✕", ButtonKind.NORMAL, mx, my, () -> this.removeGroup(grp));
             for (RuleList.Row r : grp.rows) {
                this.drawRow(g, r.shown ? hits : none, r, mx, my, true);
             }
@@ -380,7 +455,6 @@ final class RuleList {
          this.menuOp = true;
          this.menuAt = new int[]{geo[2], r.y};
       });
-
       if (r.numberBox != null && !r.field.deep() && !r.field.unit().isEmpty() && r.shown) {
          String unit = Ui.t("chunkatlas.filter.unit." + r.field.unit() + (r.text.equals("1") ? ".one" : ".many"));
          int uw = this.font.width(unit);
@@ -389,26 +463,83 @@ final class RuleList {
          }
       }
 
-      Glass.button(g, this.font, hits, geo[8], r.y, H, H, "✕", Ui.WHITE, mx, my, removable ? () -> this.remove(r) : null);
+      if (this.oldTyped(r) && geo[7] > 20) {
+         int clearW = 12;
+         int textW = geo[7] - clearW - GAP;
+         g.text(this.font, this.font.plainSubstrByWidth(r.id, textW), geo[6] + 2, r.y + (H - 8) / 2, Glass.NOTE, false);
+         Glass.button(g, this.font, hits, geo[6] + geo[7] - clearW, r.y + (H - clearW) / 2, clearW, clearW, "✕", ButtonKind.NORMAL, mx, my, () -> {
+            r.id = "";
+            r.idText = "";
+            this.dirty = true;
+            this.onChange.run();
+         });
+      }
+
+      if (r.shown && RuleList.invalid(r)) {
+         if (r.nameBox != null && r.field.deep() && r.id.isEmpty()) {
+            frame(g, geo[6], r.y + geo[9], geo[7], H);
+         }
+
+         if (r.numberBox != null && RuleList.hasValue(r.field, r.op) && !r.numberFilled()) {
+            frame(g, geo[4], r.y + geo[10], geo[5], H);
+         }
+      }
+
+      Glass.button(g, this.font, hits, geo[8], r.y, H, H, "✕", ButtonKind.NORMAL, mx, my, removable ? () -> this.remove(r) : null);
       if (r.shown && Glass.over(mx, my, geo[0], r.y, geo[1], H) && !this.overlayOpen()) {
          g.tooltip(this.font, List.of(Component.translatable(r.field.langKey() + ".tooltip")), mx, my);
       }
    }
 
+   private static void frame(Gfx g, int x, int y, int w, int h) {
+      g.fill(x, y, x + w, y + 1, Glass.WARNING);
+      g.fill(x, y + h - 1, x + w, y + h, Glass.WARNING);
+      g.fill(x, y, x + 1, y + h, Glass.WARNING);
+      g.fill(x + w - 1, y, x + w, y + h, Glass.WARNING);
+   }
+
+   private static boolean invalid(RuleList.Row r) {
+      return r.condition(0) == null && !(r.blank() && r.text.isEmpty());
+   }
+
+   boolean usable() {
+      for (RuleList.Row r : this.rows()) {
+         if (RuleList.invalid(r)) {
+            return false;
+         }
+      }
+
+      return true;
+   }
+
+   private static String groupLabel(ChunkFilter.GroupMode mode) {
+      return Ui.t(mode == ChunkFilter.GroupMode.ANY ? "chunkatlas.filter.group" : "chunkatlas.filter.group." + mode.key());
+   }
+
+   private static boolean hasValue(ChunkFilter.Field field, ChunkFilter.Op op) {
+      return field == ChunkFilter.Field.NBT ? op != ChunkFilter.Op.HAS && op != ChunkFilter.Op.LACKS : field.takesNumber(op);
+   }
+
    boolean overlayOpen() {
-      return this.menuRow != null || this.menuMatch || this.suggestionBox() != null;
+      return this.menuRow != null || this.menuMatch || this.menuGroup != null || this.suggestionBox() != null;
    }
 
    void closeOverlays() {
       this.menuRow = null;
+      this.menuGroup = null;
       this.menuMatch = false;
       this.shown = List.of();
    }
 
    void drawOverlays(Gfx g, List<Ui.Hit> overlayHits, int mouseX, int mouseY, int screenW, int screenH) {
-      if (this.menuRow != null || this.menuMatch) {
+      if (this.menuRow != null || this.menuMatch || this.menuGroup != null) {
          List<Ui.Item> items = new ArrayList<>();
-         if (this.menuMatch) {
+         if (this.menuGroup != null) {
+            RuleList.Group grp = this.menuGroup;
+            for (ChunkFilter.GroupMode mode : ChunkFilter.GroupMode.values()) {
+               items.add(Ui.Item.radio(groupLabel(mode), mode == grp.mode, () -> this.setGroupMode(grp, mode)));
+            }
+         } else if (this.menuMatch) {
             items.add(Ui.Item.radio(Ui.t("chunkatlas.filter.match.all"), this.matchAll, () -> this.setMatchAll(true)));
             items.add(Ui.Item.radio(Ui.t("chunkatlas.filter.match.any"), !this.matchAll, () -> this.setMatchAll(false)));
          } else if (this.menuOp) {
@@ -442,18 +573,16 @@ final class RuleList {
    }
 
    boolean mouseClicked(double x, double y, List<Ui.Hit> overlayHits) {
-      if (this.menuRow != null || this.menuMatch) {
+      if (this.menuRow != null || this.menuMatch || this.menuGroup != null) {
          for (Ui.Hit h : List.copyOf(overlayHits)) {
             if (h.has(x, y)) {
                h.action().run();
-               this.menuRow = null;
-               this.menuMatch = false;
+               this.closeMenus();
                return true;
             }
          }
 
-         this.menuRow = null;
-         this.menuMatch = false;
+         this.closeMenus();
          return true;
       }
 
@@ -471,9 +600,8 @@ final class RuleList {
    }
 
    boolean keyPressed(int key, int scan, int mods) {
-      if ((this.menuRow != null || this.menuMatch) && key == InputConstants.KEY_ESCAPE) {
-         this.menuRow = null;
-         this.menuMatch = false;
+      if ((this.menuRow != null || this.menuMatch || this.menuGroup != null) && key == InputConstants.KEY_ESCAPE) {
+         this.closeMenus();
          return true;
       }
 
@@ -498,6 +626,19 @@ final class RuleList {
       return false;
    }
 
+   private void closeMenus() {
+      this.menuRow = null;
+      this.menuMatch = false;
+      this.menuGroup = null;
+   }
+
+   private void setGroupMode(RuleList.Group group, ChunkFilter.GroupMode mode) {
+      if (group.mode != mode) {
+         group.mode = mode;
+         this.onChange.run();
+      }
+   }
+
    private void setMatchAll(boolean all) {
       if (this.matchAll != all) {
          this.matchAll = all;
@@ -510,9 +651,9 @@ final class RuleList {
          return;
       }
 
-      boolean before = row.field.takesNumber(row.op);
+      boolean before = RuleList.hasValue(row.field, row.op);
       row.op = op;
-      if (before != row.field.takesNumber(op)) {
+      if (before != RuleList.hasValue(row.field, op)) {
          this.dirty = true;
       }
 
@@ -526,6 +667,10 @@ final class RuleList {
 
       ChunkFilter.Op op = field.ops().contains(old.op) ? old.op : field.defaultOp();
       RuleList.Row now = new RuleList.Row(field, op, field.takesNumber(op) && !old.field.deep() && !field.deep() ? old.text : "");
+      if (field == ChunkFilter.Field.MOBS && now.text.isEmpty()) {
+         now.text = "1";
+      }
+
       this.replace(old, now);
       this.dirty = true;
       this.onChange.run();
@@ -639,7 +784,7 @@ final class RuleList {
       RuleList.Row made = this.row(c);
       RuleList.Row at = null;
       for (Object it : this.items) {
-         if (it instanceof RuleList.Row r && r.field == c.field() && (!c.field().deep() || r.id.equals(c.id()))) {
+         if (it instanceof RuleList.Row r && ChunkFilter.replacedByQuick(c, r.field, r.id)) {
             at = r;
             break;
          }
@@ -677,6 +822,16 @@ final class RuleList {
       }
 
       return this.suggestions(ids, true, labels);
+   }
+
+   private List<RuleList.Suggestion> entityNames() {
+      List<String> ids = Reg.entityIds();
+      Map<String, String> labels = new HashMap<>();
+      for (String id : ids) {
+         labels.put(id, capital(RuleIds.plain(id)));
+      }
+
+      return this.suggestions(ids, false, labels);
    }
 
    private <T> List<RuleList.Suggestion> worldNames(ResourceKey<? extends Registry<? extends T>> key, List<String> vanilla, boolean structure) {
@@ -718,6 +873,10 @@ final class RuleList {
    }
 
    private String resolve(ChunkFilter.Field field, String text) {
+      if (field == ChunkFilter.Field.NBT) {
+         return ChunkTags.join(ChunkTags.split(text));
+      }
+
       String t = text.trim();
       for (RuleList.Suggestion s : this.names.getOrDefault(field, List.of())) {
          if (s.label().equalsIgnoreCase(t)) {
@@ -798,8 +957,7 @@ final class RuleList {
       }
 
       g.layer();
-      g.fill(b[0], b[1], b[0] + b[2], b[1] + b[3], Glass.MENU);
-      g.outline(b[0], b[1], b[2], b[3], Glass.MENU_EDGE);
+      UiPieces.MENU.draw(g, b[0], b[1], b[2], b[3]);
       for (int n = 0; n < this.shown.size(); n++) {
          int y = b[1] + 2 + n * SUGGEST_ROW;
          boolean over = mouseX >= b[0] && mouseX < b[0] + b[2] && mouseY >= y && mouseY < y + SUGGEST_ROW;
@@ -834,7 +992,6 @@ final class RuleList {
       final ChunkFilter.Field field;
       ChunkFilter.Op op;
       String text;
-
       String id = "";
       String idText = "";
       EditBox numberBox;
@@ -842,7 +999,6 @@ final class RuleList {
       int x;
       int y;
       int w;
-
       boolean shown;
 
       Row(ChunkFilter.Field field, ChunkFilter.Op op, String text) {
@@ -852,7 +1008,7 @@ final class RuleList {
       }
 
       boolean blank() {
-         return this.field.deep() ? this.id.isEmpty() : !this.field.flag() && this.text.isEmpty();
+         return this.field.deep() ? this.id.isEmpty() : !this.field.flag() && this.text.isEmpty() && this.id.isEmpty();
       }
 
       ChunkFilter.Condition condition(int group) {
@@ -865,20 +1021,47 @@ final class RuleList {
             }
          }
 
-         if (this.field.deep() && this.id.isEmpty()) {
+         if (this.field.deep() && this.id.isEmpty() || this.field == ChunkFilter.Field.NBT && ChunkTags.split(this.id).isEmpty() || !this.valueOk() || RuleList.hasValue(this.field, this.op) && this.field == ChunkFilter.Field.NBT && this.text.isEmpty()) {
             return null;
          }
 
-         return new ChunkFilter.Condition(this.field, this.op, value, this.id, group);
+         return new ChunkFilter.Condition(this.field, this.op, value, this.id, group, this.field == ChunkFilter.Field.NBT ? this.text : "");
+      }
+
+      boolean numberFilled() {
+         if (this.field == ChunkFilter.Field.NBT) {
+            return !this.text.isEmpty() && this.valueOk();
+         }
+
+         try {
+            Long.parseLong(this.text);
+            return true;
+         } catch (NumberFormatException e) {
+            return false;
+         }
+      }
+
+      boolean valueOk() {
+         if (this.field != ChunkFilter.Field.NBT || this.op != ChunkFilter.Op.LESS && this.op != ChunkFilter.Op.MORE) {
+            return true;
+         }
+
+         try {
+            Double.parseDouble(this.text.trim());
+            return true;
+         } catch (NumberFormatException e) {
+            return false;
+         }
       }
 
       static RuleList.Row blank(ChunkFilter.Field field) {
-         return new RuleList.Row(field, field.defaultOp(), "");
+         return new RuleList.Row(field, field.defaultOp(), field == ChunkFilter.Field.MOBS ? "1" : "");
       }
    }
 
    static final class Group {
       final List<RuleList.Row> rows = new ArrayList<>();
+      ChunkFilter.GroupMode mode = ChunkFilter.GroupMode.ANY;
       int x;
       int y;
       int w;

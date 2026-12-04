@@ -14,7 +14,6 @@ import java.util.zip.GZIPOutputStream;
 
 public final class ForcedChunks {
    static final String TYPE = "minecraft:forced";
-
    static final int LEVEL = 31;
    private static final int MOST_BYTES = 64 << 20;
 

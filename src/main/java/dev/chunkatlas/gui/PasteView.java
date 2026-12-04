@@ -4,6 +4,7 @@ import dev.chunkatlas.engine.PasteLimit;
 import dev.chunkatlas.engine.BlockColours;
 import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.PasteTerrain;
+import dev.chunkatlas.engine.Style;
 import dev.chunkatlas.engine.WorldLayout;
 import dev.chunkatlas.engine.WorldMap;
 import dev.chunkatlas.port.Gfx;
@@ -17,16 +18,11 @@ import java.util.concurrent.RejectedExecutionException;
 import net.minecraft.client.Minecraft;
 
 final class PasteView {
-   private static final int ACCENT = 0x8FB8FF;
-
-   private static final int PICTURE = 0xEBFFFFFF;
-
    private static final long SETTLE = 250L;
    private static final int DOTS = 256;
    private final Minecraft mc = Minecraft.getInstance();
    private final MapScreen map;
    private ExecutorService worker;
-
    private volatile int generation;
    private WorldLayout.Dimension source;
    private ChunkSelection chunks;
@@ -66,7 +62,7 @@ final class PasteView {
       this.map = map;
    }
 
-   void start(WorldLayout.Dimension source, ChunkSelection chunks, BlockColours colours, int style) {
+   void start(WorldLayout.Dimension source, ChunkSelection chunks, BlockColours colours, Style style, int look) {
       this.stop();
       this.source = source;
       this.chunks = chunks;
@@ -74,7 +70,7 @@ final class PasteView {
       int mine = this.generation;
       this.pictureAsked = true;
       this.run(() -> {
-         PasteTerrain.Picture p = PasteTerrain.picture(source, chunks, colours, style, () -> mine != this.generation);
+         PasteTerrain.Picture p = PasteTerrain.picture(source, chunks, colours, style, look, () -> mine != this.generation);
          this.mc.execute(() -> {
             if (mine == this.generation && p != null) {
                this.side = p.side();
@@ -94,6 +90,90 @@ final class PasteView {
 
    ChunkSelection shownChunks() {
       return this.chunks;
+   }
+
+   static final class Picture {
+      private final Map<Long, Tex> textures;
+      private final int side;
+      private final int dx;
+      private final int dz;
+      private final ChunkSelection ring;
+      private final ChunkSelection band;
+      private final int ringDx;
+      private final int ringDz;
+      private boolean closed;
+
+      private Picture(Map<Long, Tex> textures, int side, int dx, int dz, Rings r) {
+         this.textures = textures;
+         this.side = side;
+         this.dx = dx;
+         this.dz = dz;
+         this.ring = r == null ? null : r.ring();
+         this.band = r == null ? null : r.band();
+         this.ringDx = r == null ? dx : r.dx();
+         this.ringDz = r == null ? dz : r.dz();
+      }
+
+      boolean hasTerrain() {
+         return !this.closed && !this.textures.isEmpty();
+      }
+
+      void drawTerrain(Gfx g, double ox, double oz, double px) {
+         if (!this.hasTerrain()) {
+            return;
+         }
+
+         int size = (int)Math.ceil(32 * px);
+         for (Map.Entry<Long, Tex> e : this.textures.entrySet()) {
+            int rx = (int)(e.getKey() >> 32);
+            int rz = (int)(long)e.getKey();
+            int x = (int)Math.floor(ox + (rx * 32 + this.dx) * px);
+            int z = (int)Math.floor(oz + (rz * 32 + this.dz) * px);
+            g.blit(e.getValue(), x, z, 0.0F, 0.0F, size, size, this.side, this.side, this.side, this.side, MapInk.HELD);
+         }
+      }
+
+      void drawBlend(Gfx g, double ox, double oz, double px) {
+         if (this.closed) {
+            return;
+         }
+
+         int shiftX = this.dx - this.ringDx;
+         int shiftZ = this.dz - this.ringDz;
+         this.tint(g, this.band, shiftX, shiftZ, ox, oz, px, MapInk.PASTE_BAND | MapInk.SELECTED);
+         this.tint(g, this.ring, shiftX, shiftZ, ox, oz, px, MapInk.PASTE_RING | MapInk.SELECTED);
+      }
+
+      private void tint(Gfx g, ChunkSelection sel, int shiftX, int shiftZ, double ox, double oz, double px, int colour) {
+         if (sel != null) {
+            sel.forEach((cx, cz) -> {
+               int x0 = (int)Math.floor(ox + (cx + shiftX) * px);
+               int z0 = (int)Math.floor(oz + (cz + shiftZ) * px);
+               g.fill(x0, z0, Math.max(x0 + 1, (int)Math.floor(ox + (cx + shiftX + 1) * px)), Math.max(z0 + 1, (int)Math.floor(oz + (cz + shiftZ + 1) * px)), colour);
+            });
+         }
+      }
+
+      void close() {
+         this.closed = true;
+         for (Tex t : this.textures.values()) {
+            t.close();
+         }
+
+         this.textures.clear();
+      }
+   }
+
+   Picture release(int dx, int dz, int blend) {
+      Rings r = blend > 0 ? this.rings : null;
+      r = r != null && r.blend() == blend ? r : null;
+      Map<Long, Tex> taken = new HashMap<>();
+      if (this.pictureIn) {
+         taken.putAll(this.textures);
+         this.textures.clear();
+      }
+
+      return new Picture(taken, this.side, dx, dz, r);
    }
 
    void stop() {
@@ -271,7 +351,7 @@ final class PasteView {
          int rz = (int)(long)e.getKey();
          int x = (rx * 32 + dx) * 16 - baseRx * 512;
          int z = (rz * 32 + dz) * 16 - baseRz * 512;
-         g.blit(e.getValue(), x, z, 0.0F, 0.0F, 512, 512, this.side, this.side, this.side, this.side, PICTURE);
+         g.blit(e.getValue(), x, z, 0.0F, 0.0F, 512, 512, this.side, this.side, this.side, this.side, MapInk.HELD);
       }
    }
 
@@ -281,15 +361,15 @@ final class PasteView {
       if (blend > 0 && r != null && r.blend() == blend) {
          int ox = dx - r.dx();
          int oz = dz - r.dz();
-         this.edges(g, r.band(), ox, oz, 0x40000000 | ACCENT, false);
+         this.edges(g, r.band(), ox, oz, MapInk.PASTE_BAND_EDGE | MapInk.SELECTED, false);
          this.hatch(g, r.ring(), ox, oz);
-         this.edges(g, r.ring(), ox, oz, 0xFF000000 | ACCENT, true);
+         this.edges(g, r.ring(), ox, oz, 0xFF000000 | MapInk.SELECTED, true);
          if (r.corner() != null) {
             label = new int[]{(int)Math.floor(this.map.seedScreenX((r.corner()[0] + ox) * 16.0)), (int)Math.floor(this.map.seedScreenY((r.corner()[1] + oz) * 16.0))};
          }
       }
 
-      this.edges(g, shown, 0, 0, 0xFFFFFFFF, true);
+      this.edges(g, shown, 0, 0, MapInk.EDGE, true);
       return label;
    }
 
@@ -351,8 +431,9 @@ final class PasteView {
       if (this.dots == null) {
          Tex image = Tex.create("Chunk Atlas paste ring", DOTS, DOTS);
          int[] abgr = new int[DOTS * DOTS];
-         int fill = 0x1A000000 | (ACCENT & 0xFF) << 16 | (ACCENT >> 8 & 0xFF) << 8 | ACCENT >> 16 & 0xFF;
-         int dot = 0xB4000000 | (ACCENT & 0xFF) << 16 | (ACCENT >> 8 & 0xFF) << 8 | ACCENT >> 16 & 0xFF;
+         int accent = MapInk.SELECTED;
+         int fill = MapInk.PASTE_HATCH | (accent & 0xFF) << 16 | (accent >> 8 & 0xFF) << 8 | accent >> 16 & 0xFF;
+         int dot = MapInk.PASTE_DOT | (accent & 0xFF) << 16 | (accent >> 8 & 0xFF) << 8 | accent >> 16 & 0xFF;
          for (int y = 0; y < DOTS; y++) {
             for (int x = 0; x < DOTS; x++) {
                boolean on = (y & 3) == 0 && (x & 3) == 0 || (y & 3) == 2 && (x & 3) == 2;

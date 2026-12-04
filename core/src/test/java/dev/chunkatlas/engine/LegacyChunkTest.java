@@ -64,27 +64,14 @@ class LegacyChunkTest {
    @Test
    void oldChunkDraws() {
       Map<String, Object> root = oldChunk();
-      ChunkDecoder plain = new ChunkDecoder(BlockColours.builtIn());
-      assertTrue(plain.decode(root, ChunkDecoder.facts(root)));
-      for (int i = 0; i < 256; i++) {
-         assertNotEquals(0, plain.colour[i]);
-         assertEquals(plain.colour[0], plain.colour[i]);
-         assertEquals(plain.height[0], plain.height[i]);
-      }
-   }
-
-   @Test
-   void oldChunkDrawsDetailed() {
-      Map<String, Object> root = oldChunk();
-      ChunkDecoder detailed = new ChunkDecoder(BlockColours.builtIn());
-      detailed.detailed = true;
-      detailed.biomes = true;
-      assertTrue(detailed.decode(root, ChunkDecoder.facts(root)));
+      ChunkDecoder decoder = new ChunkDecoder(BlockColours.builtIn());
+      assertTrue(decoder.decode(root, ChunkDecoder.facts(root)));
       short plains = BiomeIndex.of("minecraft:plains");
       for (int i = 0; i < 256; i++) {
-         assertNotEquals(0, detailed.top[i]);
-         assertEquals(detailed.top[0], detailed.top[i]);
-         assertEquals(plains, detailed.biome[i]);
+         assertNotEquals(0, decoder.top[i]);
+         assertEquals(decoder.top[0], decoder.top[i]);
+         assertEquals(4, decoder.height[i]);
+         assertEquals(plains, decoder.biome[i]);
       }
    }
 

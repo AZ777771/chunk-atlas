@@ -108,7 +108,6 @@ class PasteLiftBlendTest {
       ).blended(2).lifted(3));
       assertTrue(plan.copy().refused() == null, String.valueOf(plan.copy().refused()));
       assertEquals(4, plan.chunks());
-
       assertEquals(32, plan.copy().blendRing());
       assertEquals(64, plan.copy().blendBand());
       assertEquals(3, plan.copy().dy());
@@ -120,7 +119,6 @@ class PasteLiftBlendTest {
       assertEquals("pasted", pasted.get("test"));
       assertEquals(4, pasted.get("xPos"));
       assertNotNull(pasted.get("blending_data"));
-
       Map<String, Object> bottom = (Map<String, Object>)Nbt.list(pasted, "sections").get(0);
       List<Object> palette = Nbt.list(Nbt.map(bottom, "block_states"), "palette");
       long[] data = (long[])Nbt.map(bottom, "block_states").get("data");

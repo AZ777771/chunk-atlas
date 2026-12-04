@@ -7,6 +7,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Properties;
 
 public final class Settings {
@@ -40,6 +42,14 @@ public final class Settings {
       putFlag("edit_without_cheats", on);
    }
 
+   public static boolean editMode() {
+      return flag("edit_mode", true);
+   }
+
+   public static void editMode(boolean on) {
+      putFlag("edit_mode", on);
+   }
+
    public static boolean pauseButton() {
       return flag("pause_button", true);
    }
@@ -64,12 +74,54 @@ public final class Settings {
       putFlag("smooth_zoom", on);
    }
 
-   public static boolean grid() {
-      return flag("grid", false);
+   private static final String OLD_GRID = "grid";
+
+   public static int gridMode() {
+      return Math.max(0, Math.min(3, number("map.grid", Boolean.parseBoolean(load().getProperty(OLD_GRID, "false")) ? 3 : 0)));
    }
 
-   public static void grid(boolean on) {
-      putFlag("grid", on);
+   public static void gridMode(int mode) {
+      putNumber("map.grid", mode);
+   }
+
+   public static int closestZoom() {
+      return Math.max(0, Math.min(2, number("map.closest_zoom", 0)));
+   }
+
+   public static void closestZoom(int step) {
+      putNumber("map.closest_zoom", step);
+   }
+
+   public static boolean mapPause() {
+      return flag("map.pause", true);
+   }
+
+   public static void mapPause(boolean on) {
+      putFlag("map.pause", on);
+   }
+
+   public static boolean zoomButtons() {
+      return flag("map.zoom_buttons", false);
+   }
+
+   public static void zoomButtons(boolean on) {
+      putFlag("map.zoom_buttons", on);
+   }
+
+   public static boolean openAnimation() {
+      return flag("map.open_animation", false);
+   }
+
+   public static void openAnimation(boolean on) {
+      putFlag("map.open_animation", on);
+   }
+
+   public static int panSpeed() {
+      return Math.max(0, Math.min(2, number("map.pan_speed", 1)));
+   }
+
+   public static void panSpeed(int speed) {
+      putNumber("map.pan_speed", speed);
    }
 
    public static boolean players() {
@@ -136,6 +188,24 @@ public final class Settings {
       putFlag("map.spawnable", on);
    }
 
+   public static boolean minimapMatch() {
+      return flag("map.minimap_match", true);
+   }
+
+   public static void minimapMatch(boolean on) {
+      putFlag("map.minimap_match", on);
+   }
+
+   public static String mapView() {
+      reading("map.view");
+      return load().getProperty("map.view", "TERRAIN");
+   }
+
+   public static void mapView(String name) {
+      load().setProperty("map.view", name);
+      save();
+   }
+
    public static boolean undergroundCaves() {
       return flag("underground_caves", true);
    }
@@ -145,7 +215,7 @@ public final class Settings {
    }
 
    public static boolean footsteps() {
-      return flag("footsteps", true);
+      return flag("footsteps", false);
    }
 
    public static void footsteps(boolean on) {
@@ -176,6 +246,39 @@ public final class Settings {
       putNumber("footsteps.fade", seconds);
    }
 
+   public static int unexplored() {
+      return Math.max(0, Math.min(2, number("map.unexplored", 0)));
+   }
+
+   public static void unexplored(int mode) {
+      putNumber("map.unexplored", mode);
+   }
+
+   public static final int[] EXPLORE_RANGES = {0, 4, 8, 12, 16};
+
+   public static int exploreRange() {
+      int n = number("map.explore_range", 0);
+      for (int v : EXPLORE_RANGES) {
+         if (v == n) {
+            return n;
+         }
+      }
+
+      return 0;
+   }
+
+   public static void exploreRange(int chunks) {
+      putNumber("map.explore_range", chunks);
+   }
+
+   public static boolean rememberExplored() {
+      return flag("map.remember_explored", false);
+   }
+
+   public static void rememberExplored(boolean on) {
+      putFlag("map.remember_explored", on);
+   }
+
    public static boolean coordinates() {
       return flag("coordinates", true);
    }
@@ -184,12 +287,68 @@ public final class Settings {
       putFlag("coordinates", on);
    }
 
-   public static boolean detailed() {
-      return flag("look.detailed", true);
+   public static String mapStyle() {
+      reading("look.style");
+      return load().getProperty("look.style", "classic").strip();
    }
 
-   public static void detailed(boolean on) {
-      putFlag("look.detailed", on);
+   public static void mapStyle(String id) {
+      load().setProperty("look.style", id);
+      save();
+   }
+
+   public static boolean mapLeans() {
+      return flag("look.leans", false);
+   }
+
+   public static void mapLeans(boolean on) {
+      putFlag("look.leans", on);
+   }
+
+   public static boolean motion() {
+      return flag("look.motion", true);
+   }
+
+   public static void motion(boolean on) {
+      putFlag("look.motion", on);
+   }
+
+   public static int liveLight() {
+      return Math.max(0, Math.min(2, number("look.live", 2)));
+   }
+
+   public static void liveLight(int much) {
+      putNumber("look.live", much);
+   }
+
+   public static final int OWN_TIME = 9999;
+
+   public static int liveTime() {
+      return Math.max(-10, Math.min(OWN_TIME, number("look.time", OWN_TIME)));
+   }
+
+   public static void liveTime(int tenths) {
+      putNumber("look.time", tenths);
+   }
+
+   public static boolean clouds() {
+      return flag("look.clouds", true);
+   }
+
+   public static void clouds(boolean on) {
+      putFlag("look.clouds", on);
+   }
+
+   public static synchronized Map<String, String> styleChanges(String id) {
+      String prefix = "style." + id + ".";
+      Map<String, String> out = new LinkedHashMap<>();
+      for (String key : load().stringPropertyNames()) {
+         if (key.startsWith(prefix)) {
+            out.put(key.substring(prefix.length()), load().getProperty(key).strip());
+         }
+      }
+
+      return out;
    }
 
    public static boolean clearWater() {
@@ -265,6 +424,70 @@ public final class Settings {
       putNumber("tasks.hud.corner", n);
    }
 
+   public static int tasksHudWidth() {
+      return Math.max(0, Math.min(2, number("tasks.hud.width", 1)));
+   }
+
+   public static void tasksHudWidth(int n) {
+      putNumber("tasks.hud.width", n);
+   }
+
+   public static boolean tasksPausePlayers() {
+      return flag("tasks.pause.players", false);
+   }
+
+   public static void tasksPausePlayers(boolean on) {
+      putFlag("tasks.pause.players", on);
+   }
+
+   public static int tasksPauseSlow() {
+      return Math.max(0, Math.min(2, number("tasks.pause.slow", 0)));
+   }
+
+   public static void tasksPauseSlow(int n) {
+      putNumber("tasks.pause.slow", n);
+   }
+
+   public static int tasksPauseMemory() {
+      return Math.max(0, Math.min(2, number("tasks.pause.memory", 0)));
+   }
+
+   public static void tasksPauseMemory(int n) {
+      putNumber("tasks.pause.memory", n);
+   }
+
+   public static boolean borderOpsCross() {
+      return flag("border.ops_cross", false);
+   }
+
+   public static void borderOpsCross(boolean on) {
+      putFlag("border.ops_cross", on);
+   }
+
+   public static int borderMessageIn() {
+      return Math.max(0, Math.min(1, number("border.message_in", 0)));
+   }
+
+   public static void borderMessageIn(int n) {
+      putNumber("border.message_in", n);
+   }
+
+   public static int borderEdgeRange() {
+      return Math.max(0, Math.min(2, number("border.edge_range", 1)));
+   }
+
+   public static void borderEdgeRange(int n) {
+      putNumber("border.edge_range", n);
+   }
+
+   public static boolean borderMobsOutside() {
+      return flag("border.mobs_outside", true);
+   }
+
+   public static void borderMobsOutside(boolean on) {
+      putFlag("border.mobs_outside", on);
+   }
+
    public static boolean borderInWorld() {
       return flag("border.in_world", true);
    }
@@ -282,6 +505,7 @@ public final class Settings {
    }
 
    public static String borderMessage() {
+      reading("border.message");
       String m = load().getProperty("border.message");
       return m == null || m.isBlank() ? null : m;
    }
@@ -313,7 +537,7 @@ public final class Settings {
    }
 
    public static int shading() {
-      return Math.max(0, Math.min(2, number("look.shading", 1)));
+      return Math.max(0, Math.min(3, number("look.shading", 3)));
    }
 
    public static void shading(int level) {
@@ -336,6 +560,14 @@ public final class Settings {
       putFlag("look.height_tint", on);
    }
 
+   public static boolean plants() {
+      return flag("look.plants", true);
+   }
+
+   public static void plants(boolean on) {
+      putFlag("look.plants", on);
+   }
+
    public static boolean night() {
       return flag("look.night", false);
    }
@@ -345,11 +577,7 @@ public final class Settings {
    }
 
    public static int lookBits() {
-      if (!detailed()) {
-         return 0;
-      }
-
-      int b = TileRenderer.DETAILED;
+      int b = 0;
       if (!clearWater()) {
          b |= TileRenderer.SOLID_WATER;
       }
@@ -359,6 +587,8 @@ public final class Settings {
          b |= TileRenderer.SHADE_OFF;
       } else if (shade == 2) {
          b |= TileRenderer.SHADE_STRONG;
+      } else if (shade == 3) {
+         b |= TileRenderer.SHADE_MEDIUM;
       }
 
       if (!biomeColours()) {
@@ -373,11 +603,15 @@ public final class Settings {
          b |= TileRenderer.NIGHT;
       }
 
+      if (plants()) {
+         b |= TileRenderer.PLANTS;
+      }
+
       return b;
    }
 
-   public static final int LOOK_BITS = TileRenderer.DETAILED | TileRenderer.SOLID_WATER | TileRenderer.SHADE_STRONG | TileRenderer.SHADE_OFF
-      | TileRenderer.NO_BIOME_TINT | TileRenderer.HEIGHT_TINT | TileRenderer.NIGHT;
+   public static final int LOOK_BITS = TileRenderer.SOLID_WATER | TileRenderer.SHADE_STRONG | TileRenderer.SHADE_MEDIUM | TileRenderer.SHADE_OFF
+      | TileRenderer.NO_BIOME_TINT | TileRenderer.HEIGHT_TINT | TileRenderer.NIGHT | TileRenderer.PLANTS;
 
    public static final int NO_LIMIT = 0;
 
@@ -400,9 +634,160 @@ public final class Settings {
       applyLimits();
    }
 
+   public static boolean seedFeatures() {
+      return flag("seed.features", true);
+   }
+
+   public static void seedFeatures(boolean on) {
+      putFlag("seed.features", on);
+   }
+
+   public static int seedIcons() {
+      return Math.max(0, Math.min(2, number("seed.icons", 1)));
+   }
+
+   public static void seedIcons(int size) {
+      putNumber("seed.icons", size);
+   }
+
+   public static final String OLD_SCALE_BAR = "seed.scale_bar";
+
+   public static boolean scaleBar() {
+      return flag("map.scale_bar", Boolean.parseBoolean(load().getProperty(OLD_SCALE_BAR, "true")));
+   }
+
+   public static void scaleBar(boolean on) {
+      putFlag("map.scale_bar", on);
+   }
+
+   public static int pictureArea() {
+      return Math.max(0, Math.min(2, number("picture.area", 0)));
+   }
+
+   public static void pictureArea(int area) {
+      putNumber("picture.area", area);
+   }
+
+   public static int pictureScale() {
+      return Math.max(0, Math.min(5, number("picture.scale", 0)));
+   }
+
+   public static void pictureScale(int scale) {
+      putNumber("picture.scale", scale);
+   }
+
+   public static boolean pictureMarks() {
+      return flag("picture.marks", false);
+   }
+
+   public static void pictureMarks(boolean on) {
+      putFlag("picture.marks", on);
+   }
+
    public static void applyLimits() {
       WorldMap.limits(workers(), cacheMb() == NO_LIMIT ? Long.MAX_VALUE : (long)cacheMb() << 20);
       dev.chunkatlas.engine.ChunkCopy.keepStructures(keepStructures());
+   }
+
+   private static java.lang.reflect.Method[] getters;
+   private static final java.util.Set<String> COMPUTED = java.util.Set.of("lookBits", "stored", "resetEveryOption");
+   private static final ThreadLocal<java.util.List<String>> READING = new ThreadLocal<>();
+
+   private static synchronized java.lang.reflect.Method[] getters() {
+      if (getters == null) {
+         java.util.List<java.lang.reflect.Method> found = new java.util.ArrayList<>();
+         for (java.lang.reflect.Method m : Settings.class.getDeclaredMethods()) {
+            Class<?> t = m.getReturnType();
+            if (!COMPUTED.contains(m.getName()) && java.lang.reflect.Modifier.isPublic(m.getModifiers()) && java.lang.reflect.Modifier.isStatic(m.getModifiers())
+               && m.getParameterCount() == 0 && (t == boolean.class || t == int.class || t == String.class)) {
+               found.add(m);
+            }
+         }
+
+         found.sort(java.util.Comparator.comparing(java.lang.reflect.Method::getName));
+         getters = found.toArray(new java.lang.reflect.Method[0]);
+      }
+
+      return getters;
+   }
+
+   private static java.util.Map.Entry<java.util.List<String>, String> read(java.lang.reflect.Method getter) {
+      java.util.List<String> keys = new java.util.ArrayList<>();
+      READING.set(keys);
+      try {
+         Object v = getter.invoke(null);
+         return java.util.Map.entry(keys, v == null ? "" : v.toString());
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      } finally {
+         READING.remove();
+      }
+   }
+
+   private static void reading(String key) {
+      java.util.List<String> keys = READING.get();
+      if (keys != null) {
+         keys.add(key);
+      }
+   }
+
+   public static Map<String, String> options() {
+      Map<String, String> m = new java.util.TreeMap<>();
+      for (java.lang.reflect.Method getter : getters()) {
+         java.util.Map.Entry<java.util.List<String>, String> r = read(getter);
+         if (r.getKey().size() == 1) {
+            m.putIfAbsent("s." + r.getKey().get(0), r.getValue());
+         }
+      }
+
+      return m;
+   }
+
+   public static synchronized void apply(Map<String, String> profile) {
+      profile = dev.chunkatlas.engine.Profiles.upgraded(profile);
+      Map<String, String> known = options();
+      Map<String, String> before = new java.util.HashMap<>();
+      for (Map.Entry<String, String> e : profile.entrySet()) {
+         if (known.containsKey(e.getKey())) {
+            String key = e.getKey().substring(2);
+            before.put(key, load().getProperty(key));
+            if (e.getValue().isBlank() && key.equals("border.message")) {
+               load().remove(key);
+            } else {
+               load().setProperty(key, e.getValue());
+            }
+         }
+      }
+
+      Map<String, String> after = options();
+      for (Map.Entry<String, String> e : before.entrySet()) {
+         String want = profile.get("s." + e.getKey());
+         if (!want.equals(after.get("s." + e.getKey()))) {
+            if (e.getValue() == null) {
+               load().remove(e.getKey());
+            } else {
+               load().setProperty(e.getKey(), e.getValue());
+            }
+         }
+      }
+
+      save();
+      applyLimits();
+   }
+
+   public static String lastProfile() {
+      String name = load().getProperty("profile.last");
+      return name == null || name.isBlank() ? null : name;
+   }
+
+   public static void lastProfile(String name) {
+      if (name == null) {
+         load().remove("profile.last");
+      } else {
+         load().setProperty("profile.last", name);
+      }
+
+      save();
    }
 
    public static String key(String id) {
@@ -427,7 +812,19 @@ public final class Settings {
       save();
    }
 
+   public static synchronized int stored() {
+      int n = 0;
+      for (String name : options().keySet()) {
+         if (load().containsKey(name.substring(2))) {
+            n++;
+         }
+      }
+
+      return n;
+   }
+
    private static boolean flag(String key, boolean otherwise) {
+      reading(key);
       return Boolean.parseBoolean(load().getProperty(key, Boolean.toString(otherwise)));
    }
 
@@ -437,6 +834,7 @@ public final class Settings {
    }
 
    private static int number(String key, int otherwise) {
+      reading(key);
       try {
          return Integer.parseInt(load().getProperty(key, Integer.toString(otherwise)).trim());
       } catch (NumberFormatException e) {
@@ -458,13 +856,54 @@ public final class Settings {
                values.load(in);
             } catch (IOException | RuntimeException ignored) {
             }
+
+            Map<String, String> saved = new java.util.HashMap<>();
+            for (String key : values.stringPropertyNames()) {
+               saved.put(key, values.getProperty(key));
+            }
+
+            dev.chunkatlas.engine.Profiles.looks(saved, "");
+            values.keySet().retainAll(saved.keySet());
+            values.putAll(saved);
          }
       }
 
       return values;
    }
 
+   private static int changes;
+
+   public static synchronized int changes() {
+      return changes;
+   }
+
+   private static int holding;
+   private static boolean due;
+
+   public static synchronized void together(Runnable changes) {
+      holding++;
+      try {
+         changes.run();
+      } finally {
+         holding--;
+         if (holding == 0 && due) {
+            due = false;
+            save();
+         }
+      }
+   }
+
+   public static void resetEveryOption() {
+      reset(options().keySet().stream().map(k -> k.substring(2)).toArray(String[]::new));
+   }
+
    private static synchronized void save() {
+      if (holding > 0) {
+         due = true;
+         return;
+      }
+
+      changes++;
       Path file = file();
       try {
          Files.createDirectories(file.getParent());
@@ -476,6 +915,6 @@ public final class Settings {
    }
 
    private static Path file() {
-      return ChunkAtlas.home().resolve("settings.properties");
+      return ChunkAtlas.settingsDir().resolve(dev.chunkatlas.engine.SettingsFiles.MAP);
    }
 }

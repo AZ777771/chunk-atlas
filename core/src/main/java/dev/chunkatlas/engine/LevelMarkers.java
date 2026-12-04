@@ -73,7 +73,6 @@ public final class LevelMarkers {
       try {
          Map<String, Object> data = Nbt.map(gz(world.resolve("level.dat")), "Data");
          Map<String, Object> gen = Nbt.map(data, "WorldGenSettings");
-
          Path own = world.resolve("data/minecraft/world_gen_settings.dat");
          if (gen == null && java.nio.file.Files.isRegularFile(own)) {
             gen = Nbt.map(gz(own), "data");

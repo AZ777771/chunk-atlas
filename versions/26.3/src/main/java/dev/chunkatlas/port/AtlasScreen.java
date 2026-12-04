@@ -9,6 +9,7 @@ import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.network.chat.Component;
 
 public abstract class AtlasScreen extends Screen {
+   public static int[] tourMouse;
    private int mods;
 
    protected AtlasScreen(Component title) {
@@ -21,6 +22,11 @@ public abstract class AtlasScreen extends Screen {
 
    @Override
    public final void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
+      if (tourMouse != null) {
+         mouseX = tourMouse[0];
+         mouseY = tourMouse[1];
+      }
+
       Gfx gfx = Gfx.of(g);
       this.draw(gfx, mouseX, mouseY, partial);
       gfx.finish();

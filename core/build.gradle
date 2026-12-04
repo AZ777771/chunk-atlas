@@ -23,10 +23,11 @@ java {
 }
 
 tasks.withType(JavaCompile).configureEach {
-    options.release = 21
+    options.release = 17
     options.encoding = 'UTF-8'
 }
 
 test {
     useJUnitPlatform()
+    inputs.file rootProject.file('src/main/resources/assets/chunkatlas/shaders/include/water.glsl')
 }

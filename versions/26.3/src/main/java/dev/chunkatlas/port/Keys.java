@@ -9,7 +9,6 @@ import net.minecraft.resources.Identifier;
 public final class Keys {
    public static final int LEFT_SUPER = InputConstants.KEY_LGUI;
    public static final int RIGHT_SUPER = InputConstants.KEY_RGUI;
-
    public static final int PAD_PLUS = InputConstants.KEY_ADD;
    public static final int PAD_MINUS = InputConstants.KEY_ADD - 1;
    private static KeyMapping.Category category;

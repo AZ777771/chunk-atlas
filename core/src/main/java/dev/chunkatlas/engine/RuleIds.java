@@ -15,7 +15,6 @@ public final class RuleIds {
          + "stony_shore sulfur_caves sunflower_plains swamp taiga the_end the_void warm_ocean warped_forest windswept_forest windswept_gravelly_hills "
          + "windswept_hills windswept_savanna wooded_badlands"
    );
-
    public static final List<String> VANILLA_STRUCTURES = ids(
       "abandoned_camp_bamboo_jungle abandoned_camp_birch_forest abandoned_camp_cherry_grove abandoned_camp_dappled_forest abandoned_camp_flower_forest "
          + "abandoned_camp_forest abandoned_camp_meadow abandoned_camp_old_growth_birch_forest abandoned_camp_old_growth_pine_taiga "
@@ -26,7 +25,6 @@ public final class RuleIds {
          + "ruined_portal_mountain ruined_portal_nether ruined_portal_ocean ruined_portal_swamp shipwreck shipwreck_beached stronghold swamp_hut "
          + "trail_ruins trial_chambers village_desert village_plains village_savanna village_snowy village_taiga"
    );
-
    private static final Map<Integer, String> LEGACY_BIOMES = legacyBiomes();
 
    private RuleIds() {

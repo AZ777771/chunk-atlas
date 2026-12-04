@@ -36,6 +36,15 @@ public final class Reg {
       return out;
    }
 
+   public static List<String> entityIds() {
+      List<String> out = new ArrayList<>();
+      for (ResourceLocation id : BuiltInRegistries.ENTITY_TYPE.keySet()) {
+         out.add(id.toString());
+      }
+
+      return out;
+   }
+
    public static String itemId(Item item) {
       return BuiltInRegistries.ITEM.getKey(item).toString();
    }
@@ -48,5 +57,9 @@ public final class Reg {
       List<String> out = new ArrayList<>();
       access.registry(registry).ifPresent(r -> r.keySet().forEach(id -> out.add(id.toString())));
       return out;
+   }
+
+   public static Item item(String id) {
+      return net.minecraft.core.registries.BuiltInRegistries.ITEM.getOptional(ResourceLocation.parse(id)).orElse(net.minecraft.world.item.Items.BARRIER);
    }
 }

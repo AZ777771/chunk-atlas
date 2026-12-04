@@ -18,9 +18,8 @@ import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
 public final class TasksHud {
-   private static final int BAR_W = 120;
+   private static final int[] BAR_WIDTHS = {84, 120, 180};
    private static final int SHOWN = 4;
-
    private static final double WALL_WITHIN = 24.0;
    private static final Matrix4f MATRIX = new Matrix4f();
    private static final Vector4f POINT = new Vector4f();
@@ -51,10 +50,12 @@ public final class TasksHud {
       }
 
       List<String> lines = new ArrayList<>();
-      int w = BAR_W;
+      int w = BAR_WIDTHS[Settings.tasksHudWidth()];
       for (ChunkTasks.View t : shown) {
          String line = Ui.dimension(t.dimension()) + " · " + t.percent() + "%";
-         if (t.state() == TaskBook.State.PAUSED) {
+         if (t.hold() > 0) {
+            line += " · " + TasksPanel.holdText(t);
+         } else if (t.state() == TaskBook.State.PAUSED) {
             line += " · " + Ui.t("chunkatlas.tasks.paused");
          } else if (t.state() == TaskBook.State.WAITING) {
             line += " · " + Ui.t("chunkatlas.tasks.waiting");
@@ -76,12 +77,12 @@ public final class TasksHud {
       int ty = y + 3;
       for (int i = 0; i < shown.size(); i++) {
          ChunkTasks.View t = shown.get(i);
-         boolean running = t.state() == TaskBook.State.RUNNING;
+         boolean running = t.state() == TaskBook.State.RUNNING && t.hold() == 0;
          g.text(mc.font, lines.get(i), x + 5, ty, running ? Ui.WHITE : Glass.LABEL);
          int by = ty + 10;
-         g.fill(x + 5, by, x + 5 + w, by + 2, 0x1AFFFFFF);
+         g.fill(x + 5, by, x + 5 + w, by + 2, Glass.FAINT);
          int filled = t.total() <= 0 ? w : (int)((long)w * Math.min(t.done(), t.total()) / t.total());
-         g.fill(x + 5, by, x + 5 + filled, by + 2, running ? Glass.ACCENT : 0xFF8A8A8A);
+         g.fill(x + 5, by, x + 5 + filled, by + 2, running ? Glass.ACCENT : Glass.NOTE);
          ty += rowH;
       }
    }
@@ -110,7 +111,6 @@ public final class TasksHud {
       }
 
       double[] e = area.nearestEdge(px, pz);
-
       double nx = px - e[0];
       double nz = pz - e[1];
       if (Math.hypot(nx, nz) < 0.5) {
@@ -161,7 +161,7 @@ public final class TasksHud {
             }
 
             int size = dist < 6.0 ? 2 : 1;
-            g.fill(sx, sy, sx + size, sy + size, alpha << 24 | 0x8FB8FF);
+            g.fill(sx, sy, sx + size, sy + size, alpha << 24 | MapInk.SELECTED);
          }
       }
    }

@@ -31,7 +31,6 @@ public final class Hooks {
 
    public enum Under {
       CROSSHAIR,
-
       CHAT
    }
 
@@ -67,10 +66,8 @@ public final class Hooks {
       Screens.getWidgets(screen).add(widget);
    }
 
-   public static SpriteIconButton iconButton(Component tooltip, Button.OnPress onPress, String sprite) {
-      SpriteIconButton b = SpriteIconButton.builder(tooltip, onPress, true).sprite(Identifier.parse(sprite), 16, 16).size(20, 20).build();
-      b.setTooltip(Tooltip.create(tooltip));
-      return b;
+   public static boolean isIconButton(Button button) {
+      return button instanceof SpriteIconButton;
    }
 
    public static void serverChunkLoaded(BiConsumer<ServerLevel, LevelChunk> loaded) {

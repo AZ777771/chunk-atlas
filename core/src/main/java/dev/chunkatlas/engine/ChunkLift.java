@@ -10,7 +10,6 @@ import java.util.TreeMap;
 
 public final class ChunkLift {
    public static final int SINCE = 2844;
-
    public static final int MAX_DY = 4064;
    private static final Set<String> AIR = Set.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air");
    private static final String BEDROCK = "minecraft:bedrock";
@@ -91,7 +90,6 @@ public final class ChunkLift {
 
       int minY = lo * 16;
       int maxY = hi * 16 + 15;
-
       root.put("sections", sections);
       ChunkFields.apply(new ChunkFields.Changes(null, null, null, null, null, null, null, null, true, true, true), root);
       ChunkCopy.shift(root, "region", 0, dy, 0, dimension);
@@ -102,7 +100,6 @@ public final class ChunkLift {
       }
 
       postProcessing(root, dy, lo, n);
-
       root.remove("carving_mask");
       root.remove("CarvingMasks");
       root.remove("Lights");
@@ -146,9 +143,7 @@ public final class ChunkLift {
       final Map<String, Integer> stateIds;
       final List<String> biomeNames;
       final Map<String, Integer> biomeIds;
-
       final int[] blocks;
-
       final int[] cells;
 
       Terrain(int n) {
@@ -252,7 +247,6 @@ public final class ChunkLift {
          for (int col = 0; col < 256; col++) {
             int bottom = this.blocks[col];
             boolean floor = this.name(bottom).equals(BEDROCK);
-
             int fill = bottom;
             if (AIR.contains(this.name(bottom))) {
                fill = airId;

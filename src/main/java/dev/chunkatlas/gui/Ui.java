@@ -1,6 +1,8 @@
 package dev.chunkatlas.gui;
 
 import dev.chunkatlas.port.Gfx;
+import dev.chunkatlas.theme.Drawn;
+import dev.chunkatlas.theme.Keys;
 import java.util.List;
 import java.util.Locale;
 import dev.chunkatlas.engine.GameVersions;
@@ -10,31 +12,23 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.resources.language.I18n;
 
 public final class Ui {
-   public static final int WHITE = -1;
-   public static final int GREY = 0xFFA8A8A8;
-   public static final int DIM = -9408400;
-   public static final int YELLOW = 0xFFFFD84A;
-   public static final int RED = -38037;
-   public static final int LIGHT_BLUE = -7358209;
-   public static final int GREEN = -11746422;
+   public static boolean pausesWithMap() {
+      return dev.chunkatlas.Settings.mapPause();
+   }
 
-   public static final int GOLD = 0xFFF2C14E;
-   public static final int BLUE_BG = -12951650;
-   public static final int GREY_BG = -11908534;
-   public static final int RED_BG = -6407622;
-   public static final int ORANGE_BG = -6395350;
-   public static final int GREEN_BG = -13730481;
-   public static final int VOID = -15855597;
-   public static final int HEADER = 26;
-   public static final int FOOTER = 28;
-
-   public static final int PILL_H = 20;
-
-   public static final int INFO = 14;
+   public static int WHITE = Keys.TEXT.normal;
+   public static int GREY = Keys.LABEL.normal;
+   public static int DIM = Keys.DIM.normal;
+   public static int YELLOW = Keys.WARNING.normal;
+   public static int RED = Keys.DESELECT.normal;
+   public static int LIGHT_BLUE = Keys.ACCENT.normal;
+   public static int GREEN = Keys.GREEN.normal;
+   public static int GOLD = Keys.GOLD.normal;
+   public static int HEADER = Keys.HEADER.normal;
+   public static int FOOTER = Keys.FOOTER.normal;
+   public static int PILL_H = Keys.PILL_H.normal;
+   public static int INFO = Keys.INFO.normal;
    public static final String TAB_HEADER = "minecraft:textures/gui/tab_header_background.png";
-   private static final String BUTTON = "minecraft:widget/button";
-   private static final String BUTTON_HOVER = "minecraft:widget/button_highlighted";
-   private static final String BUTTON_OFF = "minecraft:widget/button_disabled";
 
    private Ui() {
    }
@@ -96,17 +90,16 @@ public final class Ui {
       int y,
       int w,
       String label,
-      int colour,
+      ButtonKind kind,
       int mouseX,
       int mouseY,
       boolean covered,
       Runnable action
    ) {
       boolean hover = action != null && !covered && mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + PILL_H;
-
-      boolean on = colour == BLUE_BG;
-      g.sprite(action == null ? BUTTON_OFF : (hover || on ? BUTTON_HOVER : BUTTON), x, y, w, PILL_H);
-      g.centered(font, label, x + w / 2, y + (PILL_H - 8) / 2, action == null ? GREY : (colour == RED_BG ? 0xFFFF7A7A : WHITE));
+      Drawn piece = action == null ? UiPieces.WIDGET_OFF : hover || kind == ButtonKind.MAIN ? UiPieces.WIDGET_HOVER : UiPieces.WIDGET;
+      piece.draw(g, x, y, w, PILL_H);
+      g.text(font, label, x + w / 2 - font.width(label) / 2, y + (PILL_H - 8) / 2, action != null && kind == ButtonKind.DANGER ? Glass.DANGER : piece.text, piece.shadow);
       if (action != null) {
          hits.add(new Ui.Hit(x, y, x + w, y + PILL_H, action));
       }

@@ -1,12 +1,20 @@
 package dev.chunkatlas.engine;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class Background {
    public static volatile boolean playing;
 
+   private static final ExecutorService JOBS = Executors.newCachedThreadPool(named("Chunk Atlas job"));
+
    private Background() {
+   }
+
+   public static void start(Runnable job) {
+      JOBS.execute(job);
    }
 
    public static int cores() {

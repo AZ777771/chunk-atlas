@@ -105,7 +105,6 @@ class NewWorldExportTest {
       assertEquals(Optional.of(42L), after.seed());
       assertEquals("minecraft:flat", after.generator("minecraft:overworld"));
       assertEquals("minecraft:noise", after.generator("minecraft:the_nether"));
-
       assertEquals("Old (2)", made.getFileName().toString());
       assertEquals("Old", Nbt.string(Nbt.map(read(made.resolve("level.dat")), "Data"), "LevelName"));
       assertTrue(!Files.exists(made.resolve("data/minecraft/world_gen_settings.dat")));

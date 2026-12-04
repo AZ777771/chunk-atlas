@@ -2,12 +2,15 @@ package dev.chunkatlas.port;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.chunkatlas.engine.Look;
+import dev.chunkatlas.engine.TopView;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
@@ -44,11 +47,44 @@ public final class BlockLooks {
    public record Tint(int kind, int constant) {
    }
 
+   public record Model(List<TopView.Quad> quads, String particle, boolean translucent) {
+   }
+
    public record Picture(int width, int height, int[] argb) {
    }
 
    public static Object models(Minecraft mc) {
       return mc.getModelManager().getBlockStateModelSet();
+   }
+
+   public static Model model(Minecraft mc, BlockState state) {
+      BlockStateModel model = mc.getModelManager().getBlockStateModelSet().get(state);
+      List<BlockStateModelPart> parts = new ArrayList<>();
+      model.collectParts(RandomSource.create(42L), parts);
+      List<TopView.Quad> out = new ArrayList<>();
+      boolean translucent = false;
+      for (BlockStateModelPart part : parts) {
+         for (int side = -1; side < 6; side++) {
+            for (BakedQuad q : part.getQuads(side < 0 ? null : Direction.from3DDataValue(side))) {
+               TextureAtlasSprite sprite = q.materialInfo().sprite();
+               float[] pos = new float[12];
+               float[] uv = new float[8];
+               for (int i = 0; i < 4; i++) {
+                  pos[i * 3] = q.position(i).x();
+                  pos[i * 3 + 1] = q.position(i).y();
+                  pos[i * 3 + 2] = q.position(i).z();
+                  uv[i * 2] = (UVPair.unpackU(q.packedUV(i)) - sprite.getU0()) / (sprite.getU1() - sprite.getU0());
+                  uv[i * 2 + 1] = (UVPair.unpackV(q.packedUV(i)) - sprite.getV0()) / (sprite.getV1() - sprite.getV0());
+               }
+
+               out.add(new TopView.Quad(sprite.contents().name().toString(), pos, uv, q.materialInfo().isTinted() ? q.materialInfo().tintIndex() : -1));
+               translucent |= q.materialInfo().layer() == ChunkSectionLayer.TRANSLUCENT;
+            }
+         }
+      }
+
+      TextureAtlasSprite particle = model.particleMaterial().sprite();
+      return new Model(out, particle == null ? null : particle.contents().name().toString(), translucent);
    }
 
    public static Top top(Minecraft mc, BlockState state) {
@@ -80,7 +116,7 @@ public final class BlockLooks {
       return new Top(sprite == null ? null : sprite.contents().name().toString(), tintIndex, translucent);
    }
 
-   public static Tint tint(Minecraft mc, BlockState state, int tintIndex) {
+   public static Tint tint(Minecraft mc, BlockState state, int tintIndex, Supplier<Biome> plains) {
       BlockTintSource source = mc.getBlockColors().getTintSource(state, tintIndex);
       if (source == null) {
          return null;
@@ -99,7 +135,12 @@ public final class BlockLooks {
          return new Tint(Look.TINT_WATER, -1);
       }
 
-      return new Tint(Look.TINT_NONE, asked == null ? constant : -1);
+      if (asked != null) {
+         Biome biome = plains.get();
+         return biome == null ? null : new Tint(Look.TINT_NONE, asked.getColor(biome, 0.0, 0.0) & 0xFFFFFF);
+      }
+
+      return constant == -1 ? null : new Tint(Look.TINT_NONE, constant);
    }
 
    public static Picture picture(Minecraft mc, String texture) {

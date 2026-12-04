@@ -16,8 +16,9 @@ sourceSets {
         java {
             srcDirs = [new File(shared, 'main/java'), 'src/main/java', rootProject.file('src/main/java'), parent.file('src/main/java')]
             include 'dev/chunkatlas/server/**', 'dev/chunkatlas/engine/**', 'dev/chunkatlas/net/**'
-            include(['Ids', 'Reg', 'Pos', 'Heights', 'Net', 'Version', 'Tickets', 'ChunkIo', 'Players'].collect { "dev/chunkatlas/port/${it}.java" })
-            include 'dev/chunkatlas/port/Perms.java'
+            include(['Ids', 'Reg', 'Pos', 'Heights', 'Net', 'Msg', 'Version', 'Tickets', 'ChunkIo', 'Players'].collect { "dev/chunkatlas/port/${it}.java" })
+            include 'dev/chunkatlas/port/Perms.java', 'dev/chunkatlas/port/ServerNet.java', 'dev/chunkatlas/port/mixin/**'
+            exclude 'dev/chunkatlas/port/mixin/LevelChunkMixin.java'
         }
         resources.srcDirs = [new File(shared, 'main/resources'), 'src/main/resources']
     }
@@ -36,7 +37,6 @@ processResources {
     filesMatching('fabric.mod.json') {
         expand props
     }
-
     from(parent.file("src/main/resources/${parent.access_widener}"))
 }
 

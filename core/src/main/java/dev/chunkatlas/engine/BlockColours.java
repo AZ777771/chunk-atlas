@@ -25,6 +25,14 @@ public interface BlockColours {
       return defaultTint(kind);
    }
 
+   default LookColours air(String dimension) {
+      return null;
+   }
+
+   default boolean airKnown(String dimension) {
+      return true;
+   }
+
    default String lookId() {
       return this.id() + "-d1";
    }

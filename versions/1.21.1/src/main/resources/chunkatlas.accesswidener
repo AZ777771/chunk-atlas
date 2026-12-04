@@ -25,3 +25,28 @@ accessible	field	net/minecraft/world/level/chunk/storage/SectionStorage	simpleRe
 accessible	field	net/minecraft/client/gui/screens/worldselection/SelectWorldScreen	lastScreen	Lnet/minecraft/client/gui/screens/Screen;
 accessible	field	net/minecraft/client/gui/screens/worldselection/WorldSelectionList$WorldListEntry	summary	Lnet/minecraft/world/level/storage/LevelSummary;
 accessible	method	net/minecraft/client/gui/screens/worldselection/CreateWorldScreen	onCreate	()V
+
+# Waypoints in the world: the field of view and the view-bob and hurt-tilt pose the frame is drawn with, so a marker sits where the world does
+accessible	method	net/minecraft/client/renderer/GameRenderer	getFov	(Lnet/minecraft/client/Camera;FZ)D
+accessible	method	net/minecraft/client/renderer/GameRenderer	bobHurt	(Lcom/mojang/blaze3d/vertex/PoseStack;F)V
+accessible	method	net/minecraft/client/renderer/GameRenderer	bobView	(Lcom/mojang/blaze3d/vertex/PoseStack;F)V
+
+# Minimap: how many boss bars are showing, so the map can move out of their way
+accessible	field	net/minecraft/client/gui/components/BossHealthOverlay	events	Ljava/util/Map;
+
+# Mobs' pictures on the maps: the model's parts, the heads it gives, and the texture a render type draws with
+accessible	field	net/minecraft/client/model/geom/ModelPart	cubes	Ljava/util/List;
+accessible	field	net/minecraft/client/model/geom/ModelPart	children	Ljava/util/Map;
+accessible	method	net/minecraft/client/model/AgeableListModel	headParts	()Ljava/lang/Iterable;
+accessible	class	net/minecraft/client/renderer/RenderType$CompositeRenderType
+accessible	class	net/minecraft/client/renderer/RenderType$CompositeState
+accessible	class	net/minecraft/client/renderer/RenderStateShard$EmptyTextureStateShard
+accessible	class	net/minecraft/client/renderer/RenderStateShard$TransparencyStateShard
+accessible	field	net/minecraft/client/renderer/RenderType$CompositeRenderType	state	Lnet/minecraft/client/renderer/RenderType$CompositeState;
+accessible	field	net/minecraft/client/renderer/RenderType$CompositeState	textureState	Lnet/minecraft/client/renderer/RenderStateShard$EmptyTextureStateShard;
+accessible	field	net/minecraft/client/renderer/RenderType$CompositeState	transparencyState	Lnet/minecraft/client/renderer/RenderStateShard$TransparencyStateShard;
+accessible	method	net/minecraft/client/renderer/RenderStateShard$EmptyTextureStateShard	cutoutTexture	()Ljava/util/Optional;
+accessible	field	net/minecraft/client/renderer/RenderStateShard	ADDITIVE_TRANSPARENCY	Lnet/minecraft/client/renderer/RenderStateShard$TransparencyStateShard;
+accessible	field	net/minecraft/client/renderer/RenderStateShard	LIGHTNING_TRANSPARENCY	Lnet/minecraft/client/renderer/RenderStateShard$TransparencyStateShard;
+accessible	field	net/minecraft/client/renderer/RenderStateShard	GLINT_TRANSPARENCY	Lnet/minecraft/client/renderer/RenderStateShard$TransparencyStateShard;
+accessible	field	net/minecraft/world/entity/Entity	wasTouchingWater	Z

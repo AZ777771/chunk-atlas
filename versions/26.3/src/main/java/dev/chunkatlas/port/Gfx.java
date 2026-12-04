@@ -1,9 +1,20 @@
 package dev.chunkatlas.port;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import dev.chunkatlas.theme.Canvas;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.HashMap;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
@@ -15,6 +26,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.gui.components.Renderable;
+import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.resources.model.sprite.SpriteId;
@@ -23,7 +35,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 
-public final class Gfx {
+public final class Gfx implements Canvas {
+   public static int SHADOW = 1;
+
    private static final Map<String, Identifier> IDS = new HashMap<>();
    private static final Map<String, SpriteId> BLOCK_SPRITES = new HashMap<>();
    private static Gfx last;
@@ -61,6 +75,7 @@ public final class Gfx {
       return this.g.guiHeight();
    }
 
+   @Override
    public void fill(int x0, int y0, int x1, int y1, int argb) {
       this.g.fill(x0, y0, x1, y1, argb);
    }
@@ -69,12 +84,13 @@ public final class Gfx {
       this.g.fillGradient(x0, y0, x1, y1, top, bottom);
    }
 
+   @Override
    public void outline(int x, int y, int w, int h, int argb) {
       this.g.outline(x, y, w, h, argb);
    }
 
    public void text(Font font, String s, int x, int y, int argb) {
-      this.g.text(font, s, x, y, argb);
+      this.g.text(font, s, x, y, argb, SHADOW != 0);
    }
 
    public void text(Font font, String s, int x, int y, int argb, boolean shadow) {
@@ -82,7 +98,7 @@ public final class Gfx {
    }
 
    public void text(Font font, Component s, int x, int y, int argb) {
-      this.g.text(font, s, x, y, argb);
+      this.g.text(font, s, x, y, argb, SHADOW != 0);
    }
 
    public void text(Font font, Component s, int x, int y, int argb, boolean shadow) {
@@ -90,7 +106,7 @@ public final class Gfx {
    }
 
    public void text(Font font, FormattedCharSequence s, int x, int y, int argb) {
-      this.g.text(font, s, x, y, argb);
+      this.g.text(font, s, x, y, argb, SHADOW != 0);
    }
 
    public void text(Font font, FormattedCharSequence s, int x, int y, int argb, boolean shadow) {
@@ -98,15 +114,15 @@ public final class Gfx {
    }
 
    public void centered(Font font, String s, int x, int y, int argb) {
-      this.g.centeredText(font, s, x, y, argb);
+      this.g.text(font, s, x - font.width(s) / 2, y, argb, SHADOW != 0);
    }
 
    public void centered(Font font, Component s, int x, int y, int argb) {
-      this.g.centeredText(font, s, x, y, argb);
+      this.g.text(font, s.getVisualOrderText(), x - font.width(s) / 2, y, argb, SHADOW != 0);
    }
 
    public void centered(Font font, FormattedCharSequence s, int x, int y, int argb) {
-      this.g.centeredText(font, s, x, y, argb);
+      this.g.text(font, s, x - font.width(s) / 2, y, argb, SHADOW != 0);
    }
 
    public void blit(Tex t, int x, int y, float u, float v, int w, int h, int texW, int texH) {
@@ -137,11 +153,176 @@ public final class Gfx {
       this.g.blit(RenderPipelines.GUI_TEXTURED, id(texture), x, y, u, v, w, h, regionW, regionH, texW, texH);
    }
 
+   @Override
+   public void picture(Picture t, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int texW, int texH, int argb) {
+      this.blit((Tex)t, x, y, u, v, w, h, regionW, regionH, texW, texH, argb);
+   }
+
+   @Override
    public void blit(String texture, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int texW, int texH, int argb) {
       this.g.blit(RenderPipelines.GUI_TEXTURED, id(texture), x, y, u, v, w, h, regionW, regionH, texW, texH, argb);
    }
 
-   public void quads(Tex t, float[] xyuv, int quads, int argb) {
+   public void quads(Tex t, float[] xyuv, int quads, int argb, boolean smooth) {
+      this.quads(
+         RenderPipelines.GUI_TEXTURED, TextureSetup.singleTexture(t.view(), RenderSystem.getSamplerCache().getRepeat(smooth ? FilterMode.LINEAR : FilterMode.NEAREST)),
+         xyuv, quads, argb
+      );
+   }
+
+   private static RenderPipeline.Builder light(String name, String fragment) {
+      return RenderPipeline.builder()
+         .withLocation(Identifier.fromNamespaceAndPath("chunkatlas", "pipeline/" + name))
+         .withVertexShader(Identifier.fromNamespaceAndPath("chunkatlas", "core/chunkatlas_live"))
+         .withFragmentShader(Identifier.fromNamespaceAndPath("chunkatlas", "core/chunkatlas_" + fragment))
+         .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR);
+   }
+
+   private static final RenderPipeline LIVE = light("live", "live")
+      .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+      .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+      .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+      .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+      .withPrimitiveTopology(PrimitiveTopology.QUADS)
+      .build();
+   private static final RenderPipeline LIT = light("lit", "live")
+      .withShaderDefine("WHOLE")
+      .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+      .withColorTargetState(ColorTargetState.DEFAULT)
+      .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+      .withCull(false)
+      .build();
+   private static final RenderPipeline SUNLIGHT = light("sunlight", "sunlight")
+      .withShaderDefine("WHOLE")
+      .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+      .withColorTargetState(ColorTargetState.DEFAULT)
+      .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+      .withCull(false)
+      .build();
+   private static boolean noLight;
+
+   public static boolean lights() {
+      if (!noLight) {
+         String why = "";
+         try {
+            for (RenderPipeline p : new RenderPipeline[]{SUNLIGHT, LIT, LIVE}) {
+               noLight |= RenderSystem.getCompiledPipelineNullable(p) == null;
+            }
+         } catch (RuntimeException e) {
+            noLight = true;
+            why = String.valueOf(e.getMessage()).lines().findFirst().orElse("");
+         }
+
+         if (noLight) {
+            org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("The shader for the light on the map can't be made here: the land shows without light ({})", why);
+         }
+      }
+
+      return !noLight;
+   }
+
+   public static void sunlight(CardPicture to, Tex land, Tex heights, Tex numbers, int from) {
+      whole(to, SUNLIGHT, land, heights.view(), numbers, from / 16 + 128);
+   }
+
+   public static void lit(CardPicture to, Tex land, CardPicture sun, Tex numbers, int place) {
+      whole(to, LIT, land, sun.view(), numbers, place & 255);
+   }
+
+   private static final GpuBuffer[] WHOLE = new GpuBuffer[256];
+
+   private static GpuBuffer whole(int red) {
+      if (WHOLE[red] == null) {
+         ByteBuffer b = ByteBuffer.allocateDirect(3 * DefaultVertexFormat.POSITION_TEX_COLOR.getVertexSize()).order(ByteOrder.nativeOrder());
+         for (int k = 0; k < 3; k++) {
+            int u = k == 1 ? 2 : 0;
+            int v = k == 2 ? 2 : 0;
+            b.putFloat(u * 2 - 1).putFloat(v * 2 - 1).putFloat(0.0F).putFloat(u).putFloat(v);
+            b.put((byte)red).put((byte)-1).put((byte)0).put((byte)-1);
+         }
+
+         WHOLE[red] = RenderSystem.getDevice().createBuffer(() -> "Chunk Atlas map light", GpuBuffer.USAGE_VERTEX, b.flip());
+      }
+
+      return WHOLE[red];
+   }
+
+   private static void whole(CardPicture to, RenderPipeline pipeline, Tex land, GpuTextureView second, Tex numbers, int red) {
+      GpuSampler sharp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+      GpuTextureView first = land.view();
+      GpuTextureView third = numbers.view();
+      GpuBuffer corners = whole(red);
+      try (RenderPass pass = to.pass()) {
+         pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+         pass.setUniform("Sampler0", first, sharp);
+         pass.setUniform("Sampler1", second, sharp);
+         pass.setUniform("Sampler2", third, sharp);
+         pass.setVertexBuffer(0, corners.slice());
+         pass.draw(3, 1, 0, 0);
+      }
+   }
+
+   public void live(Tex land, CardPicture sun, Tex numbers, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side, int place) {
+      GpuSampler sharp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+      this.quads(LIVE, new TextureSetup(land.view(), sun.view(), numbers.view(), sharp, sharp, sharp), corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | (place & 255) << 16 | place >> 8);
+   }
+
+   public void live(Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place, int alpha) {
+      GpuSampler sharp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+      this.quads(LIVE, new TextureSetup(land.view(), sun.view(), numbers.view(), sharp, sharp, sharp), xyuv, quads, alpha << 24 | (place & 255) << 16 | place >> 8);
+   }
+
+   public void blit(CardPicture t, int x, int y, float u, float v, int w, int h, int regionW, int regionH) {
+      TextureSetup setup = TextureSetup.singleTexture(t.view(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+      this.quads(RenderPipelines.GUI_TEXTURED, setup, corners(x, y, u, v, w, h, regionW, regionH, t.side()), 1, -1);
+   }
+
+   private static float[] corners(int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side) {
+      float u0 = u / side;
+      float v0 = v / side;
+      float u1 = (u + regionW) / side;
+      float v1 = (v + regionH) / side;
+      return new float[]{x, y, u0, v0, x, y + h, u0, v1, x + w, y + h, u1, v1, x + w, y, u1, v0};
+   }
+
+   private static final RenderPipeline WATER = RenderPipeline.builder()
+      .withLocation(Identifier.fromNamespaceAndPath("chunkatlas", "pipeline/water"))
+      .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+      .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+      .withVertexShader(Identifier.fromNamespaceAndPath("chunkatlas", "core/chunkatlas_water"))
+      .withFragmentShader(Identifier.fromNamespaceAndPath("chunkatlas", "core/chunkatlas_water"))
+      .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+      .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+      .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+      .withPrimitiveTopology(PrimitiveTopology.QUADS)
+      .build();
+   private static boolean noWater;
+
+   public static boolean movesWater() {
+      if (!noWater) {
+         try {
+            noWater = RenderSystem.getCompiledPipelineNullable(WATER) == null;
+         } catch (RuntimeException e) {
+            noWater = true;
+         }
+
+         if (noWater) {
+            org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("The shader for moving water can't be made here: water on the map stands still");
+         }
+      }
+
+      return !noWater;
+   }
+
+   public void water(Tex picture, Tex mask, Tex patterns, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side, int how) {
+      GpuSampler sharp = RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST);
+      this.quads(
+         WATER, new TextureSetup(picture.view(), mask.view(), patterns.view(), sharp, sharp, sharp),
+         corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | how
+      );
+   }
+
+   private void quads(RenderPipeline pipeline, TextureSetup setup, float[] xyuv, int quads, int argb) {
       if (quads <= 0) {
          return;
       }
@@ -169,8 +350,7 @@ public final class Gfx {
          }
       }
 
-      TextureSetup setup = TextureSetup.singleTexture(t.view(), RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST));
-      this.g.guiRenderState.addGuiElement(new Quads(RenderPipelines.GUI_TEXTURED, setup, pose, java.util.Arrays.copyOf(xyuv, quads * 16), quads, argb, scissor, bounds));
+      this.g.guiRenderState.addGuiElement(new Quads(pipeline, setup, pose, java.util.Arrays.copyOf(xyuv, quads * 16), quads, argb, scissor, bounds));
    }
 
    private record Quads(RenderPipeline pipeline, TextureSetup textureSetup, Matrix3x2f pose, float[] xyuv, int quads, int argb, ScreenRectangle scissorArea,
@@ -188,8 +368,14 @@ public final class Gfx {
       this.g.blitSprite(RenderPipelines.GUI_TEXTURED, id(sprite), x, y, w, h);
    }
 
+   @Override
    public void sprite(String sprite, int x, int y, int w, int h, int argb) {
       this.g.blitSprite(RenderPipelines.GUI_TEXTURED, id(sprite), x, y, w, h, argb);
+   }
+
+   @Override
+   public void spritePart(String sprite, int x, int y, int u, int v, int w, int h, int texW, int texH, int argb) {
+      this.g.blitSprite(RenderPipelines.GUI_TEXTURED, id(sprite), texW, texH, u, v, x, y, w, h, argb);
    }
 
    public void blockSprite(String name, int x, int y, int w, int h) {

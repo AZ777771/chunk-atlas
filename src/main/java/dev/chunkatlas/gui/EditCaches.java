@@ -9,6 +9,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 final class EditCaches {
+
    private final List<Object> queuedFor = new ArrayList<>();
    ChunkSelection gone = new ChunkSelection();
    ChunkSelection changed = new ChunkSelection();
@@ -75,7 +76,6 @@ final class EditCaches {
    private int ghostGuardChanges;
    List<WorldLayout.RegionInfo> ghostRegions = List.of();
    ChunkSelection ghostSkipped = new ChunkSelection();
-
    int ghostMinX;
    int ghostMinZ;
 

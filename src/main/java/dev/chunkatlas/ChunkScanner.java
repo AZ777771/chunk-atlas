@@ -1,13 +1,12 @@
 package dev.chunkatlas;
 
+import dev.chunkatlas.port.Events;
 import dev.chunkatlas.port.Heights;
 import dev.chunkatlas.port.Pos;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -17,9 +16,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 public final class ChunkScanner {
    private static final int MAX_READERS = 4;
-
    private static final int QUICK_MAX = 3;
-
    private static final int CURSOR_TICKS = 20;
 
    public interface Reader {
@@ -36,10 +33,6 @@ public final class ChunkScanner {
       boolean quickCheck();
 
       void read(ClientLevel level, LevelChunk chunk, Columns shared, long now);
-
-      default long owed() {
-         return 0L;
-      }
 
       default int finish() {
          return 0;
@@ -63,7 +56,6 @@ public final class ChunkScanner {
    private static int lastPcz;
    private static final int[] lastRadius = new int[MAX_READERS];
    private static final int[] radius = new int[MAX_READERS];
-
    private static final int[] WORK = new int[2];
 
    private ChunkScanner() {
@@ -92,9 +84,9 @@ public final class ChunkScanner {
 
    public static void add(Reader reader) {
       if (count == 0) {
-         ClientTickEvents.END_CLIENT_TICK.register(ChunkScanner::tick);
-         ClientChunkEvents.CHUNK_LOAD.register(ChunkScanner::loaded);
-         ClientChunkEvents.CHUNK_UNLOAD.register(ChunkScanner::unloaded);
+         Events.clientTick(ChunkScanner::tick);
+         Events.chunkLoaded(ChunkScanner::loaded);
+         Events.chunkUnloaded(ChunkScanner::unloaded);
       }
 
       readers[count++] = reader;
@@ -146,7 +138,6 @@ public final class ChunkScanner {
       }
 
       Entry e = entry(Pos.cx(chunk.getPos()), Pos.cz(chunk.getPos()));
-
       wantNew(e, active);
    }
 
@@ -342,17 +333,6 @@ public final class ChunkScanner {
       return k;
    }
 
-   private static long owed() {
-      long n = 0L;
-      for (int r = 0; r < count; r++) {
-         if ((active & 1 << r) != 0) {
-            n += readers[r].owed();
-         }
-      }
-
-      return n;
-   }
-
    private static void readNew(ClientLevel now, int pcx, int pcz, long ms, long deadline, int[] work) {
       if (pending.isEmpty()) {
          return;
@@ -376,7 +356,6 @@ public final class ChunkScanner {
          }
 
          int mask = e.pendingMask & active;
-
          e.pendingMask = mask;
          for (int r = 0; r < count; r++) {
             int bit = 1 << r;
@@ -390,7 +369,7 @@ public final class ChunkScanner {
             continue;
          }
 
-         if (System.nanoTime() + owed() > deadline) {
+         if (System.nanoTime() > deadline) {
             break;
          }
 
@@ -428,7 +407,7 @@ public final class ChunkScanner {
    }
 
    private static void readDue(ClientLevel now, int pcx, int pcz, long ms, long deadline, int[] work) {
-      while (!due.isEmpty() && System.nanoTime() + owed() < deadline) {
+      while (!due.isEmpty() && System.nanoTime() < deadline) {
          Entry e = due.poll();
          e.queued = false;
          int mask = e.dueMask & active;
@@ -479,7 +458,6 @@ public final class ChunkScanner {
       public final byte[] depth = new byte[256];
       public final short[] biome = new short[256];
       public final byte[] light = new byte[256];
-
       public final boolean[] has = new boolean[256];
       private final LiveColumns columns = new LiveColumns();
       private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -510,6 +488,16 @@ public final class ChunkScanner {
          }
 
          return this;
+      }
+
+      public boolean any() {
+         for (boolean b : this.detail().has) {
+            if (b) {
+               return true;
+            }
+         }
+
+         return false;
       }
 
       int print() {

@@ -2,19 +2,18 @@ package dev.chunkatlas;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.chunkatlas.gui.MapScreen;
+import dev.chunkatlas.gui.LogoButton;
 import dev.chunkatlas.port.ChunkIo;
+import dev.chunkatlas.port.Events;
 import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Hooks;
 import dev.chunkatlas.port.Keys;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.SpriteIconButton;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.server.IntegratedServer;
@@ -34,7 +33,7 @@ public final class InGame {
    static void register() {
       openKey = Keys.register("key.chunkatlas.open", InputConstants.KEY_K);
       dev.chunkatlas.minimap.Minimap.register();
-      ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+      Events.clientTick(mc -> {
          while (openKey.consumeClick()) {
             if (Game.screen(mc) == null) {
                open(mc, null);
@@ -47,9 +46,9 @@ public final class InGame {
             mc.player.sendSystemMessage(message);
          }
       });
-      ScreenEvents.AFTER_INIT.register((mc, screen, width, height) -> {
-         if (screen instanceof PauseScreen pause && pause.showsPauseMenu() && (mc.hasSingleplayerServer() || LiveMap.folder() != null) && Settings.pauseButton()) {
-            SpriteIconButton button = ChunkAtlas.ownButton(screen, () -> Hooks.iconButton(Component.translatable("chunkatlas.pause.tooltip"), b -> open(mc, screen), ChunkAtlas.MAP_ICON));
+      Events.screenOpened((mc, screen) -> {
+         if (screen instanceof PauseScreen pause && Game.pauseMenu(pause) && (mc.hasSingleplayerServer() || LiveMap.folder() != null) && Settings.pauseButton()) {
+            Button button = ChunkAtlas.ownButton(screen, () -> new LogoButton(Component.translatable("chunkatlas.pause.tooltip"), b -> open(mc, screen)));
             List<Button> icons = new java.util.ArrayList<>();
             int top = Integer.MAX_VALUE;
             int left = Integer.MAX_VALUE;
@@ -84,6 +83,7 @@ public final class InGame {
             } else {
                button.setPosition(top == Integer.MAX_VALUE ? 4 : Math.max(4, left - 24), top == Integer.MAX_VALUE ? 4 : top);
             }
+
          }
       });
    }
@@ -97,14 +97,12 @@ public final class InGame {
          }
 
          dev.chunkatlas.minimap.Minimap.CACHE.far().release();
-
          Game.open(mc, new MapScreen(parent, folder, new Session(folder.getFileName().toString(), LiveMap.save())));
          return;
       }
 
       Path world = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
       String levelId = world.getFileName().toString();
-
       CompletableFuture<Void> saved = server.submit(() -> {
          server.saveEverything(true, false, true);
          List<CompletableFuture<Void>> written = new java.util.ArrayList<>();

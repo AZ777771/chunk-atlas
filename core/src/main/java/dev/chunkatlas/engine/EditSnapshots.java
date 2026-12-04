@@ -15,7 +15,6 @@ import java.util.regex.Pattern;
 public final class EditSnapshots {
    private static final Pattern REGION = Pattern.compile("r\\.(-?\\d{1,9})\\.(-?\\d{1,9})\\.mca");
    private static final Pattern EXTERNAL = Pattern.compile("c\\.(-?\\d{1,9})\\.(-?\\d{1,9})\\.mcc");
-
    private static final String RUN = Long.toHexString(ThreadLocalRandom.current().nextLong() >>> 1);
    private static final AtomicInteger NEXT = new AtomicInteger();
    private static final String DIR = "waiting";

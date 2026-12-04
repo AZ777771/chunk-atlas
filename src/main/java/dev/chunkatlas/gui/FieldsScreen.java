@@ -2,12 +2,16 @@ package dev.chunkatlas.gui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.chunkatlas.engine.ChunkFields;
+import dev.chunkatlas.engine.ChunkSelection;
+import dev.chunkatlas.engine.RegionFacts;
+import dev.chunkatlas.engine.WorldLayout;
 import dev.chunkatlas.port.AtlasScreen;
 import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Gfx;
 import dev.chunkatlas.port.Input;
 import dev.chunkatlas.port.Keys;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -25,16 +29,13 @@ final class FieldsScreen extends AtlasScreen {
    private final Minecraft mc = Minecraft.getInstance();
    private final MapScreen map;
    private final int chunks;
-
    private final boolean serverOnly;
-
    private final BiConsumer<ChunkFields.Changes, Boolean> apply;
    private final List<Ui.Hit> hits = new ArrayList<>();
    private final List<Ui.Hit> menuHits = new ArrayList<>();
    private final List<FieldsScreen.Group> groups = new ArrayList<>();
    private final List<FieldsScreen.Row> rows = new ArrayList<>();
    private final Suggest suggest;
-
    private FieldsScreen.Row dropped;
    private int scroll;
    private int contentH;
@@ -59,7 +60,6 @@ final class FieldsScreen extends AtlasScreen {
       TEXT,
       SECTIONS,
       FLAG,
-
       CHOICE;
    }
 
@@ -129,7 +129,11 @@ final class FieldsScreen extends AtlasScreen {
    }
 
    private static final int BLEND_H = 16;
-
+   private static final int BIG_SELECTION = 20000;
+   private Map<String, String> current = Map.of();
+   private long scanned = Long.MIN_VALUE;
+   private int scanRun;
+   private boolean scanning;
    private Integer lift;
 
    @Override
@@ -167,7 +171,7 @@ final class FieldsScreen extends AtlasScreen {
    }
 
    private EditBox box(FieldsScreen.Row r, int x, int w, String text, String hint, int max) {
-      EditBox b = new EditBox(this.font, x, 0, w, BOX_H, Component.translatable(K + r.key));
+      EditBox b = new TextBox(this.font, x, 0, w, BOX_H, Component.translatable(K + r.key));
       b.setMaxLength(max);
       b.setHint(Component.literal(hint));
       b.setValue(text);
@@ -239,7 +243,7 @@ final class FieldsScreen extends AtlasScreen {
       for (EditBox b : new EditBox[]{r.box, r.box2}) {
          if (b != null) {
             b.setEditable(r.on);
-            b.setTextColor(r.on ? Ui.WHITE : 0xFF707070);
+            b.setTextColor(r.on ? Ui.WHITE : Ui.DIM);
             if (!r.on && b.isFocused()) {
                b.setFocused(false);
                this.setFocused(null);
@@ -431,26 +435,23 @@ final class FieldsScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
    protected void draw(Gfx g, int mouseX, int mouseY, float partial) {
       this.map.drawUnder(g, partial);
-
       FieldsScreen.Row blending = this.row("force_blending");
       this.lift = this.map.drawBlendPreview(g, blending.on && this.usable(blending) ? BlendOptions.blend() : 0, BlendOptions.smart());
       this.hits.clear();
       this.menuHits.clear();
       this.check();
+      this.readCurrent();
       g.layer();
-      Glass.panel(g, this.px, this.py, this.pw, this.ph);
-      g.fill(this.px, this.py, this.px + this.pw, this.py + this.ph, 0x66000000);
-      g.text(this.font, this.heading(), this.px + 6, this.py + 7, Ui.WHITE);
-
+      Glass.card(g, this.px, this.py, this.pw, this.ph);
       int rule = this.contentTop - 12;
-      g.fill(this.px + 1, rule, this.px + this.pw - 1, rule + 1, Glass.RULE);
-
+      Glass.parts(g, this.px, this.py, this.pw, this.ph, rule, this.footerY - 5);
+      Glass.title(g, this.font, this.heading(), this.px, this.pw, this.px + 6, this.px + this.pw - 6, this.py + 7);
       String forceWord = Ui.t(K + "force");
       g.text(this.font, forceWord, this.forceX + 4 - this.font.width(forceWord) / 2, rule + 3, Glass.NOTE);
       this.drawRows(g, mouseX, mouseY);
@@ -459,6 +460,106 @@ final class FieldsScreen extends AtlasScreen {
       this.suggest.draw(g, this.width, this.height, mouseX, mouseY);
       if (this.dropped != null) {
          this.drawDropDown(g, mouseX, mouseY);
+      }
+   }
+
+   private void readCurrent() {
+      Map<Long, RegionFacts> facts = this.map.findHost().facts();
+      ChunkSelection sel = this.map.findHost().selection();
+      long key = sel.changes() * 31L + facts.size();
+      if (this.scanned == key) {
+         return;
+      }
+
+      if (this.scanning && sel.size() > BIG_SELECTION) {
+         this.scanRun++;
+         this.scanned = Long.MIN_VALUE;
+         this.current = Map.of();
+         return;
+      }
+
+      ChunkSelection picked = sel.copy();
+      Map<Long, RegionFacts> known = new HashMap<>(facts);
+      int run = ++this.scanRun;
+      if (picked.size() <= BIG_SELECTION) {
+         this.scanned = key;
+         this.current = describe(scan(picked, known));
+         return;
+      }
+
+      this.current = Map.of();
+      this.scanned = key;
+      this.scanning = true;
+      Thread t = new Thread(() -> {
+         Scan done = null;
+         try {
+            done = scan(picked, known);
+         } finally {
+            Scan result = done;
+            this.mc.execute(() -> {
+               this.scanning = false;
+               if (result != null && run == this.scanRun) {
+                  this.current = describe(result);
+               }
+            });
+         }
+      }, "Change fields current values");
+      t.setDaemon(true);
+      t.start();
+   }
+
+   private record Scan(int known, int total, Map<String, Integer> statuses, long minTicks, long maxTicks, int minVersion, int maxVersion) {
+   }
+
+   private static Scan scan(ChunkSelection sel, Map<Long, RegionFacts> facts) {
+      Map<String, Integer> statuses = new HashMap<>();
+      long[] ticks = {Long.MAX_VALUE, Long.MIN_VALUE};
+      int[] versions = {Integer.MAX_VALUE, Integer.MIN_VALUE};
+      int[] seen = {0};
+      sel.forEach((x, z) -> {
+         RegionFacts f = facts.get(WorldLayout.key(x >> 5, z >> 5));
+         int i = ChunkSelection.index(x, z);
+         if (f != null && (f.state[i] == RegionFacts.FULL || f.state[i] == RegionFacts.PARTIAL) && !f.status(i).isEmpty()) {
+            seen[0]++;
+            statuses.merge(f.status(i), 1, Integer::sum);
+            ticks[0] = Math.min(ticks[0], f.inhabited[i]);
+            ticks[1] = Math.max(ticks[1], f.inhabited[i]);
+            versions[0] = Math.min(versions[0], f.dataVersion[i]);
+            versions[1] = Math.max(versions[1], f.dataVersion[i]);
+         }
+      });
+      return new Scan(seen[0], sel.size(), statuses, ticks[0], ticks[1], versions[0], versions[1]);
+   }
+
+   private static Map<String, String> describe(Scan s) {
+      Map<String, String> out = new HashMap<>();
+      if (s.known() > 0 && s.known() == s.total()) {
+         String top = s.statuses().entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
+         out.put("status", s.statuses().size() == 1 ? top : Ui.t(K + "current.mixed", top));
+         out.put("inhabited", range(duration(s.minTicks()), duration(s.maxTicks())));
+         out.put("data_version", range(Integer.toString(s.minVersion()), Integer.toString(s.maxVersion())));
+      }
+
+      return out;
+   }
+
+   private static String range(String low, String high) {
+      return low.equals(high) ? low : Ui.t(K + "current.range", low, high);
+   }
+
+   private static String duration(long ticks) {
+      long seconds = ticks / 20L;
+      if (seconds < 60L) {
+         return Ui.t(K + "current.s", seconds);
+      }
+
+      return seconds < 3600L ? Ui.t(K + "current.min", seconds / 60L) : Ui.t(K + "current.h", Ui.count(seconds / 3600L));
+   }
+
+   private void drawCurrent(Gfx g, FieldsScreen.Row r, int x, int right, int textY, boolean alignRight) {
+      String value = this.current.get(r.key);
+      if (value != null && right - x >= this.font.width(value)) {
+         g.text(this.font, value, alignRight ? right - this.font.width(value) : x, textY, Glass.NOTE);
       }
    }
 
@@ -487,22 +588,12 @@ final class FieldsScreen extends AtlasScreen {
          int knob = Math.max(10, track * track / Math.max(1, this.contentH));
          int at = top + (track - knob) * this.scroll / max;
          int sx = this.px + this.pw - 3;
-         g.fill(sx, top, sx + 2, bottom, 0x20FFFFFF);
-         g.fill(sx, at, sx + 2, at + knob, 0x80FFFFFF);
+         Glass.scrollbar(g, sx, top, bottom - top, at, knob, false);
       }
    }
 
    private void check(Gfx g, int x, int y, boolean on, boolean usable) {
-      g.fill(x, y, x + 8, y + 8, usable ? 0xFFA0A0A0 : 0xFF555555);
-      g.fill(x + 1, y + 1, x + 7, y + 7, 0xFF1E1E1E);
-      if (on) {
-         int c = usable ? Ui.WHITE : Ui.DIM;
-         g.fill(x + 2, y + 4, x + 3, y + 5, c);
-         g.fill(x + 3, y + 5, x + 4, y + 6, c);
-         g.fill(x + 4, y + 4, x + 5, y + 5, c);
-         g.fill(x + 5, y + 3, x + 6, y + 4, c);
-         g.fill(x + 6, y + 2, x + 7, y + 3, c);
-      }
+      Glass.box(g, x, y, on, usable);
    }
 
    private void drawRow(Gfx g, FieldsScreen.Row r, int y, int mouseX, int mouseY) {
@@ -536,7 +627,10 @@ final class FieldsScreen extends AtlasScreen {
       }
 
       switch (r.kind) {
-         case STATUS -> this.dropBox(g, r, y + 2, this.controlW, r.status, mouseX, mouseY);
+         case STATUS -> {
+            this.dropBox(g, r, y + 2, this.controlW, r.status, mouseX, mouseY);
+            this.drawCurrent(g, r, this.controlX + 5 + this.font.width(r.status) + 8, this.controlX + this.controlW - 14, textY, true);
+         }
          case CHOICE -> {
             int bw = Math.min(44, this.controlW);
             this.dropBox(g, r, y + 2, bw, Ui.t(K + r.key + (r.choice ? ".on" : ".off")), mouseX, mouseY);
@@ -544,9 +638,13 @@ final class FieldsScreen extends AtlasScreen {
             g.text(this.font, Ui.fit(this.font, Ui.t(K + r.key + ".desc"), Math.max(0, this.px + this.pw - 8 - dx)), dx, textY, Glass.NOTE);
          }
          case NUMBER -> {
+            int after = r.box == null ? this.controlX : r.box.getX() + r.box.getWidth() + 5;
             if (r.unit != null && r.box != null) {
-               g.text(this.font, r.unit, r.box.getX() + r.box.getWidth() + 5, textY, r.on ? Glass.LABEL : Glass.OFF);
+               g.text(this.font, r.unit, after, textY, r.on ? Glass.LABEL : Glass.OFF);
+               after += this.font.width(r.unit) + 8;
             }
+
+            this.drawCurrent(g, r, after, this.controlX + this.controlW, textY, false);
          }
          case SECTIONS -> {
             if (r.box != null && r.box2 != null) {
@@ -573,8 +671,7 @@ final class FieldsScreen extends AtlasScreen {
    private void dropBox(Gfx g, FieldsScreen.Row r, int by, int w, String text, int mouseX, int mouseY) {
       int bx = this.controlX;
       boolean over = r.on && Glass.over(mouseX, mouseY, bx, by, w, BOX_H);
-      g.fill(bx, by, bx + w, by + BOX_H, r.on ? (over || this.dropped == r ? Glass.HOT : Glass.TINT) : 0x10FFFFFF);
-      g.outline(bx, by, w, BOX_H, r.on ? (over ? 0xC0FFFFFF : 0x38FFFFFF) : 0x1AFFFFFF);
+      Glass.drop(g, bx, by, w, BOX_H, r.on, over || this.dropped == r);
       g.text(this.font, this.font.plainSubstrByWidth(text, w - 18), bx + 5, by + 4, r.on ? Ui.WHITE : Glass.OFF);
       g.text(this.font, "▾", bx + w - 10, by + 4, r.on ? Glass.SOFT : Glass.OFF);
       if (r.on) {
@@ -616,14 +713,13 @@ final class FieldsScreen extends AtlasScreen {
 
    private void drawFooter(Gfx g, int mouseX, int mouseY) {
       int y = this.footerY;
-      g.fill(this.px + 1, y - 5, this.px + this.pw - 1, y - 4, Glass.RULE);
       String go = Ui.plural(K + "go", this.chunks);
       String cancel = Ui.t("chunkatlas.map.cancel");
       int gw = Math.max(80, this.font.width(go) + 20);
       int cw = Math.max(56, this.font.width(cancel) + 20);
       int right = this.px + this.pw - 6;
-      Glass.button(g, this.font, this.hits, right - gw, y, gw, BOX_H, go, Glass.ACCENT, mouseX, mouseY, this.ready() ? this::go : null);
-      Glass.button(g, this.font, this.hits, right - gw - 4 - cw, y, cw, BOX_H, cancel, Ui.WHITE, mouseX, mouseY, this::onClose);
+      Glass.button(g, this.font, this.hits, right - gw, y, gw, BOX_H, go, ButtonKind.MAIN, mouseX, mouseY, this.ready() ? this::go : null);
+      Glass.button(g, this.font, this.hits, right - gw - 4 - cw, y, cw, BOX_H, cancel, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
       String text;
       int colour = Glass.NOTE;
       if (this.suggest.open()) {

@@ -8,14 +8,11 @@ public final class Look {
    public static final int TINT_DRY_FOLIAGE = 4;
 
    public static final long WATER = 1L << 35;
-
    public static final long LAVA = 1L << 36;
-
    public static final long CLEAR = 1L << 37;
-
    public static final long COVER = 1L << 38;
-
    public static final long LEAVES = 1L << 39;
+   public static final long PLANT = 1L << 44;
    private static final long DRAWN = 1L << 47;
 
    private Look() {
@@ -44,6 +41,23 @@ public final class Look {
 
    public static boolean is(long look, long kind) {
       return (look & kind) != 0L;
+   }
+
+   public static boolean plantName(String name) {
+      String path = name.substring(name.indexOf(':') + 1);
+      if (path.endsWith("_sapling") || path.endsWith("_roots") || path.endsWith("_fungus") || path.endsWith("_mushroom") || path.endsWith("_tulip")
+         || path.endsWith("_stem") || path.endsWith("_coral_fan") || path.endsWith("_coral_wall_fan") || path.endsWith("_crop")) {
+         return true;
+      }
+
+      return switch (path) {
+         case "short_grass", "tall_grass", "grass", "fern", "large_fern", "dead_bush", "short_dry_grass", "tall_dry_grass", "bush", "firefly_bush",
+            "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "oxeye_daisy", "cornflower", "lily_of_the_valley", "wither_rose",
+            "torchflower", "pitcher_plant", "sunflower", "lilac", "rose_bush", "peony", "open_eyeblossom", "closed_eyeblossom", "pink_petals",
+            "wildflowers", "leaf_litter", "cactus_flower", "wheat", "carrots", "potatoes", "beetroots", "nether_wart", "sweet_berry_bush",
+            "sugar_cane", "propagule", "nether_sprouts", "hanging_roots", "red_mushroom", "brown_mushroom" -> true;
+         default -> false;
+      };
    }
 
    public static long fromColour(String name, int argb) {
@@ -76,6 +90,10 @@ public final class Look {
          if (path.endsWith("seagrass") || path.startsWith("kelp")) {
             kinds |= WATER;
          }
+      }
+
+      if ((kinds & (COVER | WATER)) == COVER && plantName(name)) {
+         kinds |= PLANT;
       }
 
       return of(argb & 0xFFFFFF, (kinds & (COVER | CLEAR)) != 0L ? 128 : 255, tint, kinds, 0);

@@ -3,7 +3,9 @@ package dev.chunkatlas.gui;
 import dev.chunkatlas.engine.IdText;
 import dev.chunkatlas.engine.RegionFacts;
 import dev.chunkatlas.engine.SeedMapSettings;
+import dev.chunkatlas.engine.TileRenderer;
 import dev.chunkatlas.GameColours;
+import dev.chunkatlas.MapStyles;
 import dev.chunkatlas.port.Gfx;
 import dev.chunkatlas.port.Ids;
 import dev.chunkatlas.port.Seeds;
@@ -25,65 +27,41 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.Item;
 
 final class SeedMapLayer {
    private static final int[] SIZES = {512, 256, 128, 64, 32, 16, 8, 4};
-
    private static final int HEIGHTS_FROM = 512;
-
    private static final int BASE_MAX = 128;
-
    private static final long TEXTURE_PIXELS = 16L << 20;
-
-   private static final int UPLOAD_PIXELS = 1 << 19;
-
-   private static final long FRAME_WORK = 6_000_000L;
-
+   static final int UPLOAD_PIXELS = 1 << 19;
+   static final long FRAME_WORK = 6_000_000L;
    private static final int MAX_DIMS = 400;
-
    private static final int MAX_SHEETS = 240;
-
-   private static final int MAX_KEPT = 256;
-   private static final int KEPT_SIZE = 128;
-
    private static final int MAX_SAVED = 2048;
-
-   private static final int DIM = 0xB8000000;
-
+   private static final int DIM = MapInk.SEED_DIM;
    private static final Set<String> SPRITES = Set.of(
       "village", "pillager_outpost", "stronghold", "mansion", "monument", "desert_pyramid", "jungle_pyramid", "swamp_hut",
       "igloo", "ancient_city", "trial_chambers", "trail_ruins", "abandoned_camp", "ruined_portal", "shipwreck", "ocean_ruin",
       "buried_treasure", "mineshaft", "fortress", "bastion_remnant", "nether_fossil", "end_city", "desert_well",
       "amethyst_geode", "fossil", "lava_pool", "end_gateway"
    );
-
    private static final List<String> MAJOR = List.of(
       "minecraft:stronghold", "minecraft:mansion", "minecraft:monument", "minecraft:ancient_city", "minecraft:end_city",
       "minecraft:fortress", "minecraft:bastion_remnant", "minecraft:village"
    );
-
    private static final int FAR_CAP = 60;
-
    private static final double SMALL_FROM = 6.0;
-
    private static final double SLIME_FROM = 8.0;
-
    static final int ICON = 16;
-
-   private static final int SPRITE = 13;
-
+   private static final int[] ICON_SIZES = {12, ICON, 24};
    private final Minecraft mc = Minecraft.getInstance();
    private final MapScreen host;
    private SeedMapSettings settings;
-
    private dev.chunkatlas.engine.LevelMarkers.Generation generation;
-
    private Long override;
    private final GameColours colours = GameColours.get();
    private SeedCache cache;
    private final Map<SeedCache.Job, Pic> textures = new LinkedHashMap<>(256, 0.75F, true);
-
    private final Map<SeedCache.Job, Pic> partials = new LinkedHashMap<>(64, 0.75F, true);
    private final Map<Long, Pic> dims = new LinkedHashMap<>(64, 0.75F, true);
    private final Map<Long, Cover> covers = new HashMap<>();
@@ -97,9 +75,7 @@ final class SeedMapLayer {
    private volatile boolean stopFinding;
    private long lastFrame;
    private long worstGapNanos;
-
    private final java.util.Set<Integer> biomes = new java.util.TreeSet<>();
-
    private int biome = -1;
    private int highlightVersion;
    private Object reasonServer;
@@ -117,13 +93,55 @@ final class SeedMapLayer {
    }
 
    static void icon(Gfx g, String kind, int x, int y) {
-      Item item = StructureItems.item(kind);
-      if (item != null) {
-         StructureItems.draw(g, item, x, y);
-      } else {
-         int pad = (ICON - SPRITE) / 2;
-         g.sprite(spriteFor(kind), x + pad, y + pad, SPRITE, SPRITE);
+      g.sprite(spriteFor(kind), x, y, ICON, ICON);
+   }
+
+   static int iconSize() {
+      return ICON_SIZES[dev.chunkatlas.Settings.seedIcons()];
+   }
+
+   static void icon(Gfx g, String kind, int x, int y, int size) {
+      if (size == ICON) {
+         icon(g, kind, x, y);
+         return;
       }
+
+      g.push();
+      g.translate(x, y);
+      g.scale(size / (float)ICON, size / (float)ICON);
+      icon(g, kind, 0, 0);
+      g.pop();
+   }
+
+   static long[] scale(double zoom) {
+      long blocks = dev.chunkatlas.engine.ScaleBar.blocks(zoom);
+      return new long[]{blocks, dev.chunkatlas.engine.ScaleBar.length(blocks, zoom)};
+   }
+
+   static int scaleWidth(net.minecraft.client.gui.Font font, double zoom) {
+      if (!dev.chunkatlas.Settings.scaleBar()) {
+         return 0;
+      }
+
+      long[] bar = scale(zoom);
+      return Math.max((int)bar[1] + 3, font.width(dev.chunkatlas.minimap.waypoint.Waypoints.distance(bar[0])));
+   }
+
+   static void scaleBar(Gfx g, net.minecraft.client.gui.Font font, double zoom, int x, int y) {
+      if (!dev.chunkatlas.Settings.scaleBar()) {
+         return;
+      }
+
+      long[] bar = scale(zoom);
+      int len = (int)bar[1];
+      String text = dev.chunkatlas.minimap.waypoint.Waypoints.distance(bar[0]);
+      g.fill(x, y + 1, x + len + 1, y + 3, Glass.SCALE_EDGE);
+      g.fill(x, y - 3, x + 2, y + 3, Glass.SCALE_EDGE);
+      g.fill(x + len - 1, y - 3, x + len + 2, y + 3, Glass.SCALE_EDGE);
+      g.fill(x, y, x + len, y + 1, Glass.SCALE);
+      g.fill(x, y - 2, x + 1, y + 1, Glass.SCALE);
+      g.fill(x + len - 1, y - 2, x + len, y + 1, Glass.SCALE);
+      Glass.plain(g, font, text, x, y - 12, Ui.WHITE);
    }
 
    private SeedMapSettings settings() {
@@ -246,6 +264,10 @@ final class SeedMapLayer {
          }
       }
 
+      if ((this.onServer() || this.offline()) && Seeds.vanillaFailed()) {
+         return "chunkatlas.seed.unavailable.load";
+      }
+
       return this.openFailed ? "chunkatlas.seed.unavailable.generator" : this.reason;
    }
 
@@ -280,8 +302,9 @@ final class SeedMapLayer {
 
       RegionFacts facts = this.host.seedFacts().get(key);
       long[] drawn = this.host.seedDrawn().get(key);
+      long[] hidden = this.host.seedHidden(rx, rz);
       Cover known = this.covers.get(key);
-      if (known != null && known.bits() == bits && known.facts() == facts && known.drawn() == drawn) {
+      if (known != null && known.bits() == bits && known.facts() == facts && known.drawn() == drawn && Arrays.equals(known.hidden(), hidden)) {
          return known.mask();
       }
 
@@ -313,7 +336,21 @@ final class SeedMapLayer {
          }
       }
 
-      this.covers.put(key, new Cover(bits, facts, drawn, mask, partial));
+      if (hidden != null) {
+         long[] shown = new long[16];
+         if (partial == null) {
+            partial = new long[16];
+         }
+
+         for (int k = 0; k < 16; k++) {
+            shown[k] = mask[k] & ~hidden[k];
+            partial[k] |= hidden[k];
+         }
+
+         mask = shown;
+      }
+
+      this.covers.put(key, new Cover(bits, facts, drawn, hidden, mask, partial));
       return mask;
    }
 
@@ -340,8 +377,16 @@ final class SeedMapLayer {
       return true;
    }
 
+   int tourDetailJobs() {
+      return this.cache == null ? 0 : this.cache.detailJobs();
+   }
+
+   long[] tourScale() {
+      return scale(this.host.seedZoom());
+   }
+
    int tourKept() {
-      return this.kept.size();
+      return this.closeUps.keptCount();
    }
 
    int[] tourCover(int rx, int rz) {
@@ -382,7 +427,6 @@ final class SeedMapLayer {
       if (this.cache != null && (this.cache.world().server() != server || !this.cache.world().dimension().equals(dim)
          || typed != null && this.cache.world().seed() != typed)) {
          this.stop();
-
          this.biome = -1;
          this.biomes.clear();
       }
@@ -392,6 +436,10 @@ final class SeedMapLayer {
          try {
             world = this.openWorld(dim);
          } catch (RuntimeException e) {
+            if (!this.openFailed) {
+               org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("Seed map: the world generation for {} could not be set up", dim, e);
+            }
+
             this.openFailed = true;
             world = null;
          }
@@ -404,6 +452,12 @@ final class SeedMapLayer {
          this.cache = new SeedCache(world);
       }
 
+      boolean features = dev.chunkatlas.Settings.seedFeatures();
+      if (features != this.featuresSeen) {
+         this.featuresSeen = features;
+         this.dropCloseUps();
+      }
+
       this.cache.makeWay(this.host.seedSavedLoading());
       double zoom = this.host.seedZoom();
       double fx = this.host.seedCx() / 512.0 - 0.5;
@@ -414,24 +468,19 @@ final class SeedMapLayer {
       List<SeedCache.Job> jobs = new ArrayList<>();
       SeedMapSettings s = this.settings();
       boolean structures = s.structures() && 512.0 * zoom >= 24.0;
-
       boolean lit = this.biome >= 0;
       boolean terrain = s.biomes() || lit;
       int n = this.terrainSize();
       int cave = this.host.seedCaveY();
-
       int first = this.first(n);
       int base = this.base(n);
-
       boolean far = far(n);
-
       double target = this.host.seedZoomTarget();
       if (!(target > 1.0E-4) || !(zoom > 1.0E-4)) {
          target = zoom;
       }
 
       int targetN = this.terrainSize(target);
-
       boolean gliding = Math.abs(zoom / target - 1.0) > 0.003;
       this.zoomingFar = terrain && gliding && far(targetN);
       if (terrain && (far || this.zoomingFar)) {
@@ -479,11 +528,7 @@ final class SeedMapLayer {
          double halfH = (this.host.seedBottom() - this.host.seedTop()) / 2.0 / zoom;
          double cx = this.host.seedCx();
          double cz = this.host.seedCz();
-         chunkView = new int[]{
-            Math.floorDiv((int)Math.floor(cx - halfW), 16), Math.floorDiv((int)Math.floor(cz - halfH), 16),
-            Math.floorDiv((int)Math.floor(cx + halfW), 16), Math.floorDiv((int)Math.floor(cz + halfH), 16),
-            Math.floorDiv((int)Math.floor(cx), 16), Math.floorDiv((int)Math.floor(cz), 16)
-         };
+         chunkView = dev.chunkatlas.engine.CloseUpPlan.chunkView(cx, cz, halfW, halfH);
          this.cache.view(chunkView);
          int workers = dev.chunkatlas.engine.Background.threads(6);
          for (long[] a : seen) {
@@ -529,12 +574,21 @@ final class SeedMapLayer {
       }
    }
 
-   private int[] lastView;
+   private final CloseUps closeUps = new CloseUps((key, t) -> this.cache.pixels(key, t, MapStyles.flat(), this.look()));
 
+   private int[] lastView;
+   private boolean featuresSeen = true;
+
+   private void dropCloseUps() {
+      this.closeUps.drop();
+      this.cache.dropDetails();
+      this.lastWanted = List.of();
+      this.lastFrame = 0L;
+   }
    private boolean zoomingFar;
 
    private boolean detailOn(int cave) {
-      if (this.cache == null || !this.settings().biomes() || this.host.seedZoom() * this.mc.getWindow().getGuiScale() < 2.0) {
+      if (this.cache == null || !dev.chunkatlas.engine.CloseUpPlan.on(dev.chunkatlas.Settings.seedFeatures(), this.settings().biomes(), this.host.seedZoom(), this.mc.getWindow().getGuiScale())) {
          return false;
       }
 
@@ -581,15 +635,15 @@ final class SeedMapLayer {
       return Math.max(4, Math.min(BASE_MAX, n / 4));
    }
 
-   private static boolean far(int n) {
+   static boolean far(int n) {
       return n <= 64;
    }
 
-   private static int[] sheetSizes(int n) {
+   static int[] sheetSizes(int n) {
       return n <= 32 ? new int[]{2, 4, 8, 16} : new int[]{2, 8, 16};
    }
 
-   private static int[] sheets(int[] r) {
+   static int[] sheets(int[] r) {
       int s = SeedCache.SHEET;
       return new int[]{Math.floorDiv(r[0], s), Math.floorDiv(r[1], s), Math.floorDiv(r[2], s), Math.floorDiv(r[3], s), 0, 0};
    }
@@ -599,7 +653,11 @@ final class SeedMapLayer {
    }
 
    private int terrainSize(double zoom) {
-      double perBlock = zoom * this.mc.getWindow().getGuiScale();
+      return samples(zoom, this.mc.getWindow().getGuiScale());
+   }
+
+   static int samples(double zoom, double guiScale) {
+      double perBlock = zoom * guiScale;
       int n = 4;
       while (n < 512 && n < 512.0 * perBlock) {
          n *= 2;
@@ -618,78 +676,27 @@ final class SeedMapLayer {
       this.lastWanted = List.of();
       this.dropSaved();
       this.dropTextures();
-
       this.releaseRetired();
+      this.closeUps.release();
    }
 
-   private int[] pixels(SeedSampler.Terrain t, int n) {
-      if (!this.host.seedBiomes() || this.cache == null) {
-         return t.pixels(dev.chunkatlas.Settings.lookBits(), this.colours);
-      }
-
-      if (t.detail() != null && (dev.chunkatlas.Settings.lookBits() & dev.chunkatlas.engine.TileRenderer.DETAILED) != 0) {
-         return this.biomeShaded(t);
-      }
-
-      int[] src = t.argb();
-      int[] out = new int[src.length];
-      int per = Math.max(1, t.blocksPerPixel());
-      java.util.Map<Integer, Integer> colours = new java.util.HashMap<>();
-      for (int i = 0; i < out.length; i++) {
-         if ((src[i] >>> 24) == 0) {
-            continue;
-         }
-
-         int id = t.biomeAt((i % n) * per, (i / n) * per);
-         Integer c = colours.get(id);
-         if (c == null) {
-            String key = this.cache.world().biomeId(id);
-            c = key == null ? src[i] : dev.chunkatlas.engine.BiomePalette.colour(key.toString());
-            colours.put(id, c);
-         }
-
-         out[i] = c;
-      }
-
-      return out;
+   private int[] pixels(SeedSampler.Terrain t) {
+      return t.pixels(MapStyles.flat(), this.look(), this.host.seedDimension());
    }
 
-   private int[] biomeShaded(SeedSampler.Terrain t) {
-      dev.chunkatlas.engine.Surface c = t.detail().copy();
-      int[] tops = new int[64];
-      for (int i = 0; i < c.biome.length; i++) {
-         int b = c.biome[i];
-         if (b < 0 || !c.drawn(i)) {
-            continue;
-         }
-
-         if (b >= tops.length) {
-            tops = Arrays.copyOf(tops, Math.max(b + 1, tops.length * 2));
-         }
-
-         if (tops[b] == 0) {
-            String name = dev.chunkatlas.engine.BiomeIndex.name(b);
-            int colour = name == null ? 0 : dev.chunkatlas.engine.BiomePalette.colour(name);
-            tops[b] = colour == 0 ? -1 : dev.chunkatlas.engine.Surface.top(dev.chunkatlas.engine.Look.of(colour, 255, dev.chunkatlas.engine.Look.TINT_NONE, 0L, 0));
-         }
-
-         if (tops[b] != -1) {
-            c.top[i] = tops[b];
-            c.depth[i] = 0;
-            c.cover[i] = 0;
-         }
-      }
-
-      return new SeedSampler.Terrain(null, t.biomes(), t.side(), t.step(), c, t.blocksPerPixel()).pixels(dev.chunkatlas.Settings.lookBits(), this.colours);
+   private int look() {
+      return dev.chunkatlas.Settings.lookBits() | (this.host.seedBiomes() ? TileRenderer.BIOMES : 0);
    }
+
+   private volatile int styled;
 
    void restyle() {
+      this.styled++;
       this.lastWanted = List.of();
       this.dropTextures();
    }
 
    private final List<Tex> retired = new ArrayList<>();
-
    private Set<Object> used = new java.util.HashSet<>();
    private Set<Object> usedBefore = new java.util.HashSet<>();
 
@@ -712,6 +719,10 @@ final class SeedMapLayer {
       return this.used.contains(texture) || this.usedBefore.contains(texture);
    }
 
+   private long held() {
+      return this.texturePixels + this.closeUps.pixels();
+   }
+
    private void dropTextures() {
       this.prepared.clear();
       for (Pic t : this.textures.values()) {
@@ -722,14 +733,7 @@ final class SeedMapLayer {
          this.retire(t.id());
       }
 
-      for (Pic t : this.details.values()) {
-         this.retire(t.id());
-      }
-
-      for (Pic t : this.kept.values()) {
-         this.retire(t.id());
-      }
-
+      this.closeUps.drop();
       for (Sheet t : this.sheets.values()) {
          this.retire(t.id());
       }
@@ -738,9 +742,6 @@ final class SeedMapLayer {
       this.sheetPrepared.clear();
       this.textures.clear();
       this.partials.clear();
-      this.details.clear();
-      this.detailFrom.clear();
-      this.kept.clear();
       this.texturePixels = 0L;
       this.dropDims();
       this.used.clear();
@@ -759,6 +760,7 @@ final class SeedMapLayer {
       this.dims.clear();
       this.sheetDims.clear();
       this.dimFrom.clear();
+      this.dimGen.clear();
    }
 
    void drawUnder(Gfx g) {
@@ -768,6 +770,7 @@ final class SeedMapLayer {
       }
 
       this.lastFrame = now;
+      this.closeUps.frame();
       this.releaseRetired();
       Set<Object> spare = this.usedBefore;
       this.usedBefore = this.used;
@@ -785,9 +788,9 @@ final class SeedMapLayer {
       long deadline = System.nanoTime() + FRAME_WORK;
       this.push(g, r);
       boolean far = far(want);
-
+      this.complete = true;
       if (far || this.zoomingFar || this.gaps && !this.sheets.isEmpty()) {
-         this.drawSheets(g, r, cave, true, deadline);
+         this.drawSheets(g, r, cave, true, deadline, far);
       }
 
       if (far) {
@@ -799,6 +802,7 @@ final class SeedMapLayer {
       }
 
       boolean gaps = false;
+      boolean unmade = false;
       for (long[] at : this.ordered(r, this.host.seedCx() / 512.0 - 0.5, this.host.seedCz() / 512.0 - 0.5)) {
          {
             int rx = (int)at[0];
@@ -809,8 +813,13 @@ final class SeedMapLayer {
             }
 
             Pic tex = null;
+            SeedCache.Job ready = null;
             for (SeedCache.Job key : this.pictures(rx, rz, want, cave)) {
                int n = key.n();
+               if (ready == null && this.cache.picture(key) != null) {
+                  ready = key;
+               }
+
                Pic t = this.textures.get(key);
                if ((t == null || !Arrays.equals(t.mask(), mask)) && budget > 0 && System.nanoTime() < deadline) {
                   SeedSampler.Terrain terrain = this.whole(key);
@@ -823,6 +832,7 @@ final class SeedMapLayer {
 
                if (t != null) {
                   tex = t;
+                  this.complete &= (ready == null || ready.equals(key)) && Arrays.equals(t.mask(), mask);
                   break;
                }
             }
@@ -832,29 +842,47 @@ final class SeedMapLayer {
                g.blit(tex.id(), (rx - r[4]) * 512, (rz - r[5]) * 512, 0.0F, 0.0F, 512, 512, tex.size(), tex.size(), tex.size(), tex.size());
             } else {
                gaps = true;
+               this.complete &= this.cache.failed(new SeedCache.Job(SeedCache.Type.BASE, rx, rz, this.first(want), cave))
+                  && this.cache.failed(new SeedCache.Job(SeedCache.Type.BASE, rx, rz, this.base(want), cave));
             }
 
             SeedCache.Job dk = new SeedCache.Job(SeedCache.Type.DETAIL, rx, rz, 0, cave);
-            Pic d = this.details.get(dk);
+            CloseUps.Pic d = this.closeUps.held(dk);
             if (detail) {
                SeedSampler.Terrain made = this.cache.detail(rx, rz, cave);
-               if (made != null && (d == null || this.detailFrom.get(dk) != made || !Arrays.equals(d.mask(), mask)) && budget > 0 && System.nanoTime() < deadline) {
-                  Pic fresh = this.takeDetail(dk, made, mask);
+               this.closeUps.meet(this.cache, dk);
+               if (made != null && this.closeUps.stale(dk, made, mask) && budget > 0 && System.nanoTime() < deadline) {
+                  CloseUps.Pic fresh = this.closeUps.take(dk, made, mask);
                   if (fresh != null) {
                      d = fresh;
                      budget -= 512 * 512;
                   }
                }
+
+               boolean all = this.cache.madeAll(rx, rz, cave);
+               unmade |= !all;
+               this.complete &= all && made != null && !this.closeUps.stale(dk, made, mask);
             }
 
-            this.drawMade(g, d, dk, rx, rz, r);
+            this.closeUps.draw(g, d, dk, (rx - r[4]) * 512, (rz - r[5]) * 512, 512, 512);
          }
       }
 
       this.gaps = gaps;
+      long millis = System.currentTimeMillis();
+      if (unmade && this.cache.idle() && millis - this.askedAgain > 500L) {
+         this.askedAgain = millis;
+         this.lastWanted = List.of();
+         this.tourAskedAgain++;
+      }
+
       g.pop();
       this.trimTextures();
    }
+
+   private boolean complete;
+   private long askedAgain;
+   private int tourAskedAgain;
 
    private boolean gaps;
 
@@ -866,10 +894,9 @@ final class SeedMapLayer {
 
    private final Map<SeedCache.Job, Sheet> sheets = new LinkedHashMap<>(64, 0.75F, true);
    private final Map<SeedCache.Job, SheetPrepared> sheetPrepared = new java.util.concurrent.ConcurrentHashMap<>();
-
    private final Set<Long> sheetsWithSaved = new java.util.HashSet<>();
    private Object sheetsSavedFor;
-   private static final int[] SHEET_SIZES = {16, 8, 4, 2};
+   static final int[] SHEET_SIZES = {16, 8, 4, 2};
 
    private static long key(int x, int z) {
       return (long)x << 32 | z & 0xFFFFFFFFL;
@@ -922,7 +949,7 @@ final class SeedMapLayer {
       return m != null && (m[chunk >> 6] & 1L << (chunk & 63)) != 0L;
    }
 
-   private void drawSheets(Gfx g, int[] r, int cave, boolean make, long deadline) {
+   private void drawSheets(Gfx g, int[] r, int cave, boolean make, long deadline, boolean far) {
       int s = SeedCache.SHEET;
       int budget = UPLOAD_PIXELS;
       double fx = (this.host.seedCx() / 512.0 - s / 2.0) / s;
@@ -950,6 +977,7 @@ final class SeedMapLayer {
             }
          }
 
+         this.complete &= !far || tex != null && tex.size() == SHEET_SIZES[0] * s;
          if (tex != null) {
             this.used.add(tex);
             int side = s * 512;
@@ -992,10 +1020,11 @@ final class SeedMapLayer {
 
       String pk = "s" + key;
       if (this.preparing.add(pk)) {
+         int mine = this.styled;
          SHADING.execute(() -> {
             try {
                int n = key.n() * SeedCache.SHEET;
-               int[] argb = this.pixels(terrain, n);
+               int[] argb = this.pixels(terrain);
                int per = SeedCache.SHEET * 512 / n;
                int[] out = new int[argb.length];
                for (int i = 0; i < argb.length; i++) {
@@ -1012,46 +1041,9 @@ final class SeedMapLayer {
                   out[i] = c & 0xFF00FF00 | (c >> 16 & 0xFF) | (c & 0xFF) << 16;
                }
 
-               this.sheetPrepared.put(key, new SheetPrepared(out, masks));
-            } catch (RuntimeException ignored) {
-            } finally {
-               this.preparing.remove(pk);
-            }
-         });
-      }
-
-      return null;
-   }
-
-   private final Map<SeedCache.Job, Pic> details = new java.util.LinkedHashMap<>(16, 0.75F, true);
-   private final Map<SeedCache.Job, SeedSampler.Terrain> detailFrom = new java.util.HashMap<>();
-
-   private Pic takeDetail(SeedCache.Job key, SeedSampler.Terrain terrain, long[] mask) {
-      String pk = "d" + key;
-      Prepared p = this.prepared.get(pk);
-      if (p != null && p.from() == terrain && Arrays.equals(p.mask(), mask)) {
-         this.prepared.remove(pk);
-         this.release(this.details, key);
-         Pic t = this.uploadReady(this.details, key, p.abgr(), 512, mask);
-         this.detailFrom.put(key, terrain);
-
-         Pic old = this.kept.remove(key);
-         if (old != null) {
-            this.retire(old.id());
-         }
-
-         this.keep(key, p.small(), mask);
-         return t;
-      }
-
-      if (this.preparing.add(pk)) {
-         SHADING.execute(() -> {
-            try {
-               int look = dev.chunkatlas.Settings.lookBits();
-               int[] argb = !this.host.seedBiomes() ? terrain.pixels(look, this.colours)
-                  : (look & dev.chunkatlas.engine.TileRenderer.DETAILED) != 0 ? this.biomeShaded(terrain) : vanillaBiomes(terrain);
-               int[] abgr = cut(argb, 512, mask, false);
-               this.prepared.put(pk, new Prepared(abgr, mask, terrain, shrink(abgr, 512)));
+               if (mine == this.styled) {
+                  this.sheetPrepared.put(key, new SheetPrepared(out, masks));
+               }
             } catch (RuntimeException ignored) {
             } finally {
                this.preparing.remove(pk);
@@ -1111,70 +1103,28 @@ final class SeedMapLayer {
             }
 
             SeedCache.Job dk = new SeedCache.Job(SeedCache.Type.DETAIL, rx, rz, 0, cave);
-            Pic made = this.details.get(dk);
+            CloseUps.Pic made = this.closeUps.held(dk);
             long[] mask = this.covered(rx, rz);
             if (made == null || !Arrays.equals(made.mask(), mask)) {
-               made = this.kept.get(dk);
+               made = this.closeUps.kept(dk);
             }
 
             if (made != null && Arrays.equals(made.mask(), mask)) {
-               this.drawMade(g, made, dk, rx, rz, r);
+               this.closeUps.draw(g, made, dk, (rx - r[4]) * 512, (rz - r[5]) * 512, 512, 512);
             }
          }
       }
 
       g.pop();
       g.pop();
-   }
-
-   private void drawMade(Gfx g, Pic d, SeedCache.Job dk, int rx, int rz, int[] r) {
-      if (d == null) {
-         d = this.kept.get(dk);
-      }
-
-      if (d != null) {
-         this.used.add(d);
-         g.blit(d.id(), (rx - r[4]) * 512, (rz - r[5]) * 512, 0.0F, 0.0F, 512, 512, d.size(), d.size(), d.size(), d.size());
-      }
    }
 
    private void drawKept(Gfx g, int[] r, int cave) {
-      for (Map.Entry<SeedCache.Job, Pic> e : new ArrayList<>(this.kept.entrySet())) {
-         SeedCache.Job k = e.getKey();
+      for (SeedCache.Job k : this.closeUps.keptKeys()) {
          if (k.y() == cave && k.rx() >= r[0] && k.rx() <= r[2] && k.rz() >= r[1] && k.rz() <= r[3]) {
-            this.drawMade(g, null, k, k.rx(), k.rz(), r);
+            this.closeUps.draw(g, null, k, (k.rx() - r[4]) * 512, (k.rz() - r[5]) * 512, 512, 512);
          }
       }
-   }
-
-   private static int[] shrink(int[] abgr, int n) {
-      int k = KEPT_SIZE;
-      int per = n / k;
-      int[] out = new int[k * k];
-      for (int z = 0; z < k; z++) {
-         for (int x = 0; x < k; x++) {
-            int a = 0;
-            int b = 0;
-            int c = 0;
-            int count = 0;
-            for (int dz = 0; dz < per; dz++) {
-               int row = (z * per + dz) * n + x * per;
-               for (int dx = 0; dx < per; dx++) {
-                  int p = abgr[row + dx];
-                  if (p >>> 24 != 0) {
-                     a += p >> 16 & 0xFF;
-                     b += p >> 8 & 0xFF;
-                     c += p & 0xFF;
-                     count++;
-                  }
-               }
-            }
-
-            out[z * k + x] = count * 2 < per * per ? 0 : 0xFF000000 | a / count << 16 | b / count << 8 | c / count;
-         }
-      }
-
-      return out;
    }
 
    private List<SeedCache.Job> pictures(int rx, int rz, int want, int cave) {
@@ -1217,54 +1167,9 @@ final class SeedMapLayer {
       }
    }
 
-   private final Map<SeedCache.Job, Pic> kept = new LinkedHashMap<>(64, 0.75F, true);
-
-   private void keep(SeedCache.Job key, int[] small, long[] mask) {
-      if (small == null) {
-         return;
-      }
-
-      Tex image = Tex.create("Chunk Atlas seed map", KEPT_SIZE, KEPT_SIZE);
-      image.putAbgr(small);
-      image.upload();
-      Tex id = image;
-      this.kept.put(key, new Pic(id, KEPT_SIZE, KEPT_SIZE, mask, -1));
-   }
-
-   private static int[] vanillaBiomes(SeedSampler.Terrain t) {
-      dev.chunkatlas.engine.Surface d = t.detail();
-      int side = d.side;
-      int[] base = new int[side * side];
-      Map<Integer, Integer> colours = new HashMap<>();
-      for (int i = 0; i < base.length; i++) {
-         if (!d.drawn(i)) {
-            continue;
-         }
-
-         int b = d.biome[i];
-         Integer c = colours.get(b);
-         if (c == null) {
-            String name = dev.chunkatlas.engine.BiomeIndex.name(b);
-            c = name == null ? 0 : dev.chunkatlas.engine.BiomePalette.colour(name);
-            colours.put(b, c);
-         }
-
-         base[i] = c == 0 ? 0 : 0xFF000000 | c;
-      }
-
-      int[] all = dev.chunkatlas.engine.TileRenderer.shadeVanilla(base, d.height, d.depth, side, false);
-      int apron = (side - 512) / 2;
-      int[] out = new int[512 * 512];
-      for (int z = 0; z < 512; z++) {
-         System.arraycopy(all, (z + apron) * side + apron, out, z * 512, 512);
-      }
-
-      return out;
-   }
-
    private final Map<String, Prepared> prepared = new java.util.concurrent.ConcurrentHashMap<>();
    private final java.util.Set<String> preparing = java.util.concurrent.ConcurrentHashMap.newKeySet();
-   private static final java.util.concurrent.ExecutorService SHADING = java.util.concurrent.Executors.newFixedThreadPool(Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)), r -> {
+   static final java.util.concurrent.ExecutorService SHADING = java.util.concurrent.Executors.newFixedThreadPool(Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)), r -> {
       Thread th = new Thread(r, "Chunk Atlas seed pictures");
       th.setDaemon(true);
       th.setPriority(Thread.MIN_PRIORITY + 1);
@@ -1281,10 +1186,13 @@ final class SeedMapLayer {
       }
 
       if (this.preparing.add(pk)) {
+         int mine = this.styled;
          SHADING.execute(() -> {
             try {
-               int[] argb = this.pixels(terrain, n);
-               this.prepared.put(pk, new Prepared(cut(argb, n, mask, keep), mask, terrain));
+               int[] abgr = cut(this.pixels(terrain), n, mask, keep);
+               if (mine == this.styled) {
+                  this.prepared.put(pk, new Prepared(abgr, mask, terrain));
+               }
             } catch (RuntimeException ignored) {
             } finally {
                this.preparing.remove(pk);
@@ -1295,7 +1203,7 @@ final class SeedMapLayer {
       return null;
    }
 
-   private static int[] cut(int[] argb, int n, long[] mask, boolean keep) {
+   static int[] cut(int[] argb, int n, long[] mask, boolean keep) {
       int[] out = new int[argb.length];
       int perChunk = n / 32;
       for (int i = 0; i < argb.length; i++) {
@@ -1339,37 +1247,10 @@ final class SeedMapLayer {
    }
 
    private void trimTextures() {
-      Iterator<Map.Entry<SeedCache.Job, Pic>> it = this.details.entrySet().iterator();
-      int over = this.details.size() - 12;
-      while (over > 0 && it.hasNext()) {
-         Map.Entry<SeedCache.Job, Pic> e = it.next();
-         if (this.inUse(e.getValue())) {
-            continue;
-         }
-
-         this.retire(e.getValue().id());
-         this.texturePixels -= 512L * 512L;
-         this.detailFrom.remove(e.getKey());
-         it.remove();
-         over--;
-      }
-
-      it = this.kept.entrySet().iterator();
-      over = this.kept.size() - MAX_KEPT;
-      while (over > 0 && it.hasNext()) {
-         Pic t = it.next().getValue();
-         if (this.inUse(t)) {
-            continue;
-         }
-
-         this.retire(t.id());
-         it.remove();
-         over--;
-      }
-
+      this.closeUps.trim();
       Iterator<Map.Entry<SeedCache.Job, Sheet>> sheets = this.sheets.entrySet().iterator();
-      over = this.sheets.size() - MAX_SHEETS;
-      while ((over > 0 || this.texturePixels > TEXTURE_PIXELS) && sheets.hasNext()) {
+      int over = this.sheets.size() - MAX_SHEETS;
+      while ((over > 0 || this.held() > TEXTURE_PIXELS) && sheets.hasNext()) {
          Sheet t = sheets.next().getValue();
          if (this.inUse(t)) {
             continue;
@@ -1381,8 +1262,8 @@ final class SeedMapLayer {
          over--;
       }
 
-      it = this.partials.entrySet().iterator();
-      while (this.texturePixels > TEXTURE_PIXELS && this.partials.size() > 64 && it.hasNext()) {
+      Iterator<Map.Entry<SeedCache.Job, Pic>> it = this.partials.entrySet().iterator();
+      while (this.held() > TEXTURE_PIXELS && this.partials.size() > 64 && it.hasNext()) {
          Pic t = it.next().getValue();
          if (this.inUse(t)) {
             continue;
@@ -1394,7 +1275,7 @@ final class SeedMapLayer {
       }
 
       it = this.textures.entrySet().iterator();
-      while (this.texturePixels > TEXTURE_PIXELS && it.hasNext()) {
+      while (this.held() > TEXTURE_PIXELS && it.hasNext()) {
          Pic t = it.next().getValue();
          if (this.inUse(t)) {
             continue;
@@ -1412,15 +1293,12 @@ final class SeedMapLayer {
    private final Map<Long, Saved> saved = new LinkedHashMap<>(64, 0.75F, true);
    private final Set<Long> savedReading = new java.util.HashSet<>();
    private final java.util.concurrent.ConcurrentLinkedQueue<Object[]> savedRead = new java.util.concurrent.ConcurrentLinkedQueue<>();
-
    private final Map<Long, Integer> savedInSheet = new HashMap<>();
    private volatile int savedEpoch;
-
    private volatile String savedProblem;
    private static final java.util.concurrent.ExecutorService READING = java.util.concurrent.Executors.newFixedThreadPool(
       Math.max(1, Math.min(3, Runtime.getRuntime().availableProcessors() / 3)), dev.chunkatlas.engine.Background.named("Chunk Atlas saved biomes")
    );
-
    private java.util.BitSet litSaved = new java.util.BitSet();
    private int litSavedFor = -2;
 
@@ -1487,7 +1365,7 @@ final class SeedMapLayer {
    private int savedBiome(int bx, int bz) {
       Saved s = this.saved.get(key(bx >> 9, bz >> 9));
       int n = dev.chunkatlas.engine.SavedBiomes.SIDE;
-      return s == null ? -1 : s.ids()[((bz & 511) * n >> 9) * n + ((bx & 511) * n >> 9)];
+      return s == null || this.host.outside(bx >> 4, bz >> 4) ? -1 : s.ids()[((bz & 511) * n >> 9) * n + ((bx & 511) * n >> 9)];
    }
 
    private boolean litSaved(int index) {
@@ -1507,8 +1385,8 @@ final class SeedMapLayer {
    }
 
    private final Map<Long, Pic> sheetDims = new LinkedHashMap<>(32, 0.75F, true);
-
    private final Map<Long, Object> dimFrom = new HashMap<>();
+   private final Map<Long, Long> dimGen = new HashMap<>();
 
    private void drawHighlight(Gfx g) {
       int[] r = this.regions(0);
@@ -1516,6 +1394,7 @@ final class SeedMapLayer {
       int cave = this.host.seedCaveY();
       int budget = UPLOAD_PIXELS / 4;
       long deadline = System.nanoTime() + FRAME_WORK / 2;
+      long record = this.host.hidingNow() ? this.host.exploredGeneration() : 0L;
       this.push(g, r);
       if (far(want)) {
          int s = SeedCache.SHEET;
@@ -1536,7 +1415,7 @@ final class SeedMapLayer {
 
                Pic d = this.sheetDims.get(key);
                Object from = this.savedInSheet.getOrDefault(key, 0);
-               if (best != null && (d == null || d.n() != bestN || d.biome() != this.biome || !from.equals(this.dimFrom.get(~key)))
+               if (best != null && (d == null || d.n() != bestN || d.biome() != this.biome || !from.equals(this.dimFrom.get(~key)) || record != this.dimGen.getOrDefault(~key, 0L))
                   && budget > 0 && System.nanoTime() < deadline) {
                   if (d != null) {
                      this.retire(d.id());
@@ -1544,6 +1423,7 @@ final class SeedMapLayer {
 
                   d = this.dim(this.sheetDims, key, best, bestN, sx * s * 512, sz * s * 512, s * 512, best.side() - 2);
                   this.dimFrom.put(~key, from);
+                  this.dimGen.put(~key, record);
                   budget -= d.size() * d.size();
                }
 
@@ -1579,7 +1459,7 @@ final class SeedMapLayer {
                Pic d = this.dims.get(key);
                Saved saved = this.saved.get(key);
                Object from = saved == null ? "" : saved.ids();
-               if (best != null && (d == null || d.n() != bestN || d.biome() != this.biome || from != this.dimFrom.get(key))
+               if (best != null && (d == null || d.n() != bestN || d.biome() != this.biome || from != this.dimFrom.get(key) || record != this.dimGen.getOrDefault(key, 0L))
                   && budget > 0 && System.nanoTime() < deadline) {
                   if (d != null) {
                      this.retire(d.id());
@@ -1588,6 +1468,7 @@ final class SeedMapLayer {
                   int m = best.side() - 2;
                   d = this.dim(this.dims, key, best, bestN, rx * 512, rz * 512, 512, saved == null ? m : Math.max(m, Math.min(64, want)));
                   this.dimFrom.put(key, from);
+                  this.dimGen.put(key, record);
                   budget -= d.size() * d.size();
                }
 
@@ -1614,6 +1495,7 @@ final class SeedMapLayer {
 
          this.retire(e.getValue().id());
          this.dimFrom.remove(e.getKey());
+         this.dimGen.remove(e.getKey());
          it.remove();
          over--;
       }
@@ -1628,6 +1510,7 @@ final class SeedMapLayer {
 
          this.retire(e.getValue().id());
          this.dimFrom.remove(~e.getKey());
+         this.dimGen.remove(~e.getKey());
          it.remove();
          over--;
       }
@@ -1693,14 +1576,14 @@ final class SeedMapLayer {
                   int y0 = (int)Math.floor(this.host.seedScreenY(cz * 16.0));
                   int x1 = (int)Math.floor(this.host.seedScreenX(cx * 16.0 + 16.0));
                   int y1 = (int)Math.floor(this.host.seedScreenY(cz * 16.0 + 16.0));
-                  g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), 0xD058E05A);
+                  g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), MapInk.SLIME);
                }
             }
          }
       }
 
       SeedSampler.Found over = null;
-      double overD = 81.0;
+      double overD = Math.pow(iconSize() / 2 + 1, 2);
       if (s.structures()) {
          boolean small = zoom * 16.0 >= SMALL_FROM;
          List<SeedSampler.Found> shown = new ArrayList<>();
@@ -1736,16 +1619,17 @@ final class SeedMapLayer {
 
          shown.sort(Comparator.comparingInt(f -> f.equals(this.highlight) ? -1 : MAJOR.contains(f.kind()) ? MAJOR.indexOf(f.kind()) : MAJOR.size()));
          Map<Long, int[]> placed = new HashMap<>();
-         int half = ICON / 2;
+         int size = iconSize();
+         int half = size / 2;
          for (SeedSampler.Found f : shown) {
             int x = (int)Math.floor(this.host.seedScreenX(f.x()));
-            int y = (int)Math.floor(this.host.seedScreenY(f.z()));
-            if (x < -ICON || x > this.host.width + ICON || y < this.host.seedTop() - ICON || y > this.host.seedBottom() + ICON || overlaps(placed, x, y)) {
+            int y = (int)Math.floor(this.host.seedGroundY(f.x(), f.z()));
+            if (x < -size || x > this.host.width + size || y < this.host.seedTop() - size || y > this.host.seedBottom() + size || overlaps(placed, x, y, size)) {
                continue;
             }
 
-            placed.put((long)Math.floorDiv(x, ICON) << 32 | Math.floorDiv(y, ICON) & 0xFFFFFFFFL, new int[]{x, y});
-            icon(g, f.kind(), x - half, y - half);
+            placed.put((long)Math.floorDiv(x, size) << 32 | Math.floorDiv(y, size) & 0xFFFFFFFFL, new int[]{x, y});
+            icon(g, f.kind(), x - half, y - half, size);
             this.markersDrawn++;
             if (needsCheck(f)) {
                this.unchecked.add((long)Math.floorDiv(f.x(), 512) << 32 | Math.floorDiv(f.z(), 512) & 0xFFFFFFFFL);
@@ -1762,19 +1646,19 @@ final class SeedMapLayer {
       this.hovered = over;
       if (this.highlight != null && System.currentTimeMillis() < this.highlightUntil) {
          int x = (int)Math.floor(this.host.seedScreenX(this.highlight.x()));
-         int y = (int)Math.floor(this.host.seedScreenY(this.highlight.z()));
+         int y = (int)Math.floor(this.host.seedGroundY(this.highlight.x(), this.highlight.z()));
          int pulse = 9 + (int)(System.currentTimeMillis() / 120L % 5L);
-         g.outline(x - pulse, y - pulse, pulse * 2 + 1, pulse * 2 + 1, 0xFF8FB8FF);
+         g.outline(x - pulse, y - pulse, pulse * 2 + 1, pulse * 2 + 1, MapInk.FOUND);
       }
    }
 
-   private static boolean overlaps(Map<Long, int[]> placed, int x, int y) {
-      int gx = Math.floorDiv(x, ICON);
-      int gy = Math.floorDiv(y, ICON);
+   private static boolean overlaps(Map<Long, int[]> placed, int x, int y, int size) {
+      int gx = Math.floorDiv(x, size);
+      int gy = Math.floorDiv(y, size);
       for (int dy = -1; dy <= 1; dy++) {
          for (int dx = -1; dx <= 1; dx++) {
             int[] p = placed.get((long)(gx + dx) << 32 | gy + dy & 0xFFFFFFFFL);
-            if (p != null && Math.abs(p[0] - x) < ICON + 1 && Math.abs(p[1] - y) < ICON + 1) {
+            if (p != null && Math.abs(p[0] - x) < size + 1 && Math.abs(p[1] - y) < size + 1) {
                return true;
             }
          }
@@ -1814,7 +1698,7 @@ final class SeedMapLayer {
    private record Pic(Tex id, int n, int size, long[] mask, int biome) {
    }
 
-   private record Cover(long[] bits, RegionFacts facts, long[] drawn, long[] mask, long[] partial) {
+   private record Cover(long[] bits, RegionFacts facts, long[] drawn, long[] hidden, long[] mask, long[] partial) {
    }
 
    static String biomeName(String id) {
@@ -1915,7 +1799,7 @@ final class SeedMapLayer {
       if (at != this.lookupAt || cave != this.lookupY) {
          this.lookupAt = at;
          this.lookupY = cave;
-         String id = this.lookup.biomeId(cave == SeedSampler.NO_CAVE ? this.lookup.biomeAt(bx, bz) : this.lookup.biomeAt(bx, cave, bz));
+         String id = this.lookup.biomeId(cave == SeedSampler.NO_CAVE ? this.lookup.biomeAt(bx, bz) : this.lookup.biomeAt(bx, dev.chunkatlas.engine.CaveRule.viewY(cave), bz));
          this.lookupName = id == null ? null : biomeName(id);
       }
 
@@ -2011,6 +1895,12 @@ final class SeedMapLayer {
       this.settings().save();
    }
 
+   void hide() {
+      if (this.host.seedHome() != null && this.host.seedWorldFolder() != null) {
+         this.change(() -> this.settings().show(false));
+      }
+   }
+
    void toggle() {
       this.lastFrame = 0L;
       SeedMapSettings s = this.settings();
@@ -2023,10 +1913,13 @@ final class SeedMapLayer {
       } else if (s.accepted()) {
          this.change(() -> s.show(true));
       } else {
-         this.host.seedOpen(new SeedMapWarningScreen(this.host, () -> this.change(() -> {
-            s.accept();
-            s.show(true);
-         })));
+         this.host.seedOpen(new ChoiceCard(
+            this.host, Ui.t("chunkatlas.seed.warning.title"), Ui.t("chunkatlas.seed.warning.text"), Ui.t("chunkatlas.seed.warning.cancel"), null,
+            Ui.t("chunkatlas.seed.warning.show"), () -> this.change(() -> {
+               s.accept();
+               s.show(true);
+            })
+         ).under(this.host::drawUnder));
       }
    }
 
@@ -2101,7 +1994,7 @@ final class SeedMapLayer {
                int y0 = (int)Math.floor(this.host.seedScreenY(cz * 16.0));
                int x1 = (int)Math.floor(this.host.seedScreenX(cx * 16.0 + 16.0));
                int y1 = (int)Math.floor(this.host.seedScreenY(cz * 16.0 + 16.0));
-               g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), 0xD058E05A);
+               g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), MapInk.SLIME);
             }
          }
       }
@@ -2249,11 +2142,9 @@ final class SeedMapLayer {
       }
 
       SeedSampler w = c.world();
-      int water = w.flat() ? 0 : this.colours.colour("minecraft:water") & 0xFFFFFF;
-
       int px = this.mc.player.getBlockX() + 6000;
       int pz = this.mc.player.getBlockZ() + 6000;
-      return server.submit(() -> w.tourCheck(px, pz, water));
+      return server.submit(() -> w.tourCheck(px, pz));
    }
 
    void tourSlime() {
@@ -2324,7 +2215,21 @@ final class SeedMapLayer {
    }
 
    boolean settled() {
-      return !this.shown() || this.cache != null && this.cache.idle() && !this.finding;
+      return !this.shown() || this.cache != null && this.cache.idle() && !this.finding && (this.complete || !this.terrainShown());
+   }
+
+   int tourPixel(int bx, int bz) {
+      int cave = this.host.seedCaveY();
+      int rx = Math.floorDiv(bx, 512);
+      int rz = Math.floorDiv(bz, 512);
+      for (int n : SIZES) {
+         SeedSampler.Terrain t = cave == SeedSampler.NO_CAVE ? this.cache.terrain(rx, rz, n) : this.cache.picture(new SeedCache.Job(SeedCache.Type.BASE, rx, rz, n, cave));
+         if (t != null && !t.slim()) {
+            return this.pixels(t)[Math.floorMod(bz, 512) * n / 512 * n + Math.floorMod(bx, 512) * n / 512];
+         }
+      }
+
+      return 0;
    }
 
    boolean tourIdle() {
@@ -2342,8 +2247,8 @@ final class SeedMapLayer {
       this.worstGapNanos = 0L;
       return "seed " + (this.shown() ? "on" : "off") + (this.reason() == null ? "" : " (" + this.reason() + ")")
          + (this.cache == null ? "" : ", " + this.cache.waiting() + " waiting, " + this.cache.stats() + ", " + this.cache.world().kinds().size() + " kinds")
-         + ", " + this.textures.size() + " biome pictures (" + this.texturePixels / 1000000L + " M pixels, " + this.retiredEver + " let go), " + this.sheets.size() + " sheets, " + this.saved.size() + " regions' saved biomes (" + this.savedReading.size() + " being read" + (this.savedProblem == null ? "" : ", " + this.savedProblem) + "), " + this.dims.size() + " highlight masks"
+         + ", " + this.textures.size() + " biome pictures (" + this.held() / 1000000L + " M pixels, " + (this.retiredEver + this.closeUps.retiredEver()) + " let go), " + this.sheets.size() + " sheets, " + this.saved.size() + " regions' saved biomes (" + this.savedReading.size() + " being read" + (this.savedProblem == null ? "" : ", " + this.savedProblem) + "), " + this.dims.size() + " highlight masks"
          + ", " + this.markersDrawn + " markers drawn, " + this.unchecked.size() + " regions of them still quick"
-         + (this.biome >= 0 ? ", highlight " + this.highlightName() : "") + ", worst frame gap " + gap + " ms";
+         + (this.biome >= 0 ? ", highlight " + this.highlightName() : "") + ", worst frame gap " + gap + " ms, complete " + this.complete + ", asked again " + this.tourAskedAgain;
    }
 }

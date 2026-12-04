@@ -30,7 +30,6 @@ final class GenerateView {
    private final MapScreen map;
    private final Map<Long, Long> touched = new HashMap<>();
    private long lastReread;
-
    private Object[] countedFrom;
    private int[] counted = {0, 0};
    private long countedAt;
@@ -44,6 +43,10 @@ final class GenerateView {
    }
 
    private String blocked() {
+      if (this.map.tasksOffline()) {
+         return null;
+      }
+
       if (this.map.live() == null) {
          return Ui.t("chunkatlas.generate.offline");
       }
@@ -115,6 +118,11 @@ final class GenerateView {
    }
 
    boolean start(ChunkSelection chunks, ChunkGeneration.Speed speed, boolean finish, boolean hold) {
+      if (this.map.tasksOffline()) {
+         dev.chunkatlas.GenerateFromList.picked(this.map.seedWorldFolder(), this.map.shownDimension(), chunks, speed.ordinal(), finish);
+         return true;
+      }
+
       return Generating.start(this.map.seedWorldFolder(), this.map.shownDimension(), chunks, speed, finish, hold);
    }
 
@@ -151,6 +159,25 @@ final class GenerateView {
       return editing ? Glass.MARGIN + Glass.tabsHeight() + 6 + 13 : Glass.MARGIN + 3 + Glass.CHIP_H + 4;
    }
 
+   int[] chipSize(Font font) {
+      ChunkGeneration.Progress p = Generating.progress();
+      if (!this.chipShown() || p == null) {
+         return null;
+      }
+
+      boolean running = !p.state().ended();
+      String label = Ui.t(p.state() == ChunkGeneration.State.DONE ? "chunkatlas.generate.done"
+         : p.state() == ChunkGeneration.State.STOPPED ? "chunkatlas.generate.stopped" : Generating.paused() ? "chunkatlas.generate.paused" : "chunkatlas.generate.running");
+      int total = Math.max(p.total(), p.done());
+      String counts = Ui.t("chunkatlas.generate.of", Ui.count(p.done()), Ui.count(total));
+      if (running && p.secondsLeft() >= 0) {
+         counts += " · " + about(p.secondsLeft());
+      }
+
+      int fixed = 5 + font.width(label) + 6 + 6 + font.width(counts) + (running ? 6 + 12 + 2 + 12 : 0) + 5;
+      return new int[]{fixed + 40, fixed + BAR_W};
+   }
+
    boolean chipShown() {
       return this.mine() && Generating.showing();
    }
@@ -170,27 +197,34 @@ final class GenerateView {
          counts += " · " + about(p.secondsLeft());
       }
 
-      int w = 5 + font.width(label) + 6 + BAR_W + 6 + font.width(counts) + (running ? 6 + 12 + 2 + 12 : 0) + 5;
+      int barW = BAR_W;
+      int w = 5 + font.width(label) + 6 + barW + 6 + font.width(counts) + (running ? 6 + 12 + 2 + 12 : 0) + 5;
       int x = (this.map.width - w) / 2;
-
       x = Math.max(x, this.map.leftPanelRight() + 8);
       int y = chipY(editing);
-      g.fill(x, y, x + w, y + CHIP_H, Glass.CHIP);
+      int[] at = editing ? this.map.topChip() : null;
+      if (at != null) {
+         barW = Math.max(0, barW - (w - at[2]));
+         w = at[2];
+         x = at[0];
+         y = at[1];
+      }
 
+      g.fill(x, y, x + w, y + CHIP_H, Glass.CHIP);
       hits.add(new Ui.Hit(x, y, x + w, y + CHIP_H, () -> {
       }));
       int ty = y + (CHIP_H - 8) / 2;
       g.text(font, label, x + 5, ty, p.state() == ChunkGeneration.State.DONE ? Glass.ACCENT : Ui.WHITE);
       int bx = x + 5 + font.width(label) + 6;
       int by = y + CHIP_H / 2 - 2;
-      g.fill(bx, by, bx + BAR_W, by + 4, 0x40FFFFFF);
+      g.fill(bx, by, bx + barW, by + 4, Glass.LIFT);
       if (total > 0) {
-         g.fill(bx, by, bx + (int)((long)BAR_W * Math.min(p.done(), total) / total), by + 4, Glass.ACCENT);
+         g.fill(bx, by, bx + (int)((long)barW * Math.min(p.done(), total) / total), by + 4, Glass.ACCENT);
       } else if (!running) {
-         g.fill(bx, by, bx + BAR_W, by + 4, Glass.ACCENT);
+         g.fill(bx, by, bx + barW, by + 4, Glass.ACCENT);
       }
 
-      int cx = bx + BAR_W + 6;
+      int cx = bx + barW + 6;
       g.text(font, counts, cx, ty, Glass.LABEL);
       if (!running) {
          return null;
@@ -201,7 +235,7 @@ final class GenerateView {
       int iy = y + 2;
       boolean paused = Generating.paused();
       boolean overPause = !covered && Glass.over(mouseX, mouseY, ix, iy, 12, 12);
-      int colour = overPause ? Ui.WHITE : 0xFFE2E2E2;
+      int colour = overPause ? Ui.WHITE : Glass.signColour();
       if (paused) {
          for (int k = 0; k < 4; k++) {
             g.fill(ix + 3 + k, iy + 2 + k, ix + 4 + k, iy + 10 - k, colour);
@@ -218,7 +252,7 @@ final class GenerateView {
 
       int sx = ix + 14;
       boolean overStop = !covered && Glass.over(mouseX, mouseY, sx, iy, 12, 12);
-      g.fill(sx + 2, iy + 2, sx + 10, iy + 10, overStop ? 0xFFFF9A9A : Glass.DANGER);
+      g.fill(sx + 2, iy + 2, sx + 10, iy + 10, overStop ? Glass.DANGER_HOT : Glass.DANGER);
       hits.add(new Ui.Hit(sx, iy, sx + 12, iy + 12, Generating::stop));
       if (overStop) {
          tip = Glass.tip(Ui.t("chunkatlas.generate.stop"), null);

@@ -2,18 +2,15 @@ package dev.chunkatlas.net;
 
 import dev.chunkatlas.engine.ChunkLoads;
 import dev.chunkatlas.engine.ChunkSelection;
+import dev.chunkatlas.port.Msg;
 import dev.chunkatlas.port.Net;
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.FriendlyByteBuf;
 
 public final class AtlasNet {
-   public static final int VERSION = 3;
-
+   public static final int VERSION = 4;
    public static final int UP_PIECE = 30000;
-
    public static final int DOWN_PIECE = 256 * 1024;
 
    private AtlasNet() {
@@ -28,6 +25,7 @@ public final class AtlasNet {
 
       registered = true;
       Net.s2c(Hello.TYPE, Hello.CODEC);
+      Net.c2s(ClientHello.TYPE, ClientHello.CODEC);
       Net.s2c(Reply.TYPE, Reply.CODEC);
       Net.c2s(EditRequest.TYPE, EditRequest.CODEC);
       Net.c2s(CancelRequest.TYPE, CancelRequest.CODEC);
@@ -45,9 +43,9 @@ public final class AtlasNet {
       Net.s2c(TasksUpdate.TYPE, TasksUpdate.CODEC);
    }
 
-   public record Hello(int version, boolean canEdit, int waiting, boolean live) implements CustomPacketPayload {
+   public record Hello(int version, boolean canEdit, int waiting, boolean live) implements Msg {
       public static final Type<Hello> TYPE = Net.type("hello");
-      public static final StreamCodec<RegistryFriendlyByteBuf, Hello> CODEC = StreamCodec.of(
+      public static final Net.Codec<Hello> CODEC = Net.codec(
          (buf, h) -> {
             buf.writeVarInt(h.version);
             buf.writeBoolean(h.canEdit);
@@ -58,7 +56,6 @@ public final class AtlasNet {
             int version = buf.readVarInt();
             boolean canEdit = buf.readBoolean();
             int waiting = buf.readVarInt();
-
             boolean live = buf.isReadable() && buf.readBoolean();
             return new Hello(version, canEdit, waiting, live);
          }
@@ -70,11 +67,23 @@ public final class AtlasNet {
       }
    }
 
-   public record EditRequest(int id, String kind, String dimension, ChunkSelection chunks, boolean live) implements CustomPacketPayload {
-      public static final Type<EditRequest> TYPE = Net.type("edit");
+   public record ClientHello(int version) implements Msg {
+      public static final Type<ClientHello> TYPE = Net.type("client_hello");
+      public static final Net.Codec<ClientHello> CODEC = Net.codec(
+         (buf, h) -> buf.writeVarInt(h.version),
+         buf -> new ClientHello(buf.readVarInt())
+      );
 
+      @Override
+      public Type<ClientHello> type() {
+         return TYPE;
+      }
+   }
+
+   public record EditRequest(int id, String kind, String dimension, ChunkSelection chunks, boolean live) implements Msg {
+      public static final Type<EditRequest> TYPE = Net.type("edit");
       public static final int MAX_REGIONS = 4096;
-      public static final StreamCodec<RegistryFriendlyByteBuf, EditRequest> CODEC = StreamCodec.of(
+      public static final Net.Codec<EditRequest> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeUtf(r.kind, 32);
@@ -124,7 +133,7 @@ public final class AtlasNet {
       }
    }
 
-   static void writeSelection(RegistryFriendlyByteBuf buf, ChunkSelection chunks) {
+   static void writeSelection(FriendlyByteBuf buf, ChunkSelection chunks) {
       List<Long> regions = new ArrayList<>(chunks.regions());
       buf.writeVarInt(regions.size());
       for (long key : regions) {
@@ -138,7 +147,7 @@ public final class AtlasNet {
       }
    }
 
-   static ChunkSelection readSelection(RegistryFriendlyByteBuf buf) {
+   static ChunkSelection readSelection(FriendlyByteBuf buf) {
       int n = buf.readVarInt();
       if (n < 0 || n > EditRequest.MAX_REGIONS) {
          throw new IllegalArgumentException("too many regions: " + n);
@@ -159,9 +168,9 @@ public final class AtlasNet {
       return sel;
    }
 
-   public record CopyRequest(int id, String dimension, ChunkSelection chunks) implements CustomPacketPayload {
+   public record CopyRequest(int id, String dimension, ChunkSelection chunks) implements Msg {
       public static final Type<CopyRequest> TYPE = Net.type("copy");
-      public static final StreamCodec<RegistryFriendlyByteBuf, CopyRequest> CODEC = StreamCodec.of(
+      public static final Net.Codec<CopyRequest> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeUtf(r.dimension, 256);
@@ -176,9 +185,9 @@ public final class AtlasNet {
       }
    }
 
-   public record PasteStart(int id, String dimension, int dx, int dz, boolean keep, int blend, int bytes) implements CustomPacketPayload {
+   public record PasteStart(int id, String dimension, int dx, int dz, boolean keep, int blend, int bytes) implements Msg {
       public static final Type<PasteStart> TYPE = Net.type("paste");
-      public static final StreamCodec<RegistryFriendlyByteBuf, PasteStart> CODEC = StreamCodec.of(
+      public static final Net.Codec<PasteStart> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeUtf(r.dimension, 256);
@@ -197,9 +206,9 @@ public final class AtlasNet {
       }
    }
 
-   public record UpPiece(int id, int seq, byte[] data) implements CustomPacketPayload {
+   public record UpPiece(int id, int seq, byte[] data) implements Msg {
       public static final Type<UpPiece> TYPE = Net.type("up");
-      public static final StreamCodec<RegistryFriendlyByteBuf, UpPiece> CODEC = StreamCodec.of(
+      public static final Net.Codec<UpPiece> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeVarInt(r.seq);
@@ -214,9 +223,9 @@ public final class AtlasNet {
       }
    }
 
-   public record DownPiece(int id, int seq, int total, byte[] data) implements CustomPacketPayload {
+   public record DownPiece(int id, int seq, int total, byte[] data) implements Msg {
       public static final Type<DownPiece> TYPE = Net.type("down");
-      public static final StreamCodec<RegistryFriendlyByteBuf, DownPiece> CODEC = StreamCodec.of(
+      public static final Net.Codec<DownPiece> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeVarInt(r.seq);
@@ -232,10 +241,10 @@ public final class AtlasNet {
       }
    }
 
-   public record GenerateRequest(int id, String dimension, int speed, boolean finishPartial, boolean last, ChunkSelection chunks) implements CustomPacketPayload {
+   public record GenerateRequest(int id, String dimension, int speed, boolean finishPartial, boolean last, ChunkSelection chunks) implements Msg {
       public static final Type<GenerateRequest> TYPE = Net.type("generate");
       public static final int PIECE_REGIONS = 200;
-      public static final StreamCodec<RegistryFriendlyByteBuf, GenerateRequest> CODEC = StreamCodec.of(
+      public static final Net.Codec<GenerateRequest> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeUtf(r.dimension, 256);
@@ -253,12 +262,12 @@ public final class AtlasNet {
       }
    }
 
-   public record GenerateControl(int id, int action) implements CustomPacketPayload {
+   public record GenerateControl(int id, int action) implements Msg {
       public static final int PAUSE = 0;
       public static final int RESUME = 1;
       public static final int STOP = 2;
       public static final Type<GenerateControl> TYPE = Net.type("generate_control");
-      public static final StreamCodec<RegistryFriendlyByteBuf, GenerateControl> CODEC = StreamCodec.of(
+      public static final Net.Codec<GenerateControl> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeVarInt(r.action);
@@ -272,9 +281,9 @@ public final class AtlasNet {
       }
    }
 
-   public record GenerateProgress(int id, int state, int done, int total, int leftAlone, int secondsLeft, ChunkSelection dealt) implements CustomPacketPayload {
+   public record GenerateProgress(int id, int state, int done, int total, int leftAlone, int secondsLeft, ChunkSelection dealt) implements Msg {
       public static final Type<GenerateProgress> TYPE = Net.type("generate_progress");
-      public static final StreamCodec<RegistryFriendlyByteBuf, GenerateProgress> CODEC = StreamCodec.of(
+      public static final Net.Codec<GenerateProgress> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeVarInt(r.state);
@@ -293,8 +302,12 @@ public final class AtlasNet {
       }
    }
 
-   public record TaskCommand(int action, int id, String dimension, String area, int border, double size, int speed, boolean finish, int value, boolean flag)
-      implements CustomPacketPayload {
+   public record TaskCommand(int action, int id, String dimension, String area, int border, double size, int speed, boolean finish, int value, boolean flag, boolean load)
+      implements Msg {
+      public TaskCommand(int action, int id, String dimension, String area, int border, double size, int speed, boolean finish, int value, boolean flag) {
+         this(action, id, dimension, area, border, size, speed, finish, value, flag, false);
+      }
+
       public static final int ADD = 0;
       public static final int PAUSE = 1;
       public static final int RESUME = 2;
@@ -303,7 +316,7 @@ public final class AtlasNet {
       public static final int BORDER_SET = 5;
       public static final int BORDER_CLEAR = 6;
       public static final Type<TaskCommand> TYPE = Net.type("task");
-      public static final StreamCodec<RegistryFriendlyByteBuf, TaskCommand> CODEC = StreamCodec.of(
+      public static final Net.Codec<TaskCommand> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.action);
             buf.writeVarInt(r.id);
@@ -315,11 +328,21 @@ public final class AtlasNet {
             buf.writeBoolean(r.finish);
             buf.writeVarInt(r.value);
             buf.writeBoolean(r.flag);
+            buf.writeBoolean(r.load);
          },
-         buf -> new TaskCommand(
-            buf.readVarInt(), buf.readVarInt(), buf.readUtf(256), buf.readUtf(256), buf.readVarInt(), buf.readDouble(), buf.readVarInt(), buf.readBoolean(), buf.readVarInt(),
-            buf.readBoolean()
-         )
+         buf -> {
+            int action = buf.readVarInt();
+            int id = buf.readVarInt();
+            String dim = buf.readUtf(256);
+            String area = buf.readUtf(256);
+            int border = buf.readVarInt();
+            double size = buf.readDouble();
+            int speed = buf.readVarInt();
+            boolean finish = buf.readBoolean();
+            int value = buf.readVarInt();
+            boolean flag = buf.readBoolean();
+            return new TaskCommand(action, id, dim, area, border, size, speed, finish, value, flag, buf.isReadable() && buf.readBoolean());
+         }
       );
 
       public static TaskCommand of(int action, int id) {
@@ -332,16 +355,19 @@ public final class AtlasNet {
       }
    }
 
-   public record TaskInfo(int id, String dimension, String area, int state, int done, int total, float rate, int secondsLeft, long[] flying, ChunkSelection dealt) {
+   public record TaskInfo(int id, String dimension, String area, int state, int done, int total, float rate, int secondsLeft, long[] flying, ChunkSelection dealt, int hold) {
+      public TaskInfo(int id, String dimension, String area, int state, int done, int total, float rate, int secondsLeft, long[] flying, ChunkSelection dealt) {
+         this(id, dimension, area, state, done, total, rate, secondsLeft, flying, dealt, 0);
+      }
    }
 
    public record BorderInfo(String dimension, String area, boolean wrap) {
    }
 
-   public record TasksUpdate(boolean admin, boolean full, int atOnce, List<TaskInfo> tasks, List<BorderInfo> borders) implements CustomPacketPayload {
+   public record TasksUpdate(boolean admin, boolean full, int atOnce, List<TaskInfo> tasks, List<BorderInfo> borders) implements Msg {
       public static final Type<TasksUpdate> TYPE = Net.type("tasks");
       public static final int MAX_TASKS = 64;
-      public static final StreamCodec<RegistryFriendlyByteBuf, TasksUpdate> CODEC = StreamCodec.of(
+      public static final Net.Codec<TasksUpdate> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeBoolean(r.admin);
             buf.writeBoolean(r.full);
@@ -369,6 +395,10 @@ public final class AtlasNet {
                buf.writeUtf(b.dimension(), 256);
                buf.writeUtf(b.area(), 256);
                buf.writeBoolean(b.wrap());
+            }
+
+            for (TaskInfo t : r.tasks) {
+               buf.writeVarInt(t.hold());
             }
          },
          buf -> {
@@ -413,6 +443,13 @@ public final class AtlasNet {
                borders.add(new BorderInfo(buf.readUtf(256), buf.readUtf(256), buf.readBoolean()));
             }
 
+            if (buf.isReadable()) {
+               for (int i = 0; i < tasks.size(); i++) {
+                  TaskInfo t = tasks.get(i);
+                  tasks.set(i, new TaskInfo(t.id(), t.dimension(), t.area(), t.state(), t.done(), t.total(), t.rate(), t.secondsLeft(), t.flying(), t.dealt(), buf.readVarInt()));
+               }
+            }
+
             return new TasksUpdate(admin, full, atOnce, tasks, borders);
          }
       );
@@ -423,9 +460,9 @@ public final class AtlasNet {
       }
    }
 
-   public record CancelRequest(int id) implements CustomPacketPayload {
+   public record CancelRequest(int id) implements Msg {
       public static final Type<CancelRequest> TYPE = Net.type("cancel");
-      public static final StreamCodec<RegistryFriendlyByteBuf, CancelRequest> CODEC = StreamCodec.of(
+      public static final Net.Codec<CancelRequest> CODEC = Net.codec(
          (buf, r) -> buf.writeVarInt(r.id), buf -> new CancelRequest(buf.readVarInt())
       );
 
@@ -435,9 +472,9 @@ public final class AtlasNet {
       }
    }
 
-   public record LoadsRequest(int id, String dimension) implements CustomPacketPayload {
+   public record LoadsRequest(int id, String dimension) implements Msg {
       public static final Type<LoadsRequest> TYPE = Net.type("loads");
-      public static final StreamCodec<RegistryFriendlyByteBuf, LoadsRequest> CODEC = StreamCodec.of(
+      public static final Net.Codec<LoadsRequest> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeUtf(r.dimension, 256);
@@ -451,11 +488,10 @@ public final class AtlasNet {
       }
    }
 
-   public record LoadsReply(int id, ChunkLoads.Snapshot loads) implements CustomPacketPayload {
+   public record LoadsReply(int id, ChunkLoads.Snapshot loads) implements Msg {
       public static final Type<LoadsReply> TYPE = Net.type("loaded");
-
       public static final int MOST = 65536;
-      public static final StreamCodec<RegistryFriendlyByteBuf, LoadsReply> CODEC = StreamCodec.of(
+      public static final Net.Codec<LoadsReply> CODEC = Net.codec(
          (buf, r) -> {
             ChunkLoads.Snapshot s = r.loads;
             buf.writeVarInt(r.id);
@@ -513,9 +549,9 @@ public final class AtlasNet {
       }
    }
 
-   public record ForceRequest(int id, String dimension, ChunkSelection chunks, boolean on) implements CustomPacketPayload {
+   public record ForceRequest(int id, String dimension, ChunkSelection chunks, boolean on) implements Msg {
       public static final Type<ForceRequest> TYPE = Net.type("force");
-      public static final StreamCodec<RegistryFriendlyByteBuf, ForceRequest> CODEC = StreamCodec.of(
+      public static final Net.Codec<ForceRequest> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeUtf(r.dimension, 256);
@@ -531,9 +567,9 @@ public final class AtlasNet {
       }
    }
 
-   public record Reply(int id, boolean ok, String key, int chunks, int waiting, int later) implements CustomPacketPayload {
+   public record Reply(int id, boolean ok, String key, int chunks, int waiting, int later) implements Msg {
       public static final Type<Reply> TYPE = Net.type("reply");
-      public static final StreamCodec<RegistryFriendlyByteBuf, Reply> CODEC = StreamCodec.of(
+      public static final Net.Codec<Reply> CODEC = Net.codec(
          (buf, r) -> {
             buf.writeVarInt(r.id);
             buf.writeBoolean(r.ok);

@@ -1,23 +1,22 @@
 package dev.chunkatlas;
 
+import dev.chunkatlas.engine.AddBatch;
 import dev.chunkatlas.engine.Area;
 import dev.chunkatlas.engine.BorderBook;
 import dev.chunkatlas.engine.Borders;
 import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.ChunkTasks;
 import dev.chunkatlas.engine.TaskBook;
+import dev.chunkatlas.engine.TaskPause;
 import dev.chunkatlas.gui.Ui;
 import dev.chunkatlas.net.AtlasNet;
+import dev.chunkatlas.port.ClientNet;
+import dev.chunkatlas.port.Events;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 
@@ -29,30 +28,38 @@ public final class TaskClient {
    private static boolean remoteAdmin;
    private static boolean heard;
    private static Map<String, BorderBook.Border> remoteBorders = Map.of();
-
    private static final Map<Integer, ChunkSelection> dealt = new HashMap<>();
+   private static final int MAX_REMOTE_REGIONS = TaskBook.MAX_CHUNKS;
    private static int version;
    private static int seenLocal = -1;
    private static String problem;
+   private static final long ANSWER_WAIT_NANOS = 5_000_000_000L;
+   private static final Map<AddBatch, Long> batches = new LinkedHashMap<>();
 
    private TaskClient() {
    }
 
    static void register() {
-      ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+      GenerateFromList.register();
+      Events.serverStarted(server -> {
          if (server instanceof IntegratedServer) {
             Borders.options(localOptions());
-            ChunkTasks.started(server, Settings.tasksRejoin() == 0);
+            ChunkTasks.pauseRules(localPauseRules());
+            boolean fromList = GenerateFromList.wants(server);
+            ChunkTasks started = ChunkTasks.started(server, fromList || Settings.tasksRejoin() == 0);
             Borders.started(server);
+            if (fromList) {
+               GenerateFromList.started(started);
+            }
          }
       });
-      ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+      Events.serverStopping(server -> {
          if (server instanceof IntegratedServer) {
             ChunkTasks.stopping(server);
             Borders.stopping(server);
          }
       });
-      ServerTickEvents.END_SERVER_TICK.register(server -> {
+      Events.serverTick(server -> {
          if (server instanceof IntegratedServer) {
             ChunkTasks tasks = ChunkTasks.of(server);
             Borders borders = Borders.of(server);
@@ -65,9 +72,9 @@ public final class TaskClient {
             }
          }
       });
-      ClientTickEvents.END_CLIENT_TICK.register(TaskClient::tick);
-      ClientPlayNetworking.registerGlobalReceiver(AtlasNet.TasksUpdate.TYPE, (u, ctx) -> heard(u));
-      ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
+      Events.clientTick(TaskClient::tick);
+      ClientNet.receive(AtlasNet.TasksUpdate.TYPE, u -> heard(u));
+      Events.left(mc -> {
          remote = List.of();
          remoteBorders = Map.of();
          remoteAdmin = false;
@@ -82,11 +89,29 @@ public final class TaskClient {
       String message = Settings.borderMessage();
       return new Borders.Options(
          message == null ? Ui.t("chunkatlas.border.message.default") : message, SOUNDS[Math.min(SOUNDS.length - 1, Settings.borderSound())],
-         EFFECTS[Math.min(EFFECTS.length - 1, Settings.borderEffect())], Settings.borderParticles(), "minecraft:end_rod"
+         EFFECTS[Math.min(EFFECTS.length - 1, Settings.borderEffect())], Settings.borderParticles(), "minecraft:end_rod", Settings.borderOpsCross(),
+         Settings.borderMessageIn() == 1, 8 << Settings.borderEdgeRange(), -1, Settings.borderMobsOutside()
       );
    }
 
+   static TaskPause.Rules localPauseRules() {
+      return new TaskPause.Rules(Settings.tasksPausePlayers(), new int[]{0, 40, 50}[Settings.tasksPauseSlow()], new int[]{0, 10, 20}[Settings.tasksPauseMemory()]);
+   }
+
    private static void tick(Minecraft mc) {
+      long now = System.nanoTime();
+      for (var it = batches.entrySet().iterator(); it.hasNext(); ) {
+         var e = it.next();
+         if (e.getKey().done()) {
+            it.remove();
+         } else if (now - e.getValue() >= 0) {
+            it.remove();
+            if (e.getKey().giveUp()) {
+               report(e.getKey());
+            }
+         }
+      }
+
       ChunkTasks tasks = local();
       if (tasks == null) {
          return;
@@ -94,6 +119,7 @@ public final class TaskClient {
 
       if (mc.level != null && mc.level.getGameTime() % 20L == 0L) {
          Borders.options(localOptions());
+         ChunkTasks.pauseRules(localPauseRules());
       }
 
       for (ChunkTasks.View v : tasks.views()) {
@@ -118,22 +144,36 @@ public final class TaskClient {
       heard = true;
       remoteAdmin = u.admin();
       remoteAtOnce = u.atOnce();
+      if (u.full()) {
+         dealt.clear();
+      } else {
+         dealt.keySet().removeIf(id -> u.tasks().stream().noneMatch(t -> t.id() == id));
+      }
+
+      int regions = dealt.values().stream().mapToInt(s -> s.regions().size()).sum();
       List<ChunkTasks.View> views = new ArrayList<>();
       for (AtlasNet.TaskInfo t : u.tasks()) {
          Area area = t.area().isEmpty() ? null : Area.read(t.area());
          views.add(new ChunkTasks.View(
-            t.id(), t.dimension(), area, area == null, TaskBook.State.of(t.state()), t.done(), t.total(), 0, t.rate(), t.secondsLeft(), t.flying()
+            t.id(), t.dimension(), area, area == null, TaskBook.State.of(t.state()), t.done(), t.total(), 0, t.rate(), t.secondsLeft(), t.flying(), t.hold()
          ));
-         ChunkSelection had = u.full() ? null : dealt.get(t.id());
+         ChunkSelection had = dealt.get(t.id());
          if (had == null) {
             had = new ChunkSelection();
             dealt.put(t.id(), had);
          }
 
-         add(had, t.dealt());
+         for (long region : t.dealt().regions()) {
+            boolean known = had.regions().contains(region);
+            if (known || regions < MAX_REMOTE_REGIONS) {
+               had.add((int)(region >> 32), (int)region, t.dealt().bits((int)(region >> 32), (int)region));
+               if (!known && had.regions().contains(region)) {
+                  regions++;
+               }
+            }
+         }
       }
 
-      dealt.keySet().removeIf(id -> u.tasks().stream().noneMatch(t -> t.id() == id));
       remote = List.copyOf(views);
       Map<String, BorderBook.Border> borders = new LinkedHashMap<>();
       for (AtlasNet.BorderInfo b : u.borders()) {
@@ -174,7 +214,7 @@ public final class TaskClient {
    }
 
    public static boolean usable() {
-      return local() != null || heard && remoteAdmin && ServerLink.canEdit() && ClientPlayNetworking.canSend(AtlasNet.TaskCommand.TYPE);
+      return local() != null || heard && remoteAdmin && ServerLink.canEdit() && ServerLink.canSend(AtlasNet.TaskCommand.TYPE);
    }
 
    public static String blocked() {
@@ -187,7 +227,7 @@ public final class TaskClient {
          return null;
       }
 
-      boolean served = ServerLink.hasMod() && ClientPlayNetworking.canSend(AtlasNet.TaskCommand.TYPE);
+      boolean served = ServerLink.hasMod() && ServerLink.canSend(AtlasNet.TaskCommand.TYPE);
       return Ui.t(served ? "chunkatlas.tasks.admins" : "chunkatlas.generate.needs_server");
    }
 
@@ -215,6 +255,10 @@ public final class TaskClient {
       return dimension == null ? null : borders().get(dimension);
    }
 
+   static void fail(String key) {
+      problem = Ui.t(key);
+   }
+
    public static String takeProblem() {
       String p = problem;
       problem = null;
@@ -233,32 +277,81 @@ public final class TaskClient {
       }
    }
 
-   private static void send(AtlasNet.TaskCommand c) {
-      if (ClientPlayNetworking.canSend(AtlasNet.TaskCommand.TYPE)) {
-         ClientPlayNetworking.send(c);
+   private static boolean send(AtlasNet.TaskCommand c) {
+      if (ServerLink.canSend(AtlasNet.TaskCommand.TYPE)) {
+         ClientNet.send(c);
+         return true;
       }
+
+      return false;
    }
 
    private static int ask() {
+      return ask(null, null);
+   }
+
+   private static int ask(AddBatch batch, String dimension) {
       return ServerLink.ask(reply -> {
-         if (!reply.ok()) {
+         if (batch != null) {
+            answered(batch, dimension, reply.ok() ? null : reply.key());
+         } else if (!reply.ok()) {
             problem = Ui.t(reply.key());
          }
       });
    }
 
-   public static void add(String dimension, Area area, ChunkTasks.WorldBorderUse border, double borderSize) {
+   private static void answered(AddBatch batch, String dimension, String why) {
+      if (batch.answer(dimension, why)) {
+         report(batch);
+      }
+   }
+
+   private static void report(AddBatch batch) {
+      problem = batch.firstRefusedDimension() == null
+         ? Ui.t("chunkatlas.tasks.started_of", batch.started(), batch.total())
+         : Ui.t("chunkatlas.tasks.started_refused", batch.started(), batch.total(), batch.firstRefusedDimension(), Ui.t(batch.firstReason()));
+   }
+
+   public static void add(String dimension, Area area, ChunkTasks.WorldBorderUse border, double borderSize, boolean load) {
+      add(dimension, area, border, borderSize, load, null);
+   }
+
+   public static void addAll(List<String> dimensions, Area area, ChunkTasks.WorldBorderUse border, double borderSize, boolean load) {
+      AddBatch batch = new AddBatch(dimensions);
+      if (local() == null) {
+         batches.put(batch, System.nanoTime() + ANSWER_WAIT_NANOS);
+      }
+
+      for (String d : dimensions) {
+         add(d, area, border, borderSize, load, batch);
+      }
+   }
+
+   private static void add(String dimension, Area area, ChunkTasks.WorldBorderUse border, double borderSize, boolean load, AddBatch batch) {
       int speed = Settings.generateSpeed();
       boolean finish = Settings.generateFinish();
+      String starter = Minecraft.getInstance().player == null ? "" : Minecraft.getInstance().player.getStringUUID();
       if (local() != null) {
          onServer(t -> {
             String why = t.refusal(dimension, border == ChunkTasks.WorldBorderUse.FIT ? 1 : (int)Math.min(Integer.MAX_VALUE, area.chunkCount()));
-            if (why != null || t.add(dimension, area, border, borderSize, speed, finish) == null) {
-               Minecraft.getInstance().execute(() -> problem = Ui.t(why == null ? "chunkatlas.tasks.failed" : why));
+            if (why == null && t.add(dimension, area, border, borderSize, speed, finish, load, starter) == null) {
+               why = "chunkatlas.tasks.failed";
             }
+
+            String left = why;
+            Minecraft.getInstance().execute(() -> {
+               if (batch != null) {
+                  answered(batch, dimension, left);
+               } else if (left != null) {
+                  problem = Ui.t(left);
+               }
+            });
          });
       } else {
-         send(new AtlasNet.TaskCommand(AtlasNet.TaskCommand.ADD, ask(), dimension, area.write(), border.ordinal(), borderSize, speed, finish, 0, false));
+         int id = ask(batch, dimension);
+         if (!send(new AtlasNet.TaskCommand(AtlasNet.TaskCommand.ADD, id, dimension, area.write(), border.ordinal(), borderSize, speed, finish, 0, false, load))) {
+            ServerLink.answer(id, new AtlasNet.Reply(id, false, "chunkatlas.tasks.failed", 0, 0, 0));
+         }
       }
    }
 

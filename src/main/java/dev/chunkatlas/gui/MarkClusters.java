@@ -3,12 +3,18 @@ package dev.chunkatlas.gui;
 final class MarkClusters {
    private int[] lead = new int[16];
    private int[] count = new int[16];
+   private boolean[] flagged = new boolean[16];
    private int groups;
 
    int group(float[] xs, float[] ys, int n, float radius) {
+      return this.group(xs, ys, n, radius, null);
+   }
+
+   int group(float[] xs, float[] ys, int n, float radius, boolean[] flags) {
       if (this.lead.length < n) {
          this.lead = new int[n];
          this.count = new int[n];
+         this.flagged = new boolean[n];
       }
 
       this.groups = 0;
@@ -29,9 +35,11 @@ final class MarkClusters {
          if (joined < 0) {
             this.lead[this.groups] = i;
             this.count[this.groups] = 1;
+            this.flagged[this.groups] = flags != null && flags[i];
             this.groups++;
          } else {
             this.count[joined]++;
+            this.flagged[joined] |= flags != null && flags[i];
          }
       }
 
@@ -44,5 +52,9 @@ final class MarkClusters {
 
    int count(int c) {
       return this.count[c];
+   }
+
+   boolean flagged(int c) {
+      return this.flagged[c];
    }
 }

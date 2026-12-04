@@ -4,9 +4,8 @@ import java.util.Locale;
 
 public final class Area {
    public static final double MAX_RADIUS = 30_000_000.0;
-
    private static final int ROUND_POINTS = 128;
-
+   private static final int SAMPLES = 64;
    private static final double STAR_INNER = 0.3819660112501051;
 
    public enum Shape {
@@ -55,7 +54,6 @@ public final class Area {
    private final double cz;
    private final double rx;
    private final double rz;
-
    private final double[] corners;
 
    public Area(Area.Shape shape, double cx, double cz, double rx, double rz) {
@@ -107,7 +105,7 @@ public final class Area {
    }
 
    private static double clampRadius(double r) {
-      return Double.isNaN(r) ? 1.0 : Math.max(1.0, Math.min(MAX_RADIUS, r));
+      return Double.isNaN(r) ? 1.0 : Math.max(0.5, Math.min(MAX_RADIUS, r));
    }
 
    public static Area of(Area.Shape shape, double cx, double cz, double r) {
@@ -167,9 +165,25 @@ public final class Area {
    }
 
    public long chunkCount() {
+      return this.chunkCount(TaskBook.MAX_CHUNKS);
+   }
+
+   public long chunkCount(long limit) {
+      if (this.shape == Shape.SQUARE || this.shape == Shape.RECTANGLE) {
+         return span(this.cx, this.rx) * span(this.cz, this.rz);
+      }
+
       int[] b = this.chunkBounds();
+      long rows = (long)b[3] - b[1] + 1L;
+      if (this.shape != Shape.STAR && rows > 4L * SAMPLES) {
+         long least = this.leastCount(b, rows);
+         if (least > limit) {
+            return least;
+         }
+      }
+
       long n = 0L;
-      for (int z = b[1]; z <= b[3]; z++) {
+      for (int z = b[1]; z <= b[3] && n <= limit; z++) {
          int[] run = this.row(z, b[0], b[2]);
          for (int i = 0; i < run.length; i += 2) {
             n += run[i + 1] - run[i] + 1;
@@ -177,6 +191,48 @@ public final class Area {
       }
 
       return n;
+   }
+
+   private long leastCount(int[] b, long rows) {
+      long sum = 0L;
+      long prevRow = 0L;
+      long prevCount = 0L;
+      for (int i = 0; i <= SAMPLES; i++) {
+         long at = i == SAMPLES ? rows - 1L : rows * i / SAMPLES;
+         int[] run = this.row((int)(b[1] + at), b[0], b[2]);
+         long count = run.length == 0 ? 0L : run[1] - run[0] + 1L;
+         if (i > 0) {
+            long gap = at - prevRow;
+            sum += gap * (prevCount - 2L) + (count - prevCount) * (gap - 1L) / 2L;
+         }
+
+         prevRow = at;
+         prevCount = count;
+      }
+
+      return sum;
+   }
+
+   private static long span(double c, double r) {
+      long lo = (long)Math.ceil((c - r - 8.0) / 16.0);
+      long hi = (long)Math.floor((c + r - 8.0) / 16.0);
+      while (lo <= hi && Math.abs(lo * 16.0 + 8.0 - c) > r) {
+         lo++;
+      }
+
+      while (hi >= lo && Math.abs(hi * 16.0 + 8.0 - c) > r) {
+         hi--;
+      }
+
+      while (Math.abs((lo - 1) * 16.0 + 8.0 - c) <= r) {
+         lo--;
+      }
+
+      while (Math.abs((hi + 1) * 16.0 + 8.0 - c) <= r) {
+         hi++;
+      }
+
+      return Math.max(0L, hi - lo + 1L);
    }
 
    public ChunkSelection chunks() {
@@ -198,25 +254,7 @@ public final class Area {
       int mid = (int)Math.floor((this.cx - 8.0) / 16.0);
       mid = Math.max(minX, Math.min(maxX, mid));
       if (this.shape == Shape.STAR) {
-         int[] out = new int[8];
-         int n = 0;
-         int start = Integer.MIN_VALUE;
-         for (int x = minX; x <= maxX + 1; x++) {
-            boolean in = x <= maxX && this.containsChunk(x, chunkZ);
-            if (in && start == Integer.MIN_VALUE) {
-               start = x;
-            } else if (!in && start != Integer.MIN_VALUE) {
-               if (n + 2 > out.length) {
-                  out = java.util.Arrays.copyOf(out, out.length * 2);
-               }
-
-               out[n++] = start;
-               out[n++] = x - 1;
-               start = Integer.MIN_VALUE;
-            }
-         }
-
-         return java.util.Arrays.copyOf(out, n);
+         return this.starRow(chunkZ, minX, maxX);
       }
 
       int seed = Integer.MIN_VALUE;
@@ -225,7 +263,7 @@ public final class Area {
       } else if (mid + 1 <= maxX && this.containsChunk(mid + 1, chunkZ)) {
          seed = mid + 1;
       } else {
-         for (int x = minX; x <= maxX; x++) {
+         for (int x = Math.max(minX, mid - 2); x <= Math.min(maxX, mid + 3); x++) {
             if (this.containsChunk(x, chunkZ)) {
                seed = x;
                break;
@@ -261,6 +299,51 @@ public final class Area {
       }
 
       return new int[]{first, lo};
+   }
+
+   private int[] starRow(int chunkZ, int minX, int maxX) {
+      double z = chunkZ * 16.0 + 8.0;
+      double[] p = this.corners;
+      int n = p.length / 2;
+      double[] xs = new double[n];
+      int m = 0;
+      for (int i = 0, j = n - 1; i < n; j = i++) {
+         if (p[2 * i + 1] > z != p[2 * j + 1] > z) {
+            xs[m++] = (p[2 * j] - p[2 * i]) * (z - p[2 * i + 1]) / (p[2 * j + 1] - p[2 * i + 1]) + p[2 * i];
+         }
+      }
+
+      java.util.Arrays.sort(xs, 0, m);
+      int[] out = new int[m];
+      int k = 0;
+      for (int i = 0; i + 1 < m; i += 2) {
+         int lo = Math.max(minX, (int)Math.ceil((xs[i] - 8.0) / 16.0));
+         int hi = Math.min(maxX, (int)Math.floor((xs[i + 1] - 8.0) / 16.0));
+         while (lo <= hi && !this.containsChunk(lo, chunkZ)) {
+            lo++;
+         }
+
+         while (hi >= lo && !this.containsChunk(hi, chunkZ)) {
+            hi--;
+         }
+
+         while (lo > minX && this.containsChunk(lo - 1, chunkZ)) {
+            lo--;
+         }
+
+         while (hi < maxX && this.containsChunk(hi + 1, chunkZ)) {
+            hi++;
+         }
+
+         if (lo <= hi && k > 0 && lo <= out[k - 1] + 1) {
+            out[k - 1] = Math.max(out[k - 1], hi);
+         } else if (lo <= hi) {
+            out[k++] = lo;
+            out[k++] = hi;
+         }
+      }
+
+      return java.util.Arrays.copyOf(out, k);
    }
 
    private double[] corners() {
@@ -369,7 +452,6 @@ public final class Area {
       double uz = dz / d;
       double step = Math.min(margin, d);
       double[] p = {ex + ux * step, ez + uz * step};
-
       for (int i = 0; i < 64 && (!this.contains(p[0], p[1]) || this.edgeDistance(p[0], p[1]) < margin * 0.5) && step < d; i++) {
          step = Math.min(d, step + Math.max(0.5, margin * 0.5));
          p[0] = ex + ux * step;

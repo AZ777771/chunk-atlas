@@ -22,9 +22,7 @@ import java.util.zip.Deflater;
 
 public final class ChunkCopy {
    static final List<String> ROLES = List.of("region", "entities", "poi");
-
    public static final int MAX_OFFSET = 1_000_000;
-
    public static final int MAX_BLEND = 8;
    private static final int MAX_SECTORS = 255;
 
@@ -61,7 +59,6 @@ public final class ChunkCopy {
       ChunkCopy.Transform transform,
       int blend,
       int dy,
-
       PasteLimit limit
    ) {
       public Request(
@@ -126,14 +123,10 @@ public final class ChunkCopy {
       Map<Path, ChunkCopy.Incoming> incoming,
       Map<Path, long[]> sources,
       ChunkCopy.Transform transform,
-
       int blendRing,
       int blend,
-
       boolean fields,
-
       int dy,
-
       int blendBand
    ) {
       public boolean moved() {
@@ -701,7 +694,6 @@ public final class ChunkCopy {
       "block_pos", "sleeping_pos", "home_pos", "hive_pos", "flower_pos", "exit_portal", "beam_target", "patrol_target", "wander_target", "leash", "bound_pos", "anchor_pos"
    );
    private static final Set<String> XYZ_COMPOUNDS = Set.of("HivePos", "FlowerPos", "ExitPortal", "Leash", "BeamTarget", "PatrolTarget", "WanderTarget");
-
    private static final String[][] INT_SPLIT = new String[][]{
       {"TileX", "TileY", "TileZ"}, {"HomePosX", "HomePosY", "HomePosZ"}, {"TravelPosX", "TravelPosY", "TravelPosZ"}, {"BoundX", "BoundY", "BoundZ"},
       {"AX", "AY", "AZ"}, {"SleepingX", "SleepingY", "SleepingZ"}
@@ -713,7 +705,6 @@ public final class ChunkCopy {
             Map<String, Object> c = Nbt.map(root, "Level") != null ? Nbt.map(root, "Level") : root;
             addInt(c, "xPos", dx);
             addInt(c, "zPos", dz);
-
             if (c.containsKey("structures")) {
                if (keepStructures) {
                   moveStructures(Nbt.map(c, "structures"), "starts", dx, dz);
@@ -799,7 +790,8 @@ public final class ChunkCopy {
          return;
       }
 
-      if (Nbt.map(structures, startsKey) instanceof Map<String, Object> starts) {
+      Map<String, Object> starts = Nbt.map(structures, startsKey);
+      if (starts != null) {
          for (Object start : starts.values()) {
             if (start instanceof Map<?, ?> m) {
                Map<String, Object> st = cast(m);
@@ -810,7 +802,8 @@ public final class ChunkCopy {
          }
       }
 
-      if (Nbt.map(structures, "References") instanceof Map<String, Object> refs) {
+      Map<String, Object> refs = Nbt.map(structures, "References");
+      if (refs != null) {
          for (Map.Entry<String, Object> e : refs.entrySet()) {
             if (e.getValue() instanceof long[] packed) {
                long[] moved = new long[packed.length];

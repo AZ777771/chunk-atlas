@@ -9,10 +9,8 @@ import org.lwjgl.glfw.GLFW;
 public final class Keys {
    public static final int LEFT_SUPER = InputConstants.KEY_LWIN;
    public static final int RIGHT_SUPER = InputConstants.KEY_RWIN;
-
    public static final int PAD_PLUS = InputConstants.KEY_ADD;
    public static final int PAD_MINUS = 333;
-
    private static final String CATEGORY = "key.category.chunkatlas.main";
 
    private Keys() {

@@ -3,6 +3,14 @@ package dev.chunkatlas.minimap.map;
 import dev.chunkatlas.ChunkAtlas;
 import dev.chunkatlas.GameColours;
 import dev.chunkatlas.LiveMap;
+import dev.chunkatlas.MapStyles;
+import dev.chunkatlas.Settings;
+import dev.chunkatlas.StillLight;
+import dev.chunkatlas.engine.Background;
+import dev.chunkatlas.engine.LiveNumbers;
+import dev.chunkatlas.engine.RegionFacts;
+import dev.chunkatlas.engine.SeedMapSettings;
+import dev.chunkatlas.engine.Style;
 import dev.chunkatlas.engine.Tile;
 import dev.chunkatlas.engine.WorldLayout;
 import dev.chunkatlas.engine.WorldMap;
@@ -10,7 +18,9 @@ import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Ids;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,13 +32,10 @@ import net.minecraft.world.level.storage.LevelResource;
 
 public final class FarTiles {
    private static final long KEEP_PIXELS = 1L << 23;
-
    private static final int TAKE = 4;
-
    private static final long INDEX_MS = 30_000L;
 
    private WorldMap map;
-
    private boolean owned;
    private boolean opening;
    private Path world;
@@ -37,14 +44,26 @@ public final class FarTiles {
    private long indexAt;
    private boolean indexing;
    private final LinkedHashMap<Long, Held> held = new LinkedHashMap<>(64, 0.75F, true);
+   private final Map<Long, RegionFacts> facts = new HashMap<>();
+   private long slimeAt;
+   private volatile boolean slime;
+   private volatile boolean slimeReading;
+   private boolean keepFacts;
+   private boolean serverWorld;
    private long pixels;
    private final LongArrayList fresh = new LongArrayList();
    private int generation;
    private List<Long> asked = List.of();
    private int askedLevel = -1;
-
+   private Style style;
+   private int look;
+   private double hour;
+   private final ArrayDeque<Lit> lighting = new ArrayDeque<>();
    private long lastKey = Long.MIN_VALUE;
    private Held last;
+
+   private record Lit(Tile tile, StillLight.Asked asked) {
+   }
 
    private record Held(int level, int size, int[] argb, boolean stale) {
    }
@@ -73,6 +92,7 @@ public final class FarTiles {
    public void frame(Minecraft mc) {
       Path want = null;
       boolean server = false;
+      this.serverWorld = false;
       IntegratedServer sp = mc.getSingleplayerServer();
       if (mc.level != null) {
          if (sp != null) {
@@ -80,6 +100,7 @@ public final class FarTiles {
          } else {
             want = LiveMap.folder();
             server = true;
+            this.serverWorld = true;
          }
       }
 
@@ -106,11 +127,10 @@ public final class FarTiles {
       } else if (this.map == null && !this.opening) {
          this.opening = true;
          Path folder = want;
-         Thread.ofVirtual().start(() -> {
+         Background.start(() -> {
             WorldMap opened = null;
             try {
                opened = WorldMap.open(folder, ChunkAtlas.home(), GameColours.get());
-               opened.style(dev.chunkatlas.Settings.lookBits());
             } catch (RuntimeException ignored) {
             }
 
@@ -138,12 +158,30 @@ public final class FarTiles {
          return;
       }
 
+      Style chosen = MapStyles.flat();
+      int bits = m.style() & ~Settings.LOOK_BITS | Settings.lookBits();
+      double hour = MapCache.hour(mc, bits, false, m.hasSun(dim));
+      if (chosen != this.style || bits != this.look || hour != this.hour) {
+         this.style = chosen;
+         this.look = bits;
+         this.hour = hour;
+         this.dropLighting();
+         this.held.replaceAll((k, h) -> new Held(h.level(), h.size(), h.argb(), true));
+         this.lastKey = Long.MIN_VALUE;
+         this.asked = List.of();
+      }
+
+      m.paint(m.in(chosen, dim), true);
+      if (m.style() != bits) {
+         m.style(bits);
+      }
+
       long now = System.currentTimeMillis();
       if (!this.indexing && (this.index == null || now - this.indexAt > INDEX_MS)) {
          this.indexing = true;
          this.indexAt = now;
          String d = dim;
-         Thread.ofVirtual().start(() -> {
+         Background.start(() -> {
             WorldMap.Index read = null;
             try {
                read = m.index(d);
@@ -167,22 +205,32 @@ public final class FarTiles {
 
       Tile t;
       int taken = 0;
-      while (taken < TAKE && (t = m.poll()) != null) {
-         if (!t.dimension.equals(this.dimension) || t.cave != Integer.MIN_VALUE || t.argb == null) {
-            continue;
+      while (taken < TAKE && this.lighting.size() < TAKE && (t = m.poll()) != null) {
+         if (t.dimension.equals(this.dimension) && t.cave == Integer.MIN_VALUE && t.argb != null && t.style == m.style() && Objects.equals(t.paint, m.painted())) {
+            int[] light = t.live == null ? null : LiveNumbers.still(MapStyles.live(), m.painted(), m.air(dim), m.hasSun(dim), hour, 0.0, 0.0, 0);
+            this.lighting.add(new Lit(t, light == null ? null : StillLight.ask(t.argb, t.live, t.size, light, LiveNumbers.place(t.rx, t.rz))));
+            taken++;
          }
+      }
 
+      Lit l;
+      while ((l = this.lighting.peek()) != null && (l.asked() == null || l.asked().pixels() != null)) {
+         this.lighting.poll();
+         t = l.tile();
          long key = WorldLayout.key(t.rx, t.rz);
          Held old = this.held.get(key);
-
          if (t.stale ? old == null : old == null || old.stale() || t.level <= old.level() || t.level == this.askedLevel) {
             this.pixels += (long)t.size * t.size - (old == null ? 0L : (long)old.size() * old.size());
-            this.held.put(key, new Held(t.level, t.size, t.argb, t.stale));
+            this.held.put(key, new Held(t.level, t.size, l.asked() == null ? t.argb : l.asked().pixels(), t.stale));
+            if (t.facts != null && this.keepFacts) {
+               this.facts.put(key, t.facts);
+            } else {
+               this.facts.remove(key);
+            }
+
             this.fresh.add(key);
             this.lastKey = Long.MIN_VALUE;
          }
-
-         taken++;
       }
 
       if (this.pixels > KEEP_PIXELS) {
@@ -191,6 +239,7 @@ public final class FarTiles {
             Map.Entry<Long, Held> e = it.next();
             this.pixels -= (long)e.getValue().size() * e.getValue().size();
             this.fresh.add(e.getKey());
+            this.facts.remove(e.getKey());
             it.remove();
          }
 
@@ -199,6 +248,11 @@ public final class FarTiles {
    }
 
    public void want(int c0x, int c0z, int c1x, int c1z, int level, double px, double pz) {
+      this.want(c0x, c0z, c1x, c1z, level, px, pz, false);
+   }
+
+   public void want(int c0x, int c0z, int c1x, int c1z, int wanted, double px, double pz, boolean withFacts) {
+      int level = withFacts ? Math.min(wanted, 3) : wanted;
       WorldMap m = this.map;
       WorldMap.Index i = this.index;
       if (m == null || i == null || m.cave() != Integer.MIN_VALUE) {
@@ -214,7 +268,7 @@ public final class FarTiles {
          for (int rx = rx0; rx <= rx1; rx++) {
             long key = WorldLayout.key(rx, rz);
             Held h = this.held.get(key);
-            if (i.regions().containsKey(key) && (h == null || h.level() > level || h.stale())) {
+            if (i.regions().containsKey(key) && (h == null || h.level() > level || h.stale() || withFacts && !this.facts.containsKey(key))) {
                regions.add(key);
             }
          }
@@ -255,16 +309,78 @@ public final class FarTiles {
       return c >>> 24 == 0 ? 0 : c;
    }
 
+   public boolean worldSlime() {
+      long now = System.currentTimeMillis();
+      Path w = this.world;
+      if (now - this.slimeAt > 2000L && !this.slimeReading) {
+         this.slimeAt = now;
+         this.slimeReading = true;
+         Background.start(() -> {
+            try {
+               this.slime = w != null && SeedMapSettings.load(ChunkAtlas.home(), w).slime();
+            } finally {
+               this.slimeReading = false;
+            }
+         });
+      }
+
+      return this.slime;
+   }
+
+   public void worldSlime(boolean on) {
+      Path w = this.world;
+      if (w == null) {
+         return;
+      }
+
+      SeedMapSettings s = SeedMapSettings.load(ChunkAtlas.home(), w);
+      s.slime(on);
+      s.save();
+      this.slime = on;
+      this.slimeAt = System.currentTimeMillis();
+   }
+
+   public boolean onServer() {
+      return this.serverWorld;
+   }
+
+   public void keepFacts(boolean keep) {
+      this.keepFacts = keep;
+      if (!keep && !this.facts.isEmpty()) {
+         this.facts.clear();
+      }
+   }
+
+   public RegionFacts facts(int cx, int cz) {
+      return this.facts.get(WorldLayout.key(cx >> 5, cz >> 5));
+   }
+
+   public Iterable<RegionFacts> allFacts() {
+      return this.facts.values();
+   }
+
    public boolean any() {
       return !this.held.isEmpty();
    }
 
+   private void dropLighting() {
+      for (Lit l : this.lighting) {
+         if (l.asked() != null) {
+            l.asked().drop();
+         }
+      }
+
+      this.lighting.clear();
+   }
+
    private void forget() {
       this.release();
+      this.dropLighting();
       this.map = null;
       this.owned = false;
       this.index = null;
       this.held.clear();
+      this.facts.clear();
       this.pixels = 0L;
       this.fresh.clear();
       this.asked = List.of();

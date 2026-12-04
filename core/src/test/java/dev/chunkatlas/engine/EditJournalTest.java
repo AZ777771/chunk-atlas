@@ -82,14 +82,12 @@ class EditJournalTest {
       j.add(ServerEdit.pasteAtRestart(2, "minecraft:overworld", "op", chunks(1, 1), "clip", 3, 4, false, 2, null));
       j.add(ServerEdit.atRestart(3, ChunkEdits.Kind.DELETE_MOBS, "minecraft:overworld", "op", chunks(2, 2)));
       Map<Long, Integer> made = new HashMap<>();
-
       int done = j.drain(e -> !e.live(), e -> {
          made.merge(e.id(), 1, Integer::sum);
          return e.id() != 2;
       });
       assertEquals(1, done);
       assertEquals(List.of(2L, 3L), this.ids(j));
-
       EditJournal<ServerEdit> again = this.open(EditJournal.file(f));
       assertEquals(List.of(2L, 3L), this.ids(again));
       again.drain(e -> !e.live(), e -> {
@@ -112,10 +110,8 @@ class EditJournalTest {
       j.add(ServerEdit.atRestart(2, ChunkEdits.Kind.DELETE, "minecraft:overworld", "op", chunks(5, 5)));
       store.failing = true;
       assertThrows(IOException.class, () -> j.remove(e -> !e.live()));
-
       assertEquals(List.of(1L, 2L), this.ids(j));
       assertEquals(List.of(1L, 2L), this.ids(this.open(EditJournal.file(f))));
-
       assertThrows(IOException.class, () -> j.add(ServerEdit.atRestart(3, ChunkEdits.Kind.DELETE, "minecraft:overworld", "op", chunks(9, 9))));
       assertEquals(List.of(1L, 2L), this.ids(j));
       store.failing = false;

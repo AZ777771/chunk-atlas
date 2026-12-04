@@ -63,7 +63,7 @@ final class LeaveAndEditScreen extends AtlasScreen {
          Game.leaveLevel(mc.level);
       }
 
-      mc.disconnect(screen, false);
+      Game.disconnect(mc, screen);
       screen.begin();
    }
 
@@ -120,7 +120,7 @@ final class LeaveAndEditScreen extends AtlasScreen {
 
       InGame.tellLater(Component.literal("[Chunk Atlas] ").withStyle(ChatFormatting.AQUA).append(message));
       this.status = Ui.t("chunkatlas.leave.returning");
-      this.mc.createWorldOpenFlows().openWorld(this.levelId, () -> Game.open(this.mc, new TitleScreen()));
+      Game.openWorld(this.mc, this.levelId, () -> Game.open(this.mc, new TitleScreen()));
    }
 
    public boolean shouldCloseOnEsc() {
@@ -139,7 +139,7 @@ final class LeaveAndEditScreen extends AtlasScreen {
          int at = Math.min(this.done, of);
          int w = Math.min(240, this.width - 40);
          int x = (this.width - w) / 2;
-         g.fill(x, y + 16, x + w, y + 18, 0xFF262A30);
+         g.fill(x, y + 16, x + w, y + 18, Glass.SPLIT);
          g.fill(x, y + 16, x + (int)((long)w * at / of), y + 18, Ui.LIGHT_BLUE);
          g.centered(this.font, Ui.t("chunkatlas.leave.files", Ui.count(at), Ui.count(of)), this.width / 2, y + 24, Ui.GREY);
       }

@@ -125,7 +125,7 @@ final class CopyChunks {
 
       @Override
       protected void init() {
-         this.search = new EditBox(this.font, this.listX(), this.cardY() + 14 + 22, this.listW(), 16, Component.translatable("chunkatlas.copy.source.search"));
+         this.search = new TextBox(this.font, this.listX(), this.cardY() + 14 + 22, this.listW(), 16, Component.translatable("chunkatlas.copy.source.search"));
          this.search.setMaxLength(64);
          this.search.setHint(Component.translatable("chunkatlas.copy.source.search").withStyle(ChatFormatting.DARK_GRAY));
          this.search.setValue(this.typed);
@@ -189,7 +189,7 @@ final class CopyChunks {
             Game.open(this.mc, this.target.map());
             this.target.map().startPaste(c, chunks, null);
          } else if (this.world != null) {
-            this.openFolder(this.mc.getLevelSource().getLevelPath(this.world.getLevelId()));
+            this.openFolder(Game.levelFolder(this.mc, this.world.getLevelId()));
          }
       }
 
@@ -216,7 +216,7 @@ final class CopyChunks {
 
       @Override
       public boolean isPauseScreen() {
-         return true;
+         return Ui.pausesWithMap();
       }
 
       @Override
@@ -283,14 +283,13 @@ final class CopyChunks {
       @Override
       protected void draw(Gfx g, int mouseX, int mouseY, float partial) {
          this.target.map().drawUnder(g, partial);
-         g.fill(0, 0, this.width, this.height, 0x66000000);
+         UiPieces.BACKDROP.draw(g, 0, 0, this.width, this.height);
          this.hits.clear();
          int cardW = this.cardW();
          int h = this.cardH();
          int cardX = (this.width - cardW) / 2;
          int y = this.cardY();
-         Glass.panel(g, cardX, y, cardW, h);
-         g.fill(cardX, y, cardX + cardW, y + h, 0x66000000);
+         Glass.card(g, cardX, y, cardW, h);
          y += 14;
          g.centered(this.font, Component.literal(Ui.t("chunkatlas.copy.source.title")).withStyle(ChatFormatting.BOLD), this.width / 2, y, Ui.WHITE);
          y += 22;
@@ -316,7 +315,7 @@ final class CopyChunks {
          List<LevelSummary> worlds = this.shownWorlds();
          int max = Math.max(0, this.rowsH(clips, worlds) - lh);
          this.scroll = Math.min(this.scroll, max);
-         g.fill(lx, ly, lx + lw, ly + lh, 0x40000000);
+         g.fill(lx, ly, lx + lw, ly + lh, Glass.WASH);
          g.scissor(lx, ly, lx + lw, ly + lh);
          int ry = ly - this.scroll;
          boolean overList = Glass.over(mouseX, mouseY, lx, ly, lw, lh);
@@ -356,12 +355,11 @@ final class CopyChunks {
          }
 
          g.unscissor();
-
          this.hits.removeIf(hit -> hit.y0() < ly || hit.y1() > ly + lh);
          if (max > 0) {
             int barH = Math.max(8, lh * lh / (lh + max));
             int barY = ly + (lh - barH) * this.scroll / max;
-            g.fill(lx + lw - 2, barY, lx + lw, barY + barH, 0x80FFFFFF);
+            Glass.scrollMark(g, lx + lw - 2, ly, lh, barY, barH);
          }
 
          int by = top + this.bodyH() + 10;
@@ -371,8 +369,8 @@ final class CopyChunks {
          int yw = Math.max(BUTTON_W, this.font.width(yes) + 24);
          int nw = Math.max(80, this.font.width(no) + 24);
          boolean can = this.clip != null || this.world != null;
-         Glass.button(g, this.font, this.hits, right - yw, by, yw, 20, yes, Glass.ACCENT, mouseX, mouseY, can ? this::place : null);
-         Glass.button(g, this.font, this.hits, right - yw - 8 - nw, by, nw, 20, no, Ui.WHITE, mouseX, mouseY, this::onClose);
+         Glass.button(g, this.font, this.hits, right - yw, by, yw, Glass.BUTTON_H, yes, ButtonKind.MAIN, mouseX, mouseY, can ? this::place : null);
+         Glass.button(g, this.font, this.hits, right - yw - 8 - nw, by, nw, Glass.BUTTON_H, no, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
          super.draw(g, mouseX, mouseY, partial);
       }
 

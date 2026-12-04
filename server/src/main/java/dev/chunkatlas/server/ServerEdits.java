@@ -12,6 +12,7 @@ import dev.chunkatlas.engine.WorldLayout;
 import dev.chunkatlas.engine.WorldLock;
 import dev.chunkatlas.net.AtlasNet;
 import dev.chunkatlas.port.Perms;
+import dev.chunkatlas.port.ServerNet;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -28,7 +29,6 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -46,7 +46,6 @@ public final class ServerEdits implements ModInitializer {
    });
    static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Chunk Atlas");
    private static Path world;
-
    private static volatile EditJournal<ServerEdit> journal = new EditJournal<>(new EditJournal.Store() {
       @Override
       public byte[] load() {
@@ -73,14 +72,15 @@ public final class ServerEdits implements ModInitializer {
       ServerLifecycleEvents.SERVER_STOPPED.register(ServerEdits::stopped);
       ServerTickEvents.END_SERVER_TICK.register(Transfers::tick);
       ServerTickEvents.END_SERVER_TICK.register(LiveQueue::tick);
-      ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> sender.sendPacket(hello(handler.getPlayer())));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.EditRequest.TYPE, (req, ctx) -> request(ctx.server(), ctx.player(), req));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.CancelRequest.TYPE, (req, ctx) -> cancel(ctx.player(), req));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.CopyRequest.TYPE, (req, ctx) -> Transfers.copy(ctx.server(), ctx.player(), req));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.PasteStart.TYPE, (req, ctx) -> Transfers.pasteStart(ctx.server(), ctx.player(), req));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.UpPiece.TYPE, (req, ctx) -> Transfers.piece(ctx.server(), ctx.player(), req));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.LoadsRequest.TYPE, (req, ctx) -> Loads.request(ctx.server(), ctx.player(), req));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.ForceRequest.TYPE, (req, ctx) -> Loads.force(ctx.server(), ctx.player(), req));
+      ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> ServerNet.send(handler.getPlayer(), hello(handler.getPlayer())));
+      ServerNet.receive(AtlasNet.EditRequest.TYPE, (server, player, req) -> request(server, player, req));
+      ServerNet.receive(AtlasNet.CancelRequest.TYPE, (server, player, req) -> cancel(player, req));
+      ServerNet.receive(AtlasNet.CopyRequest.TYPE, (server, player, req) -> Transfers.copy(server, player, req));
+      ServerNet.receive(AtlasNet.PasteStart.TYPE, (server, player, req) -> Transfers.pasteStart(server, player, req));
+      ServerNet.receive(AtlasNet.UpPiece.TYPE, (server, player, req) -> Transfers.piece(server, player, req));
+      ServerNet.receive(AtlasNet.LoadsRequest.TYPE, (server, player, req) -> Loads.request(server, player, req));
+      ServerNet.receive(AtlasNet.ForceRequest.TYPE, (server, player, req) -> Loads.force(server, player, req));
+      Peers.register();
       Generations.register();
       Tasks.register();
       CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
@@ -117,8 +117,8 @@ public final class ServerEdits implements ModInitializer {
 
    private static void helloAll(MinecraftServer server) {
       for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-         if (ServerPlayNetworking.canSend(p, AtlasNet.Hello.TYPE)) {
-            ServerPlayNetworking.send(p, hello(p));
+         if (ServerNet.canSend(p, AtlasNet.Hello.TYPE)) {
+            ServerNet.send(p, hello(p));
          }
       }
    }
@@ -313,8 +313,8 @@ public final class ServerEdits implements ModInitializer {
    }
 
    static void reply(ServerPlayer player, int id, boolean ok, String key, int chunks, int later) {
-      if (ServerPlayNetworking.canSend(player, AtlasNet.Reply.TYPE)) {
-         ServerPlayNetworking.send(player, new AtlasNet.Reply(id, ok, key, chunks, waitingCount(), later));
+      if (Peers.canSend(player, AtlasNet.Reply.TYPE)) {
+         ServerNet.send(player, new AtlasNet.Reply(id, ok, key, chunks, waitingCount(), later));
       }
    }
 

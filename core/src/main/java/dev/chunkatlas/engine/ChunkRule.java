@@ -11,6 +11,48 @@ public interface ChunkRule {
       return true;
    }
 
+   default boolean known(int chunkX, int chunkZ, RegionFacts facts, int index) {
+      return true;
+   }
+
+   static ChunkRule unlessUnknown(ChunkRule unknown, ChunkRule rule) {
+      return new ChunkRule() {
+         @Override
+         public boolean matches(int x, int z, RegionFacts facts, int i) {
+            return rule.matches(x, z, facts, i);
+         }
+
+         @Override
+         public boolean known(int x, int z, RegionFacts facts, int i) {
+            return !unknown.matches(x, z, facts, i);
+         }
+
+         @Override
+         public boolean needsFacts() {
+            return rule.needsFacts();
+         }
+      };
+   }
+
+   static ChunkRule unknown() {
+      return new ChunkRule() {
+         @Override
+         public boolean matches(int x, int z, RegionFacts facts, int i) {
+            return false;
+         }
+
+         @Override
+         public boolean known(int x, int z, RegionFacts facts, int i) {
+            return false;
+         }
+
+         @Override
+         public boolean needsFacts() {
+            return false;
+         }
+      };
+   }
+
    default boolean includesUnreadable() {
       return false;
    }

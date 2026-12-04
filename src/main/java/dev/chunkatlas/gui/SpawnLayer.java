@@ -23,12 +23,10 @@ final class SpawnLayer {
    private static final long BUDGET_NS = 2_000_000L;
    private static final long NEAR_MS = 2000L;
    private static final long FAR_MS = 8000L;
-
    private static final long PAINT_MS = 300L;
    private final Minecraft mc = Minecraft.getInstance();
    private final MapScreen map;
    private final SpawnLight light = new SpawnLight();
-
    private final Long2ObjectOpenHashMap<byte[]> chunks = new Long2ObjectOpenHashMap<>();
    private final Long2LongOpenHashMap readAt = new Long2LongOpenHashMap();
    private final LongOpenHashSet dirty = new LongOpenHashSet();
@@ -73,9 +71,7 @@ final class SpawnLayer {
       }
 
       for (Map.Entry<Long, Tex> e : this.pictures.entrySet()) {
-         int x = ((int)(e.getKey() >> 32) - baseRx) * 512;
-         int z = ((int)e.getKey().longValue() - baseRz) * 512;
-         g.blit(e.getValue(), x, z, 0.0F, 0.0F, 512, 512, 512, 512, 512, 512);
+         this.map.blitRegion(g, e.getValue(), 512, (int)(e.getKey() >> 32), (int)e.getKey().longValue(), baseRx, baseRz);
       }
    }
 
@@ -85,7 +81,6 @@ final class SpawnLayer {
       int pcx = viewer.getBlockX() >> 4;
       int pcz = viewer.getBlockZ() >> 4;
       int radius = this.mc.options.getEffectiveRenderDistance() + 1;
-
       List<Long> gone = new ArrayList<>();
       for (long key : this.chunks.keySet()) {
          int cx = (int)(key >> 32);
@@ -118,7 +113,6 @@ final class SpawnLayer {
                   int cz = pcz + dz;
                   long key = key(cx, cz);
                   boolean known = this.chunks.containsKey(key);
-
                   if (pass == 0 ? known : !known || now - this.readAt.get(key) < (ring <= 2 ? NEAR_MS : FAR_MS)) {
                      continue;
                   }
@@ -169,7 +163,6 @@ final class SpawnLayer {
                   int tint = SpawnLight.tint(col[i]);
                   if (tint != 0) {
                      any = true;
-
                      abgr[(cz * 16 + (i >> 4)) * 512 + cx * 16 + (i & 15)] = tint & 0xFF00FF00 | (tint >> 16 & 0xFF) | (tint & 0xFF) << 16;
                   }
                }

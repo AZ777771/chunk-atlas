@@ -1,10 +1,16 @@
 package dev.chunkatlas.minimap.hud;
 
+import dev.chunkatlas.Explored;
 import dev.chunkatlas.Perf;
 import dev.chunkatlas.SpawnLight;
+import dev.chunkatlas.engine.ChunkHeat;
+import dev.chunkatlas.engine.ExploredChunks;
+import dev.chunkatlas.engine.RegionFacts;
+import dev.chunkatlas.engine.Unexplored;
 import dev.chunkatlas.minimap.Colours;
 import dev.chunkatlas.minimap.map.FarTiles;
 import dev.chunkatlas.minimap.map.MapCache;
+import dev.chunkatlas.minimap.map.MapWater;
 import dev.chunkatlas.minimap.map.SeedTiles;
 import dev.chunkatlas.minimap.map.Tile;
 import dev.chunkatlas.port.Gfx;
@@ -17,7 +23,6 @@ final class Terrain {
    private static final long EMPTY = Long.MIN_VALUE;
 
    private Tex tex;
-
    private int side;
    private int shift = -1;
    private int cellBits;
@@ -26,7 +31,6 @@ final class Terrain {
    private int mapGeneration = -1;
    private int seedGeneration = -1;
    private int farGeneration = -1;
-
    private int a0x = 1;
    private int a0z = 1;
    private int a1x;
@@ -34,6 +38,12 @@ final class Terrain {
    private final IntArrayList dirty = new IntArrayList();
    private int drawnTexels;
    private float[] quads = new float[64 * 16];
+   private final MapWater water = new MapWater();
+   private boolean moving;
+   private int firstRx;
+   private int firstRz;
+
+   private static final int KEPT_ALPHA = 0xFF;
 
    static final class Look {
       MapCache cache;
@@ -45,10 +55,18 @@ final class Terrain {
       boolean slimesShown;
       boolean light;
       boolean grid;
+      int lightTint = SpawnLight.ALWAYS_TINT;
+      int gridTint = 0x60000000;
+      int gridWidth = 1;
       int blank;
-
+      ExploredChunks explored;
+      int unexplored;
+      dev.chunkatlas.engine.KeptStore kept;
+      ChunkHeat.Kind heat;
+      double[] heatRange;
+      long heatNow;
+      int match;
       double blocksPerTexel;
-
       int line;
    }
 
@@ -88,8 +106,8 @@ final class Terrain {
          this.shift = -1;
       }
 
-      look.line = look.grid ? Math.max(1, (int)Math.ceil(Math.max(look.blocksPerTexel, 1.0 / 16.0) * (1 << s) / 16.0 - 1.0E-6)) : 0;
-      options = options * 31 + look.line;
+      look.line = look.grid ? Math.max(1, (int)Math.ceil(look.gridWidth * Math.max(look.blocksPerTexel, 1.0 / 16.0) * (1 << s) / 16.0 - 1.0E-6)) : 0;
+      options = (((options * 31 + look.line) * 31 + look.lightTint) * 31 + look.gridTint) * 31 + (look.explored == null ? 0 : look.unexplored) * 7919 + Explored.generation() + (look.kept == null ? 0 : (int)look.kept.generation() * 31 + 1) + look.match * 104729;
       int mapGen = look.cache.generation();
       int seedGen = look.seed.generation();
       int farGen = look.far.generation();
@@ -105,6 +123,8 @@ final class Terrain {
             this.keys = new long[cells];
          }
 
+         this.water.allChanged();
+
          java.util.Arrays.fill(this.keys, EMPTY);
          this.a0x = 1;
          this.a1x = 0;
@@ -118,7 +138,6 @@ final class Terrain {
       int c1z = (int)Math.floor(pz + reach) >> 4;
       this.dirty.clear();
       this.drawnTexels = 0;
-
       for (int cz = c0z; cz <= c1z; cz++) {
          boolean rowSeen = cz >= this.a0z && cz <= this.a1z;
          for (int cx = c0x; cx <= c1x; cx++) {
@@ -139,6 +158,14 @@ final class Terrain {
          this.touch(look, (int)(key >> 32), (int)key, c0x, c0z, c1x, c1z);
       }
 
+      LongArrayList explored = Explored.takeFresh();
+      if (look.explored != null && look.unexplored != 0) {
+         for (int i = 0; i < explored.size(); i++) {
+            long key = explored.getLong(i);
+            this.touch(look, (int)(key >> 32), (int)key, c0x, c0z, c1x, c1z);
+         }
+      }
+
       this.regions(look, look.far.takeFresh(), c0x, c0z, c1x, c1z);
       this.regions(look, look.seed.takeFresh(), c0x, c0z, c1x, c1z);
       if (look.seeded) {
@@ -154,7 +181,37 @@ final class Terrain {
       this.a1x = c1x;
       this.a1z = c1z;
       int uploaded = this.upload();
+      this.moving = look.cache.moves() && density >= 1.0 && 2.0 * reach <= MapWater.MOST && this.water.update((cx, cz) -> this.water(look, cx, cz), c0x, c0z, c1x, c1z)
+         && this.water.step(look.cache);
+      this.firstRx = c0x >> 5;
+      this.firstRz = c0z >> 5;
+      if (!look.cache.moves()) {
+         this.water.close();
+      }
+
       Perf.terrain(this.drawnTexels, uploaded, this.dirty.size());
+   }
+
+   private int[] water(Look look, int cx, int cz) {
+      Tile tile = look.cache.tile(cx, cz);
+      int[] water = tile == null ? null : tile.water();
+      if (water == null || look.heat != null && look.far.facts(cx, cz) != null || look.slimesShown && look.slimes.slime(cx, cz)
+         || look.explored != null && look.unexplored != Unexplored.SHOWN && !look.explored.has(cx, cz)) {
+         return null;
+      }
+
+      if (look.line > 0 || look.light) {
+         int lines = (look.line << 4) + (1 << this.shift) - 1 >> this.shift;
+         water = water.clone();
+         for (int i = 0; i < 256; i++) {
+            if ((i & 15) < lines || i >> 4 < lines || look.light && SpawnLight.tint(tile.spawn(i), look.lightTint) != 0) {
+               water[i] = 0;
+               water[256 + i] = 0;
+            }
+         }
+      }
+
+      return water;
    }
 
    private int cell(int cx, int cz) {
@@ -166,6 +223,7 @@ final class Terrain {
       if (cx >= c0x && cx <= c1x && cz >= c0z && cz <= c1z) {
          this.draw(look, cx, cz);
       } else {
+         this.water.changed(cx, cz);
          int c = this.cell(cx, cz);
          if (this.keys[c] == Tile.key(cx, cz)) {
             this.keys[c] = EMPTY;
@@ -184,7 +242,7 @@ final class Terrain {
          int z1 = Math.min(c1z, (rz << 5) + 31);
          for (int cz = z0; cz <= z1; cz++) {
             for (int cx = x0; cx <= x1; cx++) {
-               if (look.cache.tile(cx, cz) == null) {
+               if (look.cache.tile(cx, cz) == null || look.heat != null) {
                   this.draw(look, cx, cz);
                }
             }
@@ -207,6 +265,7 @@ final class Terrain {
       int c = this.cell(cx, cz);
       this.keys[c] = Tile.key(cx, cz);
       this.dirty.add(c);
+      this.water.changed(cx, cz);
       Tile tile = look.cache.tile(cx, cz);
       int mask = (1 << this.cellBits) - 1;
       int s = this.shift;
@@ -214,32 +273,54 @@ final class Terrain {
       int u0 = (cx & mask) << s;
       int v0 = (cz & mask) << s;
       boolean slime = tile != null && look.slimesShown && look.slimes.slime(cx, cz);
+      boolean explored = look.explored == null || look.explored.has(cx, cz);
+      int mode = look.explored == null ? Unexplored.SHOWN : look.unexplored;
       int line = look.line;
       int bx0 = cx << 4;
       int bz0 = cz << 4;
       Tex image = this.tex;
+      RegionFacts facts = look.heat == null ? null : look.far.facts(cx, cz);
+      int heat = facts == null ? 0 : ChunkHeat.heat(look.heat, facts, (cz & 31) << 5 | cx & 31, look.heatNow, look.heatRange);
+      int[] keptPixels = tile == null && look.kept != null ? look.kept.get(cx, cz) : null;
       for (int v = 0; v < n; v++) {
          int lz = s >= 4 ? v >> s - 4 : (v << 4 - s) + (1 << 4 - s >> 1);
          for (int u = 0; u < n; u++) {
             int lx = s >= 4 ? u >> s - 4 : (u << 4 - s) + (1 << 4 - s >> 1);
             int i = lz << 4 | lx;
             int colour;
+            boolean saved = tile != null;
             if (tile != null) {
                colour = tile.pixels[i];
             } else {
                colour = look.useFar ? look.far.colour(bx0 + lx, bz0 + lz) : 0;
-               if (colour == 0 && look.seeded) {
-                  colour = look.seed.colour(bx0 + lx, bz0 + lz);
+               saved = colour != 0;
+               if (colour == 0 && keptPixels != null) {
+                  int under = look.seeded ? look.seed.colour(bx0 + lx, bz0 + lz) : 0;
+                  colour = Colours.blend(under != 0 ? under : look.blank, KEPT_ALPHA << 24 | keptPixels[i] & 0xFFFFFF);
+                  saved = true;
                }
+            }
+
+            boolean hidden = Unexplored.hidden(mode, false, saved, explored);
+            if (hidden) {
+               colour = 0;
+            }
+
+            if (colour == 0 && look.seeded && (tile == null || hidden)) {
+               colour = look.seed.colour(bx0 + lx, bz0 + lz);
             }
 
             if (colour == 0) {
                colour = look.blank;
             }
 
-            if (tile != null) {
+            if (heat != 0 && !hidden) {
+               colour = Colours.blend(colour, heat);
+            }
+
+            if (tile != null && !hidden) {
                if (look.light) {
-                  int tint = SpawnLight.tint(tile.spawn(i));
+                  int tint = SpawnLight.tint(tile.spawn(i), look.lightTint);
                   if (tint != 0) {
                      colour = Colours.blend(colour, tint);
                   }
@@ -250,8 +331,12 @@ final class Terrain {
                }
             }
 
+            if (Unexplored.dimmed(mode, false, saved, explored)) {
+               colour = Colours.blend(colour, ExploredChunks.VEIL_ALPHA << 24 | look.blank & 0xFFFFFF);
+            }
+
             if (u < line || v < line) {
-               colour = Colours.blend(colour, 0x60000000);
+               colour = Colours.blend(colour, look.gridTint);
             }
 
             image.set(u0 + u, v0 + v, colour);
@@ -297,7 +382,7 @@ final class Terrain {
       return sent;
    }
 
-   void draw(Gfx g, float[] strips, int rows, float centreX, float centreY, double px, double pz, double rx, double rz, double fx, double fz, double scale, int argb) {
+   void draw(Gfx g, float[] strips, int rows, float centreX, float centreY, double px, double pz, double rx, double rz, double fx, double fz, double scale, int argb, boolean smooth) {
       if (this.tex == null || rows == 0) {
          return;
       }
@@ -309,6 +394,20 @@ final class Terrain {
       double r = (1 << this.shift) / 16.0;
       double baseU = Math.floor(px * r / this.side) * this.side;
       double baseV = Math.floor(pz * r / this.side) * this.side;
+      this.corners(strips, rows, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV, this.side);
+      g.quads(this.tex, this.quads, rows, argb, smooth);
+      if (this.moving && overlays(argb)) {
+         this.corners(strips, rows, centreX, centreY, px, pz, rx, rz, fx, fz, scale, 1.0, this.firstRx * 512.0, this.firstRz * 512.0, 512);
+         this.water.draw(g, this.quads, rows, this.firstRx, this.firstRz, argb >>> 24);
+      }
+   }
+
+   static boolean overlays(int argb) {
+      return argb >>> 24 == 255;
+   }
+
+   private void corners(float[] strips, int rows, float centreX, float centreY, double px, double pz, double rx, double rz, double fx, double fz, double scale, double r,
+      double baseU, double baseV, int side) {
       float[] q = this.quads;
       int k = 0;
       for (int row = 0; row < rows; row++) {
@@ -316,29 +415,29 @@ final class Terrain {
          float x1 = strips[row * 4 + 1];
          float y0 = strips[row * 4 + 2];
          float y1 = strips[row * 4 + 3];
-         k = this.corner(q, k, x0, y0, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV);
-         k = this.corner(q, k, x0, y1, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV);
-         k = this.corner(q, k, x1, y1, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV);
-         k = this.corner(q, k, x1, y0, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV);
+         k = this.corner(q, k, x0, y0, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV, side);
+         k = this.corner(q, k, x0, y1, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV, side);
+         k = this.corner(q, k, x1, y1, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV, side);
+         k = this.corner(q, k, x1, y0, centreX, centreY, px, pz, rx, rz, fx, fz, scale, r, baseU, baseV, side);
       }
 
-      g.quads(this.tex, q, rows, argb);
    }
 
    private int corner(float[] q, int k, float sx, float sy, float centreX, float centreY, double px, double pz, double rx, double rz, double fx, double fz,
-      double scale, double r, double baseU, double baseV) {
+      double scale, double r, double baseU, double baseV, int side) {
       double ox = sx - centreX;
       double oy = sy - centreY;
       double wx = px + (rx * ox - fx * oy) / scale;
       double wz = pz + (rz * ox - fz * oy) / scale;
       q[k] = sx;
       q[k + 1] = sy;
-      q[k + 2] = (float)((wx * r - baseU) / this.side);
-      q[k + 3] = (float)((wz * r - baseV) / this.side);
+      q[k + 2] = (float)((wx * r - baseU) / side);
+      q[k + 3] = (float)((wz * r - baseV) / side);
       return k + 4;
    }
 
    void close() {
+      this.water.close();
       if (this.tex != null) {
          this.tex.close();
          this.tex = null;

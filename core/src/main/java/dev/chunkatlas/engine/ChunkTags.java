@@ -90,40 +90,35 @@ public final class ChunkTags {
    }
 
    public static int count(Object v) {
-      return switch (v) {
-         case List<?> l -> l.size();
-         case Map<?, ?> m -> m.size();
-         case byte[] a -> a.length;
-         case int[] a -> a.length;
-         case long[] a -> a.length;
-         case Nbt.Count c -> c.size();
-         case null, default -> -1;
-      };
+      if (v instanceof List<?> l) return l.size();
+      if (v instanceof Map<?, ?> m) return m.size();
+      if (v instanceof byte[] a) return a.length;
+      if (v instanceof int[] a) return a.length;
+      if (v instanceof long[] a) return a.length;
+      if (v instanceof Nbt.Count c) return c.size();
+      return -1;
    }
 
    public static String kind(Object v) {
-      return switch (v) {
-         case Byte b -> "Byte";
-         case Short s -> "Short";
-         case Integer i -> "Int";
-         case Long l -> "Long";
-         case Float f -> "Float";
-         case Double d -> "Double";
-         case String s -> "String";
-         case byte[] a -> "Byte array";
-         case int[] a -> "Int array";
-         case long[] a -> "Long array";
-         case List<?> l -> "List";
-         case Map<?, ?> m -> "Compound";
-         case null, default -> "?";
-      };
+      if (v instanceof Byte) return "Byte";
+      if (v instanceof Short) return "Short";
+      if (v instanceof Integer) return "Int";
+      if (v instanceof Long) return "Long";
+      if (v instanceof Float) return "Float";
+      if (v instanceof Double) return "Double";
+      if (v instanceof String) return "String";
+      if (v instanceof byte[]) return "Byte Array";
+      if (v instanceof int[]) return "Int Array";
+      if (v instanceof long[]) return "Long Array";
+      if (v instanceof List) return "List";
+      if (v instanceof Map) return "Compound";
+      return "?";
    }
 
    public static final class Facts {
       public final byte[] has = new byte[1024];
       public final double[] value = new double[1024];
       public final int[] count = new int[1024];
-
       public int present;
       public int found;
       public boolean numeric;
@@ -209,7 +204,6 @@ public final class ChunkTags {
          RegionFile.Header h = region.header();
          int taken = 0;
          int last = -1;
-
          for (int step = 0; step < 1024 && taken < picks; step += Math.max(1, 1024 / Math.max(1, picks))) {
             int i = -1;
             for (int k = Math.max(step, last + 1); k < 1024; k++) {

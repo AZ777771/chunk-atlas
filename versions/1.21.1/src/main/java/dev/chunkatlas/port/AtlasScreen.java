@@ -1,5 +1,6 @@
 package dev.chunkatlas.port;
 
+import dev.chunkatlas.engine.GuiDepth;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -7,6 +8,7 @@ import net.minecraft.network.chat.Component;
 
 public abstract class AtlasScreen extends Screen {
    private static final long DOUBLE_MS = 250L;
+   public static int[] tourMouse;
    private int mods;
    private boolean rendering;
    private long lastClick;
@@ -22,7 +24,15 @@ public abstract class AtlasScreen extends Screen {
 
    @Override
    public final void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+      if (tourMouse != null) {
+         mouseX = tourMouse[0];
+         mouseY = tourMouse[1];
+      }
+
       Gfx gfx = Gfx.of(g);
+      g.pose().pushPose();
+      g.pose().scale(1.0F, 1.0F, GuiDepth.SCREEN_SCALE);
+      gfx.base();
       this.drawBackground(gfx, mouseX, mouseY, partial);
       gfx.layer();
       this.rendering = true;
@@ -33,6 +43,8 @@ public abstract class AtlasScreen extends Screen {
       }
 
       gfx.finish();
+      gfx.unbase();
+      g.pose().popPose();
    }
 
    protected void draw(Gfx g, int mouseX, int mouseY, float partial) {

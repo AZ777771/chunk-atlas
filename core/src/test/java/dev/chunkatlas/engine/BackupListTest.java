@@ -58,7 +58,6 @@ class BackupListTest {
       assertTrue(ChunkEdits.deleteBackup(this.home, KEY, "20260101-100000-aaaa"));
       assertFalse(Files.exists(a));
       assertTrue(Files.exists(b));
-
       assertFalse(ChunkEdits.deleteBackup(this.home, KEY, "../../keep.txt"));
       assertFalse(ChunkEdits.deleteBackup(this.home, "..", "20260102-100000-bbbb"));
       assertTrue(Files.exists(outside));

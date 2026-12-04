@@ -2,9 +2,12 @@ package dev.chunkatlas.port;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.chunkatlas.engine.Look;
+import dev.chunkatlas.engine.TopView;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
@@ -41,11 +44,42 @@ public final class BlockLooks {
    public record Tint(int kind, int constant) {
    }
 
+   public record Model(List<TopView.Quad> quads, String particle, boolean translucent) {
+   }
+
    public record Picture(int width, int height, int[] argb) {
    }
 
    public static Object models(Minecraft mc) {
-      return mc.getModelManager().getBlockModelShaper();
+      return mc.getModelManager().getMissingModel();
+   }
+
+   public static Model model(Minecraft mc, BlockState state) {
+      BakedModel model = mc.getModelManager().getBlockModelShaper().getBlockModel(state);
+      RandomSource random = RandomSource.create(42L);
+      List<TopView.Quad> out = new ArrayList<>();
+      for (int side = -1; side < 6; side++) {
+         random.setSeed(42L);
+         for (BakedQuad q : model.getQuads(state, side < 0 ? null : Direction.from3DDataValue(side), random)) {
+            TextureAtlasSprite sprite = q.getSprite();
+            int[] data = q.getVertices();
+            float[] pos = new float[12];
+            float[] uv = new float[8];
+            for (int i = 0; i < 4; i++) {
+               pos[i * 3] = Float.intBitsToFloat(data[i * 8]);
+               pos[i * 3 + 1] = Float.intBitsToFloat(data[i * 8 + 1]);
+               pos[i * 3 + 2] = Float.intBitsToFloat(data[i * 8 + 2]);
+               uv[i * 2] = (Float.intBitsToFloat(data[i * 8 + 4]) - sprite.getU0()) / (sprite.getU1() - sprite.getU0());
+               uv[i * 2 + 1] = (Float.intBitsToFloat(data[i * 8 + 5]) - sprite.getV0()) / (sprite.getV1() - sprite.getV0());
+            }
+
+            out.add(new TopView.Quad(sprite.contents().name().toString(), pos, uv, q.isTinted() ? q.getTintIndex() : -1));
+         }
+      }
+
+      TextureAtlasSprite particle = model.getParticleIcon();
+      boolean translucent = ItemBlockRenderTypes.getChunkRenderType(state) == RenderType.translucent();
+      return new Model(out, particle == null ? null : particle.contents().name().toString(), translucent);
    }
 
    public static Top top(Minecraft mc, BlockState state) {
@@ -72,7 +106,7 @@ public final class BlockLooks {
       return new Top(sprite == null ? null : sprite.contents().name().toString(), tintIndex, translucent);
    }
 
-   public static Tint tint(Minecraft mc, BlockState state, int tintIndex) {
+   public static Tint tint(Minecraft mc, BlockState state, int tintIndex, Supplier<Biome> plains) {
       Probe probe = new Probe();
       int constant = mc.getBlockColors().getColor(state, probe, BlockPos.ZERO, tintIndex);
       ColorResolver asked = probe.asked;
@@ -84,7 +118,12 @@ public final class BlockLooks {
          return new Tint(Look.TINT_WATER, -1);
       }
 
-      return asked == null && constant == -1 ? null : new Tint(Look.TINT_NONE, asked == null ? constant : -1);
+      if (asked != null) {
+         Biome biome = plains.get();
+         return biome == null ? null : new Tint(Look.TINT_NONE, asked.getColor(biome, 0.0, 0.0) & 0xFFFFFF);
+      }
+
+      return constant == -1 ? null : new Tint(Look.TINT_NONE, constant);
    }
 
    public static Picture picture(Minecraft mc, String texture) {

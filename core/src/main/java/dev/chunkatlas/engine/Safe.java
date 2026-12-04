@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public final class Safe {
    public static final int DATALESS = 1073741824;
-
    private static final Safe.Flags PLATFORM = null;
    private static volatile Safe.Flags flags = PLATFORM;
    private static final AtomicLong COUNTER = new AtomicLong();

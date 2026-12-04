@@ -2,7 +2,8 @@ package dev.chunkatlas;
 
 import dev.chunkatlas.engine.LiveRegion;
 import dev.chunkatlas.engine.WorldLayout;
-import dev.chunkatlas.port.Heights;
+import dev.chunkatlas.port.Events;
+import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Ids;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -18,19 +19,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.material.MapColor;
 
 public final class LiveMap {
    private static final long BUDGET_NS = 2_000_000L;
@@ -38,7 +31,6 @@ public final class LiveMap {
    private static final long FAR_MS = 20_000L;
    private static final long FLUSH_MS = 10_000L;
    private static final long UNLOAD_MS = 120_000L;
-   private static final int WATER = -12566273;
 
    private static final ExecutorService WRITER = Executors.newSingleThreadExecutor(r -> {
       Thread t = new Thread(r, "Chunk Atlas live map");
@@ -52,14 +44,9 @@ public final class LiveMap {
    private static final Map<Long, LiveRegion> regions = new HashMap<>();
    private static final Map<Long, Long> regionUsed = new HashMap<>();
    private static long lastFlush;
-
    private static CompletableFuture<Void> writing = CompletableFuture.completedFuture(null);
 
-   private static final int[] colour = new int[256];
-   private static final short[] height = new short[256];
-   private static final byte[] water = new byte[256];
    private static int radius = 8;
-   private static final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
    public static volatile boolean testInSingleplayer;
 
@@ -68,13 +55,12 @@ public final class LiveMap {
 
    static void register() {
       ChunkScanner.add(READER);
-
-      ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+      Events.clientTick(mc -> {
          if (folder != null && (mc.level == null || mc.hasSingleplayerServer() && !testInSingleplayer)) {
             leave();
          }
       });
-      ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(LiveMap::leave));
+      Events.left(mc -> mc.execute(LiveMap::leave));
    }
 
    public static Path folder() {
@@ -159,79 +145,14 @@ public final class LiveMap {
 
       @Override
       public void read(ClientLevel now, LevelChunk chunk, ChunkScanner.Columns shared, long ms) {
-         if (scan(now, chunk, shared.detail())) {
+         ChunkScanner.Columns d = shared.detail();
+         if (d.any()) {
             int cx = dev.chunkatlas.port.Pos.cx(chunk.getPos());
             int cz = dev.chunkatlas.port.Pos.cz(chunk.getPos());
-            region(cx >> 5, cz >> 5, ms).put(cx, cz, colour, height, water, shared.top, shared.cover, shared.biome, shared.light);
+            region(cx >> 5, cz >> 5, ms).put(cx, cz, d.height, d.depth, d.top, d.cover, d.biome, d.light);
          }
       }
    };
-
-   private static boolean scan(ClientLevel level, LevelChunk chunk, ChunkScanner.Columns d) {
-      int minY = Heights.min(level);
-      int x0 = chunk.getPos().getMinBlockX();
-      int z0 = chunk.getPos().getMinBlockZ();
-      boolean any = false;
-      for (int lz = 0; lz < 16; lz++) {
-         for (int lx = 0; lx < 16; lx++) {
-            int i = lz << 4 | lx;
-            colour[i] = 0;
-            height[i] = (short)minY;
-            water[i] = 0;
-            int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
-            boolean detail = d.has[i];
-            int waterTop = Integer.MIN_VALUE;
-            int waterColour = 0;
-            for (int y = top; y >= minY; y--) {
-               BlockState state = chunk.getBlockState(pos.set(x0 + lx, y, z0 + lz));
-               Block block = state.getBlock();
-               boolean wet = wet(block);
-               MapColor mc = block.defaultMapColor();
-               int c = mc == MapColor.NONE ? (wet ? WATER : 0) : 0xFF000000 | mc.col;
-               if (c == 0) {
-                  continue;
-               }
-
-               if (!wet) {
-                  if (waterTop != Integer.MIN_VALUE) {
-                     colour[i] = waterColour;
-                     height[i] = (short)waterTop;
-                     water[i] = (byte)Math.min(255, waterTop - y);
-                  } else {
-                     colour[i] = c;
-                     height[i] = (short)y;
-                  }
-
-                  break;
-               }
-
-               if (waterTop == Integer.MIN_VALUE) {
-                  waterTop = y;
-                  waterColour = c;
-               }
-            }
-
-            if (colour[i] == 0 && waterTop != Integer.MIN_VALUE) {
-               colour[i] = waterColour;
-               height[i] = (short)waterTop;
-               water[i] = (byte)255;
-            }
-
-            if (detail) {
-               height[i] = d.height[i];
-               water[i] = d.depth[i];
-            }
-
-            any |= colour[i] != 0 || detail;
-         }
-      }
-
-      return any;
-   }
-
-   private static boolean wet(Block b) {
-      return b == Blocks.WATER || b == Blocks.BUBBLE_COLUMN || b == Blocks.SEAGRASS || b == Blocks.TALL_SEAGRASS || b == Blocks.KELP || b == Blocks.KELP_PLANT;
-   }
 
    private static LiveRegion region(int rx, int rz, long ms) {
       long k = WorldLayout.key(rx, rz);
@@ -297,6 +218,7 @@ public final class LiveMap {
             it.remove();
          }
       }
+
    }
 
    private static void leave() {
@@ -310,7 +232,7 @@ public final class LiveMap {
 
    private static Path folderFor(ServerData server) {
       String name = server == null ? "server" : server.name;
-      String id = server == null ? "unknown" : server.isRealm() ? "realm " + server.name : server.ip;
+      String id = server == null ? "unknown" : Game.isRealm(server) ? "realm " + server.name : server.ip;
       String clean = id.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9._ -]", "_").trim();
       Path f = ChunkAtlas.home().resolve("live").resolve(clean.isEmpty() ? "server" : clean);
       try {

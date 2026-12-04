@@ -15,10 +15,13 @@
 	"license": "MIT",
 	"icon": "assets/chunkatlas/icon.png",
 	"accessWidener": "${access_widener}",
+	"mixins": [
+		"chunkatlas.mixins.json"
+	],
 	"environment": "client",
 	"entrypoints": {
 		"client": [
-			"dev.chunkatlas.ChunkAtlas"
+			"dev.chunkatlas.port.Entry"
 		],
 		"modmenu": [
 			"dev.chunkatlas.gui.ModMenuEntry"

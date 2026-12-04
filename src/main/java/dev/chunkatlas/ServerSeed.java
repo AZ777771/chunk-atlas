@@ -1,5 +1,6 @@
 package dev.chunkatlas;
 
+import dev.chunkatlas.engine.RecentSeeds;
 import dev.chunkatlas.engine.SeedMapSettings;
 import dev.chunkatlas.minimap.Config;
 import java.nio.file.Path;
@@ -19,7 +20,7 @@ public final class ServerSeed {
       return old == 0L ? null : old;
    }
 
-   public static void set(Long seed) {
+   public static void set(Long seed, String typed) {
       Path folder = LiveMap.folder();
       if (folder == null) {
          return;
@@ -28,5 +29,8 @@ public final class ServerSeed {
       SeedMapSettings s = SeedMapSettings.load(ChunkAtlas.home(), folder);
       s.seed(seed);
       s.save();
+      if (seed != null) {
+         RecentSeeds.remember(ChunkAtlas.home(), typed);
+      }
    }
 }

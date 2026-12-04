@@ -15,6 +15,9 @@
 	"license": "MIT",
 	"icon": "assets/chunkatlas_server/icon.png",
 	"accessWidener": "${access_widener}",
+	"mixins": [
+		"chunkatlas_server.mixins.json"
+	],
 	"environment": "server",
 	"entrypoints": {
 		"main": [

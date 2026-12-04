@@ -24,7 +24,6 @@ class BlendingMarkTest {
    void markCoversTheSectionsWithBlocks() {
       Map<String, Object> root = new HashMap<>();
       List<Object> sections = new ArrayList<>();
-
       sections.add(section(-5, false));
       for (int y = -4; y < 20; y++) {
          sections.add(section(y, true));

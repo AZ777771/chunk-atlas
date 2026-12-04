@@ -5,19 +5,27 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.DistanceManager;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.Ticket;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.TicketStorage;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ImposterProtoChunk;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 public final class Tickets {
+   private static final int FULL_LEVEL = ChunkLevel.byStatus(FullChunkStatus.FULL);
+
    private Tickets() {
    }
 
@@ -27,6 +35,14 @@ public final class Tickets {
 
    public interface TicketSink {
       void ticket(int cx, int cz, int level, int kind);
+   }
+
+   public static double tickMillis(MinecraftServer server) {
+      return server.getAverageTickTimeNanos() / 1.0E6;
+   }
+
+   public static java.util.List<String> statusNames() {
+      return ChunkStatus.getStatusList().stream().map(ChunkStatus::getName).toList();
    }
 
    public static int maxLevel() {
@@ -106,6 +122,44 @@ public final class Tickets {
 
    public static boolean full(ServerLevel level, long pos) {
       return level.getChunkSource().chunkMap.getLatestStatus(pos) == ChunkStatus.FULL;
+   }
+
+   public static void unsaved(ServerLevel level, Consumer<LevelChunk> sink) {
+      ChunkMap map = level.getChunkSource().chunkMap;
+      for (ChunkHolder h : map.visibleChunkMap.values()) {
+         if (h.getTicketLevel() > FULL_LEVEL) {
+            unsaved(h, sink);
+         }
+      }
+
+      for (ChunkHolder h : map.pendingUnloads.values()) {
+         unsaved(h, sink);
+      }
+   }
+
+   private static void unsaved(ChunkHolder h, Consumer<LevelChunk> sink) {
+      LevelChunk chunk = finished(h);
+      if (chunk != null && chunk.isUnsaved()) {
+         sink.accept(chunk);
+      }
+   }
+
+   private static LevelChunk finished(ChunkHolder h) {
+      ChunkAccess c = h.getLatestChunk();
+      return c instanceof LevelChunk l ? l : c instanceof ImposterProtoChunk i ? i.getWrapped() : null;
+   }
+
+   public static LevelChunk letGo(ServerLevel level, int cx, int cz) {
+      long key = ChunkPos.pack(cx, cz);
+      ChunkMap map = level.getChunkSource().chunkMap;
+      ChunkHolder h = map.visibleChunkMap.get(key);
+      if (h == null) {
+         h = map.pendingUnloads.get(key);
+      } else if (h.getTicketLevel() <= FULL_LEVEL) {
+         return null;
+      }
+
+      return h == null ? null : finished(h);
    }
 
    public static boolean busy(ServerLevel level, int cx, int cz) {

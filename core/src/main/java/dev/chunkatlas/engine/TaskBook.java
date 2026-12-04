@@ -10,10 +10,14 @@ import java.util.List;
 
 public final class TaskBook {
    private static final int MAGIC = 0x43415453;
-   private static final int VERSION = 1;
-
+   private static final int VERSION = 2;
    public static final int MAX_TASKS = 64;
    public static final int MAX_AT_ONCE = 8;
+   public static final int MAX_CHUNKS = 1 << 22;
+
+   public static boolean refused(Area area) {
+      return area.chunkCount() > MAX_CHUNKS;
+   }
 
    public enum State {
       RUNNING,
@@ -41,18 +45,23 @@ public final class TaskBook {
       public final String dimension;
       public final Area area;
       public final ChunkSelection picked;
-
       public final int speed;
       public final boolean finishPartial;
-
+      public final boolean loadExisting;
+      public String starter = "";
       public final int total;
       public State state;
-
       public final ChunkSelection dealt;
-
       public int generated;
 
       public Task(int id, String dimension, Area area, ChunkSelection picked, int speed, boolean finishPartial, int total, State state, ChunkSelection dealt, int generated) {
+         this(id, dimension, area, picked, speed, finishPartial, false, total, state, dealt, generated);
+      }
+
+      public Task(
+         int id, String dimension, Area area, ChunkSelection picked, int speed, boolean finishPartial, boolean loadExisting, int total, State state, ChunkSelection dealt,
+         int generated
+      ) {
          if (area == null == (picked == null)) {
             throw new IllegalArgumentException("a task has an area or picked chunks");
          }
@@ -63,6 +72,7 @@ public final class TaskBook {
          this.picked = picked;
          this.speed = speed;
          this.finishPartial = finishPartial;
+         this.loadExisting = loadExisting;
          this.total = total;
          this.state = state;
          this.dealt = dealt == null ? new ChunkSelection() : dealt;
@@ -70,8 +80,12 @@ public final class TaskBook {
       }
 
       public static Task of(int id, String dimension, Area area, int speed, boolean finishPartial) {
+         return of(id, dimension, area, speed, finishPartial, false);
+      }
+
+      public static Task of(int id, String dimension, Area area, int speed, boolean finishPartial, boolean loadExisting) {
          long n = area.chunkCount();
-         return new Task(id, dimension, area, null, speed, finishPartial, (int)Math.min(Integer.MAX_VALUE, n), State.WAITING, null, 0);
+         return new Task(id, dimension, area, null, speed, finishPartial, loadExisting, (int)Math.min(Integer.MAX_VALUE, n), State.WAITING, null, 0);
       }
 
       public static Task picked(int id, String dimension, ChunkSelection chunks, int speed, boolean finishPartial) {
@@ -97,7 +111,6 @@ public final class TaskBook {
    }
 
    public final List<Task> tasks = new ArrayList<>();
-
    public int atOnce = 1;
    public int nextId = 1;
 
@@ -138,8 +151,9 @@ public final class TaskBook {
 
             out.writeByte(t.speed);
             out.writeBoolean(t.finishPartial);
+            out.writeBoolean(t.loadExisting);
+            out.writeUTF(t.starter);
             out.writeInt(t.total);
-
             out.writeByte(t.state.ordinal());
             out.writeInt(t.generated);
             writeSelection(out, t.dealt);
@@ -158,7 +172,8 @@ public final class TaskBook {
       }
 
       try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
-         if (in.readInt() != MAGIC || in.readInt() > VERSION) {
+         int version;
+         if (in.readInt() != MAGIC || (version = in.readInt()) > VERSION) {
             return book;
          }
 
@@ -185,11 +200,15 @@ public final class TaskBook {
 
             int speed = in.readByte();
             boolean finish = in.readBoolean();
+            boolean load = version >= 2 && in.readBoolean();
+            String starter = version >= 2 ? in.readUTF() : "";
             int total = in.readInt();
             State state = State.of(in.readByte());
             int generated = in.readInt();
             ChunkSelection dealt = readSelection(in);
-            book.tasks.add(new Task(id, dim, area, picked, speed, finish, total, state, dealt, generated));
+            Task task = new Task(id, dim, area, picked, speed, finish, load, total, state, dealt, generated);
+            task.starter = starter;
+            book.tasks.add(task);
             book.nextId = Math.max(book.nextId, id + 1);
          }
       } catch (IOException | RuntimeException e) {

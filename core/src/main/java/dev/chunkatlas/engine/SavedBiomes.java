@@ -15,7 +15,6 @@ public final class SavedBiomes {
       short[] out = new short[SIDE * SIDE];
       Arrays.fill(out, (short)-1);
       ChunkDecoder decoder = new ChunkDecoder(colours);
-      decoder.detailed = true;
       try (RegionFile file = RegionFile.open(region.file())) {
          RegionFile.Header header = file.header();
          for (int index = 0; index < 1024; index++) {

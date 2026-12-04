@@ -1,6 +1,8 @@
 package dev.chunkatlas.seed;
 
-import dev.chunkatlas.engine.BlockColours;
+import dev.chunkatlas.GameColours;
+import dev.chunkatlas.engine.LandPictures;
+import dev.chunkatlas.engine.Style;
 import dev.chunkatlas.engine.Surface;
 import java.nio.file.Path;
 import java.util.List;
@@ -50,14 +52,18 @@ public interface SeedSampler {
 
    boolean canMakeChunks();
 
-   boolean makeChunk(int cx, int cz, int caveY, Surface into, MapColumns map, int ox, int oz, List<Tree> trees);
+   boolean makeChunk(int cx, int cz, int caveY, Surface into, int ox, int oz, boolean features);
 
    default boolean makeChunk(int cx, int cz, int caveY, Surface into, int ox, int oz) {
-      return this.makeChunk(cx, cz, caveY, into, null, ox, oz, null);
+      return this.makeChunk(cx, cz, caveY, into, ox, oz, false);
    }
 
-   default boolean makeChunk(int cx, int cz, int caveY, Surface into, int ox, int oz, List<Tree> trees) {
-      return this.makeChunk(cx, cz, caveY, into, null, ox, oz, trees);
+   default boolean makeBlock(int cx0, int cz0, int w, int h, long which, int caveY, Surface into, int ox, int oz, boolean features) {
+      return false;
+   }
+
+   default String tourSplit() {
+      return "";
    }
 
    List<String> kinds();
@@ -78,7 +84,13 @@ public interface SeedSampler {
 
    String featureState();
 
-   String tourCheck(int px, int pz, int water);
+   String tourCheck(int px, int pz);
+
+   String tourMatch(String name, int cx, int cz);
+
+   String tourFast(String name, int cx, int cz);
+
+   String tourFastFeatures(String name, int cx, int cz);
 
    static boolean isFeature(String kind) {
       return SeedKinds.isFeature(kind);
@@ -88,40 +100,36 @@ public interface SeedSampler {
       return blocksPerPixel >= 16 ? 2 : blocksPerPixel >= 4 ? 4 : 6;
    }
 
-   record Tree(int x, int z, int top, int leaves, int radius, int map) {
-   }
-
    record Found(String kind, String structure, int x, int z, boolean checked) {
    }
 
-   record Terrain(int[] argb, short[] biomes, int side, int step, Surface detail, int blocksPerPixel) {
+   record Terrain(short[] biomes, int side, int step, Surface detail, int blocksPerPixel) {
       public boolean slim() {
-         return this.argb == null && this.detail == null;
+         return this.detail == null;
       }
 
       public Terrain slimmed() {
-         return new Terrain(null, this.biomes, this.side, this.step, null, this.blocksPerPixel);
+         return new Terrain(this.biomes, this.side, this.step, null, this.blocksPerPixel);
       }
 
       public long weight() {
-         return this.argb != null ? this.argb.length : this.detail != null ? (long)this.detail.side * this.detail.side : 0L;
+         return this.detail == null ? 0L : (long)this.detail.side * this.detail.side;
       }
 
       public int biomeAt(int ox, int oz) {
          return this.biomes[(oz / this.step + 1) * this.side + ox / this.step + 1];
       }
 
-      public int[] pixels(int look, BlockColours colours) {
-         if (this.detail == null || (look & dev.chunkatlas.engine.TileRenderer.DETAILED) == 0 && this.argb != null) {
-            return this.argb;
-         }
+      public int[] pixels(Style style, int look, String dimension) {
+         return Pictures.OF.paint(this.detail, apron(this.blocksPerPixel), this.blocksPerPixel, style, look, dimension);
+      }
 
-         int apron = apron(this.blocksPerPixel);
-         int inner = this.detail.side - 2 * apron;
+      int[] pixels(java.util.List<LandPictures.Beside> beside, int edge, Style style, int look, String dimension) {
+         return Pictures.OF.paint(this.detail, edge, beside, style, look, dimension);
+      }
 
-         return dev.chunkatlas.engine.Shader.shade(
-            this.detail, apron, dev.chunkatlas.engine.TileRenderer.options(look, this.blocksPerPixel, colours), new int[inner * inner]
-         );
+      private static final class Pictures {
+         static final LandPictures OF = new LandPictures(GameColours.get());
       }
    }
 }

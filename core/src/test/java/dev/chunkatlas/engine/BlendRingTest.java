@@ -28,7 +28,6 @@ class BlendRingTest {
       ChunkSelection guard = new ChunkSelection();
       guard.add(-1, 1);
       guard.add(6, 1);
-
       BlendRing.Saved saved = (x, z) -> !(x == -3 && z == -3);
       ChunkSelection ring = BlendRing.ring(placed, 2, guard, saved);
       ChunkSelection band = BlendRing.band(placed, 2, guard, saved);
@@ -42,7 +41,6 @@ class BlendRingTest {
       }
 
       assertEquals(49 - 9 - 1, ring.size());
-
       assertEquals(121 - 49 - 2, band.size());
       assertFalse(band.contains(1, 1));
       assertTrue(ring.contains(3, 3));

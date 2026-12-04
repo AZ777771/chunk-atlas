@@ -12,7 +12,6 @@ import net.minecraft.server.level.ServerLevel;
 
 public final class LoadedChunks {
    private static final long EVERY = 500L;
-
    private static final long GIVE_UP = 5000L;
    private static final ExecutorService WORK = Executors.newSingleThreadExecutor(Background.named("Chunk Atlas loaded chunks"));
    private static volatile Got latest;

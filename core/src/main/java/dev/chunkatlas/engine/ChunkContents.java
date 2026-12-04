@@ -2,6 +2,7 @@ package dev.chunkatlas.engine;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,18 +38,34 @@ public final class ChunkContents {
    private final Set<String> blocks;
    private final Set<String> biomes;
    private final Set<String> structures;
+   private final Map<String, Integer> entities;
+   private final boolean entitiesUnreadable;
+   private final Map<String, Object> root;
 
-   private ChunkContents(boolean tooOld, List<Section> sections, Set<String> blocks, Set<String> biomes, Set<String> structures) {
+   private ChunkContents(
+      boolean tooOld, List<Section> sections, Set<String> blocks, Set<String> biomes, Set<String> structures, Map<String, Integer> entities, boolean entitiesUnreadable, Map<String, Object> root
+   ) {
       this.tooOld = tooOld;
       this.sections = sections;
       this.blocks = blocks;
       this.biomes = biomes;
       this.structures = structures;
+      this.entities = entities;
+      this.entitiesUnreadable = entitiesUnreadable;
+      this.root = root;
    }
 
-   public record Need(boolean blocks, boolean biomes, boolean structures) {
+   public record Need(boolean blocks, boolean biomes, boolean structures, boolean entities, Set<String> tags) {
+      public Need(boolean blocks, boolean biomes, boolean structures, boolean entities) {
+         this(blocks, biomes, structures, entities, Set.of());
+      }
+
       Set<String> skip() {
          Set<String> s = new HashSet<>(ALWAYS_SKIP);
+         if (this.entities) {
+            s.removeAll(Set.of("Entities", "entities"));
+         }
+
          if (!this.blocks) {
             s.addAll(Set.of("block_states", "BlockStates", "Palette"));
          }
@@ -61,6 +78,7 @@ public final class ChunkContents {
             s.addAll(Set.of("structures", "Structures"));
          }
 
+         s.removeAll(this.tags);
          return Set.copyOf(s);
       }
    }
@@ -165,7 +183,64 @@ public final class ChunkContents {
          }
       }
 
-      return new ChunkContents(tooOld, sections, blocks, biomes, structures);
+      return new ChunkContents(tooOld, sections, blocks, biomes, structures, level == root ? entityCounts(root) : merged(entityCounts(level), entityCounts(root)), false, root);
+   }
+
+   static Map<String, Integer> entityCounts(Map<String, Object> place) {
+      Map<String, Integer> out = new HashMap<>();
+      for (String key : new String[]{"Entities", "entities"}) {
+         List<Object> list = Nbt.list(place, key);
+         if (list != null) {
+            for (Object o : list) {
+               String id = Nbt.string(o, "id");
+               if (id != null) {
+                  out.merge(id, 1, Integer::sum);
+               }
+            }
+         }
+      }
+
+      return out;
+   }
+
+   private static Map<String, Integer> merged(Map<String, Integer> a, Map<String, Integer> b) {
+      b.forEach((id, n) -> a.merge(id, n, Integer::sum));
+      return a;
+   }
+
+   public static Map<String, Integer> readEntities(byte[] data) throws IOException {
+      return entityCounts(Nbt.read(data));
+   }
+
+   public ChunkContents withEntities(Map<String, Integer> more) {
+      Map<String, Integer> all = merged(new HashMap<>(this.entities), more);
+      return new ChunkContents(this.tooOld, this.sections, this.blocks, this.biomes, this.structures, all, this.entitiesUnreadable, this.root);
+   }
+
+   public ChunkContents withUnreadableEntities() {
+      return new ChunkContents(this.tooOld, this.sections, this.blocks, this.biomes, this.structures, this.entities, true, this.root);
+   }
+
+   public boolean entitiesUnreadable() {
+      return this.entitiesUnreadable;
+   }
+
+   public long countEntities(Predicate<String> name, long enough) {
+      long n = 0L;
+      for (Map.Entry<String, Integer> e : this.entities.entrySet()) {
+         if (name.test(e.getKey())) {
+            n += e.getValue();
+            if (n >= enough) {
+               return n;
+            }
+         }
+      }
+
+      return n;
+   }
+
+   public Object tag(List<String> path) {
+      return ChunkTags.get(this.root, path);
    }
 
    public boolean tooOld() {

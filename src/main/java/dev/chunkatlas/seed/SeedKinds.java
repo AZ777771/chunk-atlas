@@ -13,9 +13,7 @@ final class SeedKinds {
       "minecraft:end_city", "minecraft:desert_well", "minecraft:amethyst_geode", "minecraft:fossil", "minecraft:lava_pool",
       "minecraft:end_gateway"
    );
-
    static final Comparator<String> LIST_ORDER = Comparator.<String>comparingInt(k -> ORDER.contains(k) ? ORDER.indexOf(k) : ORDER.size()).thenComparing(k -> k);
-
    static final Map<String, String> FEATURES = Map.of(
       "minecraft:desert_well", "minecraft:desert_well",
       "minecraft:amethyst_geode", "minecraft:amethyst_geode",

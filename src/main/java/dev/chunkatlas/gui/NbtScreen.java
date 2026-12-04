@@ -2,6 +2,7 @@ package dev.chunkatlas.gui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.chunkatlas.engine.ChunkFields;
+import dev.chunkatlas.engine.NbtEdit;
 import dev.chunkatlas.port.AtlasScreen;
 import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Gfx;
@@ -9,11 +10,11 @@ import dev.chunkatlas.port.Input;
 import dev.chunkatlas.port.Keys;
 import dev.chunkatlas.port.Texts;
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
@@ -28,20 +29,33 @@ final class NbtScreen extends AtlasScreen {
    private final MapScreen map;
    private final String where;
    private final Map<String, Object> root;
-   private final Consumer<Map<String, Object>> save;
+   private final BiConsumer<Map<String, Object>, Consumer<String>> save;
    private final List<Ui.Hit> hits = new ArrayList<>();
    private final Suggest suggest;
-
-   private final Map<NbtScreen.Node, Object> originals = new IdentityHashMap<>();
+   private final Map<String, Object> pristine;
    private final NbtScreen.Node top;
-   private int deleted;
    private EditBox search;
+   private EditBox name;
    private EditBox value;
    private String searchText = "";
    private NbtScreen.Node selected;
+   private NbtScreen.Node adding;
+   private NbtEdit.Type addType = NbtEdit.Type.INT;
+   private boolean typeMenu;
+   private int menuX;
+   private int menuY;
+   private int menuW;
+   private int menuH;
    private boolean loading;
    private String problem;
+   private String nameProblem;
+   private boolean differs;
+   private boolean differsStale = true;
+   private String addProblem;
+   private String addNameProblem;
    private String flash;
+   private boolean saving;
+   private String saveFailed;
    private long flashUntil;
    private List<NbtScreen.Row> rows = List.of();
    private int scroll;
@@ -55,12 +69,14 @@ final class NbtScreen extends AtlasScreen {
    private int treeH;
    private int rightX;
    private int rightW;
+   private int nameY;
+   private int valueLabelY;
    private int valueY;
    private int footerY;
 
    private static final class Node {
       final NbtScreen.Node parent;
-      final Object key;
+      Object key;
       Object value;
       final int depth;
       boolean open;
@@ -148,16 +164,45 @@ final class NbtScreen extends AtlasScreen {
 
          this.parent.kids = null;
       }
+
+      void rename(String to) {
+         this.key = to;
+         if (this.parent != null && this.parent.kids != null) {
+            this.parent.kids.sort((a, b) -> String.CASE_INSENSITIVE_ORDER.compare(a.name(), b.name()));
+         }
+      }
+
+      void refresh() {
+         List<NbtScreen.Node> old = this.kids;
+         this.kids = null;
+         if (old == null) {
+            return;
+         }
+
+         Map<Object, NbtScreen.Node> byKey = new HashMap<>();
+         for (NbtScreen.Node o : old) {
+            byKey.put(o.key, o);
+         }
+
+         List<NbtScreen.Node> fresh = this.kids();
+         for (int i = 0; i < fresh.size(); i++) {
+            NbtScreen.Node o = byKey.get(fresh.get(i).key);
+            if (o != null && o.value == fresh.get(i).value) {
+               fresh.set(i, o);
+            }
+         }
+      }
    }
 
    private record Row(NbtScreen.Node node, String path) {
    }
 
-   NbtScreen(MapScreen map, String where, Map<String, Object> root, Consumer<Map<String, Object>> save) {
+   NbtScreen(MapScreen map, String where, Map<String, Object> root, BiConsumer<Map<String, Object>, Consumer<String>> save) {
       super(Component.translatable(K + "title"));
       this.map = map;
       this.where = where;
       this.root = root;
+      this.pristine = NbtEdit.copy(root);
       this.save = save;
       this.suggest = new Suggest(this.font);
       this.top = new NbtScreen.Node(null, Ui.t(K + "chunk"), root, 0);
@@ -167,7 +212,7 @@ final class NbtScreen extends AtlasScreen {
    @Override
    protected void init() {
       this.layout();
-      this.search = new EditBox(this.font, this.treeX, this.py + 22, this.treeW, BOX_H, Component.translatable(K + "search"));
+      this.search = new TextBox(this.font, this.treeX, this.py + 22, this.treeW, BOX_H, Component.translatable(K + "search"));
       this.search.setHint(Texts.searchHint(Component.translatable(K + "search")));
       this.search.setMaxLength(100);
       this.search.setValue(this.searchText);
@@ -177,12 +222,17 @@ final class NbtScreen extends AtlasScreen {
          this.refill();
       });
       this.addRenderableWidget(this.search);
-      this.value = new EditBox(this.font, this.rightX, this.valueY, this.rightW, BOX_H, Component.translatable(K + "value"));
+      this.name = new TextBox(this.font, this.rightX, this.nameY, this.rightW, BOX_H, Component.translatable(K + "name"));
+      this.name.setMaxLength(65535);
+      this.name.setResponder(s -> this.nameEdited());
+      this.addRenderableWidget(this.name);
+      this.value = new TextBox(this.font, this.rightX, this.valueY, this.rightW, BOX_H, Component.translatable(K + "value"));
       this.value.setMaxLength(32767);
       this.value.setResponder(s -> this.edited());
       this.addRenderableWidget(this.value);
       this.refill();
       this.load();
+      this.differsStale = true;
    }
 
    private void layout() {
@@ -197,7 +247,25 @@ final class NbtScreen extends AtlasScreen {
       this.treeH = this.footerY - 8 - this.treeY;
       this.rightX = this.treeX + this.treeW + 8;
       this.rightW = this.px + this.pw - 6 - this.rightX;
-      this.valueY = this.py + 22 + 12 + 14 + 10;
+      this.nameY = this.py + 22 + 12 + 14 + 10;
+      this.valueLabelY = this.py + 22 + 12 + 14;
+      this.valueY = this.nameY;
+   }
+
+   private static boolean renamable(NbtScreen.Node n) {
+      return n != null && n.parent != null && n.parent.value instanceof Map;
+   }
+
+   private void placeFields() {
+      boolean named = this.adding != null ? this.adding.value instanceof Map : renamable(this.selected);
+      boolean valued = this.adding == null || this.addType.hasValue();
+      int top = this.py + 22 + 12 + 14;
+      this.name.visible = named;
+      this.name.setY(this.nameY);
+      this.valueLabelY = named ? this.nameY + BOX_H + 4 : top;
+      this.valueY = this.valueLabelY + 10;
+      this.value.visible = valued;
+      this.value.setY(this.valueY);
    }
 
    private void refill() {
@@ -244,6 +312,9 @@ final class NbtScreen extends AtlasScreen {
    }
 
    private void select(NbtScreen.Node n) {
+      this.commitName();
+      this.adding = null;
+      this.typeMenu = false;
       this.selected = n;
       this.suggest.detach();
       this.load();
@@ -274,9 +345,202 @@ final class NbtScreen extends AtlasScreen {
       this.value.setEditable(editable);
       this.value.setTextColor(Ui.WHITE);
       this.value.setSuggestion(null);
-      this.value.moveCursorToStart(false);
+      Input.cursorToStart(this.value);
+      boolean named = renamable(n);
+      this.name.setValue(named ? n.name() : "");
+      this.name.setEditable(named);
+      this.name.setTextColor(Ui.WHITE);
+      Input.cursorToStart(this.name);
       this.problem = null;
+      this.nameProblem = null;
       this.loading = false;
+      this.placeFields();
+   }
+
+   private String nameText() {
+      return this.name.getValue();
+   }
+
+   private static String nameWhy(NbtEdit.Problem p) {
+      return p == NbtEdit.Problem.NO_NAME ? Ui.t(K + "bad.name_empty") : Ui.t(K + "bad.name_used");
+   }
+
+   private void nameEdited() {
+      if (this.loading) {
+         return;
+      }
+
+      if (this.adding != null) {
+         this.checkAdd();
+         return;
+      }
+
+      NbtScreen.Node n = this.selected;
+      this.nameProblem = null;
+      if (renamable(n) && NbtEdit.renamed(n.name(), this.nameText())) {
+         NbtEdit.Problem p = NbtEdit.checkName(this.parentMap(n), this.nameText());
+         this.nameProblem = p == null ? null : nameWhy(p);
+         if (p == null && NbtEdit.tooLong(this.nameText())) {
+            this.nameProblem = Ui.t(K + "bad.name_long");
+         }
+      }
+
+      this.differsStale = true;
+      this.name.setTextColor(this.nameProblem == null ? Ui.WHITE : Ui.YELLOW);
+   }
+
+   @SuppressWarnings("unchecked")
+   private Map<String, Object> parentMap(NbtScreen.Node n) {
+      return (Map<String, Object>)n.parent.value;
+   }
+
+   private boolean renamePending() {
+      NbtScreen.Node n = this.selected;
+      return this.adding == null && renamable(n) && this.nameProblem == null && NbtEdit.renamed(n.name(), this.nameText());
+   }
+
+   private void commitName() {
+      if (!this.renamePending()) {
+         return;
+      }
+
+      NbtScreen.Node n = this.selected;
+      if (NbtEdit.rename(this.parentMap(n), n.name(), this.nameText()) != null) {
+         return;
+      }
+
+      n.rename(this.nameText());
+      this.differsStale = true;
+      this.refill();
+      this.reveal();
+   }
+
+   private void startAdd() {
+      NbtScreen.Node n = this.selected;
+      if (n == null || !n.container()) {
+         return;
+      }
+
+      this.commitName();
+      this.adding = n;
+      this.typeMenu = false;
+      this.problem = null;
+      this.nameProblem = null;
+      this.suggest.detach();
+      this.addType = n.value instanceof List<?> l && NbtEdit.elementType(l) != null ? NbtEdit.elementType(l) : NbtEdit.Type.INT;
+      this.loading = true;
+      this.name.setValue("");
+      this.loading = false;
+      this.chooseType(this.addType);
+      this.name.setEditable(true);
+      this.setFocused(n.value instanceof Map ? this.name : this.value);
+   }
+
+   private void chooseType(NbtEdit.Type t) {
+      this.addType = t;
+      this.typeMenu = false;
+      this.loading = true;
+      this.name.setTextColor(Ui.WHITE);
+      this.value.setTextColor(Ui.WHITE);
+      this.value.setValue(t.hasValue() && t != NbtEdit.Type.STRING ? "0" : "");
+      this.value.setEditable(t.hasValue());
+      this.value.setSuggestion(null);
+      this.loading = false;
+      this.placeFields();
+      this.checkAdd();
+   }
+
+   private void cancelAdd() {
+      this.adding = null;
+      this.typeMenu = false;
+      this.load();
+   }
+
+   private Object parseNew() {
+      String s = this.value.getValue().trim();
+      return switch (this.addType) {
+         case BYTE -> (byte)whole(s, Byte.MIN_VALUE, Byte.MAX_VALUE, "Byte");
+         case SHORT -> (short)whole(s, Short.MIN_VALUE, Short.MAX_VALUE, "Short");
+         case INT -> (int)whole(s, Integer.MIN_VALUE, Integer.MAX_VALUE, "Int");
+         case LONG -> whole(s, Long.MIN_VALUE, Long.MAX_VALUE, "Long");
+         case FLOAT -> (float)decimal(s);
+         case DOUBLE -> decimal(s);
+         case STRING -> {
+            if (NbtEdit.tooLong(this.value.getValue())) {
+               throw new NbtScreen.Bad(Ui.t(K + "bad.value_long"));
+            }
+
+            yield this.value.getValue();
+         }
+         default -> this.addType.blank();
+      };
+   }
+
+   private boolean checkAdd() {
+      this.addProblem = null;
+      this.addNameProblem = null;
+      boolean ok = true;
+      try {
+         this.parseNew();
+      } catch (NbtScreen.Bad bad) {
+         this.addProblem = bad.getMessage();
+         ok = false;
+      }
+
+      if (this.adding.value instanceof Map) {
+         NbtEdit.Problem p = NbtEdit.checkName(this.mapOf(this.adding), this.nameText());
+         if (p != null) {
+            ok = false;
+            this.addNameProblem = p == NbtEdit.Problem.NO_NAME ? null : nameWhy(p);
+         } else if (NbtEdit.tooLong(this.nameText())) {
+            ok = false;
+            this.addNameProblem = Ui.t(K + "bad.name_long");
+         }
+      }
+
+      this.value.setTextColor(this.addProblem == null ? Ui.WHITE : Ui.YELLOW);
+      this.name.setTextColor(this.addNameProblem == null ? Ui.WHITE : Ui.YELLOW);
+      return ok;
+   }
+
+   @SuppressWarnings("unchecked")
+   private Map<String, Object> mapOf(NbtScreen.Node n) {
+      return (Map<String, Object>)n.value;
+   }
+
+   @SuppressWarnings("unchecked")
+   private void confirmAdd() {
+      NbtScreen.Node to = this.adding;
+      if (to == null || !this.checkAdd()) {
+         return;
+      }
+
+      Object v = this.parseNew();
+      NbtEdit.Problem p = to.value instanceof Map ? NbtEdit.add(this.mapOf(to), this.nameText(), v) : NbtEdit.add((List<Object>)to.value, v);
+      if (p != null) {
+         this.addNameProblem = p == NbtEdit.Problem.WRONG_TYPE ? Ui.t(K + "bad.type", this.typeName(NbtEdit.elementType((List<?>)to.value))) : nameWhy(p);
+         return;
+      }
+
+      this.differsStale = true;
+      String added = this.nameText();
+      to.open = true;
+      to.refresh();
+      List<NbtScreen.Node> kids = to.kids();
+      NbtScreen.Node fresh = to.value instanceof Map ? null : kids.get(kids.size() - 1);
+      for (NbtScreen.Node k : kids) {
+         if (to.value instanceof Map && k.key.equals(added)) {
+            fresh = k;
+         }
+      }
+
+      this.select(fresh);
+      this.refill();
+      this.reveal();
+   }
+
+   private String typeName(NbtEdit.Type t) {
+      return Ui.t(K + "type." + t.name().toLowerCase(Locale.ROOT));
    }
 
    private static List<Suggest.Option> optionsFor(NbtScreen.Node n) {
@@ -308,6 +572,11 @@ final class NbtScreen extends AtlasScreen {
 
    private void edited() {
       NbtScreen.Node n = this.selected;
+      if (this.adding != null && !this.loading) {
+         this.checkAdd();
+         return;
+      }
+
       if (this.loading || n == null || !editable(n)) {
          return;
       }
@@ -316,20 +585,27 @@ final class NbtScreen extends AtlasScreen {
       String why = null;
       Object v = null;
       try {
-         switch (n.value) {
-            case Byte b -> v = (byte)whole(s, Byte.MIN_VALUE, Byte.MAX_VALUE, "Byte");
-            case Short sh -> v = (short)whole(s, Short.MIN_VALUE, Short.MAX_VALUE, "Short");
-            case Integer i -> v = (int)whole(s, Integer.MIN_VALUE, Integer.MAX_VALUE, "Int");
-            case Long l -> v = whole(s, Long.MIN_VALUE, Long.MAX_VALUE, "Long");
-            case Float f -> v = (float)decimal(s);
-            case Double d -> v = decimal(s);
-            case String str -> {
-               v = this.value.getValue();
-               if (n.parent.parent == null && "Status".equals(n.key) && !knownStatus((String)v)) {
-                  why = Ui.t(K + "bad.status");
-               }
+         Object cur = n.value;
+         if (cur instanceof Byte) {
+            v = (byte)whole(s, Byte.MIN_VALUE, Byte.MAX_VALUE, "Byte");
+         } else if (cur instanceof Short) {
+            v = (short)whole(s, Short.MIN_VALUE, Short.MAX_VALUE, "Short");
+         } else if (cur instanceof Integer) {
+            v = (int)whole(s, Integer.MIN_VALUE, Integer.MAX_VALUE, "Int");
+         } else if (cur instanceof Long) {
+            v = whole(s, Long.MIN_VALUE, Long.MAX_VALUE, "Long");
+         } else if (cur instanceof Float) {
+            v = (float)decimal(s);
+         } else if (cur instanceof Double) {
+            v = decimal(s);
+         } else if (cur instanceof String) {
+            v = this.value.getValue();
+            if (NbtEdit.tooLong((String)v)) {
+               throw new NbtScreen.Bad(Ui.t(K + "bad.value_long"));
             }
-            default -> {
+
+            if (n.parent.parent == null && "Status".equals(n.key) && !knownStatus((String)v)) {
+               why = Ui.t(K + "bad.status");
             }
          }
       } catch (NbtScreen.Bad bad) {
@@ -339,9 +615,9 @@ final class NbtScreen extends AtlasScreen {
       this.problem = why;
       this.value.setTextColor(why == null ? Ui.WHITE : Ui.YELLOW);
       if (why == null && v != null) {
-         this.originals.putIfAbsent(n, n.value);
          n.value = v;
          n.store();
+         this.differsStale = true;
       }
 
       this.suggest.edit(this.value, optionsFor(n));
@@ -393,27 +669,37 @@ final class NbtScreen extends AtlasScreen {
       return false;
    }
 
-   private int changes() {
-      int n = this.deleted;
-      for (Map.Entry<NbtScreen.Node, Object> e : this.originals.entrySet()) {
-         if (!Objects.equals(e.getKey().value, e.getValue())) {
-            n++;
+   private boolean differs() {
+      if (this.differsStale) {
+         this.differsStale = false;
+         NbtScreen.Node n = this.selected;
+         if (this.renamePending()) {
+            String from = n.name();
+            String to = this.nameText();
+            NbtEdit.rename(this.parentMap(n), from, to);
+            this.differs = NbtEdit.differs(this.pristine, this.root);
+            NbtEdit.rename(this.parentMap(n), to, from);
+         } else {
+            this.differs = NbtEdit.differs(this.pristine, this.root);
          }
       }
 
-      return n;
+      return this.differs;
    }
 
    private boolean canSave() {
-      return this.problem == null && this.changes() > 0;
+      return this.adding == null && this.problem == null && this.nameProblem == null && this.differs();
    }
 
    private void deleteSelected() {
       NbtScreen.Node n = this.selected;
       if (n != null && n.parent != null) {
+         this.nameProblem = null;
+         this.loading = true;
+         this.name.setValue(n.name());
+         this.loading = false;
          n.remove();
-         this.originals.keySet().removeIf(n::holds);
-         this.deleted++;
+         this.differsStale = true;
          this.select(n.parent);
          this.refill();
       }
@@ -444,12 +730,24 @@ final class NbtScreen extends AtlasScreen {
    }
 
    private void saveNow() {
-      if (!this.canSave()) {
+      this.commitName();
+      if (this.saving || !this.canSave()) {
          return;
       }
 
-      Game.open(this.mc, this.map);
-      this.save.accept(this.root);
+      this.saving = true;
+      this.saveFailed = null;
+      this.save.accept(NbtEdit.copy(this.root), this::failed);
+   }
+
+   boolean failed(String why) {
+      this.saving = false;
+      if (Game.screen(this.mc) != this) {
+         return false;
+      }
+
+      this.saveFailed = why;
+      return true;
    }
 
    @Override
@@ -464,7 +762,7 @@ final class NbtScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    static String type(Object v) {
@@ -472,48 +770,29 @@ final class NbtScreen extends AtlasScreen {
    }
 
    private static String badge(Object v) {
-      return switch (v) {
-         case Byte b -> "B";
-         case Short s -> "Sh";
-         case Integer i -> "I";
-         case Long l -> "L";
-         case Float f -> "F";
-         case Double d -> "D";
-         case String s -> "S";
-         case byte[] a -> "[B]";
-         case int[] a -> "[I]";
-         case long[] a -> "[L]";
-         case List<?> l -> "[ ]";
-         case Map<?, ?> m -> "{ }";
-         default -> "?";
-      };
-   }
-
-   private static int badgeColour(Object v) {
-      return switch (v) {
-         case Byte b -> 0xFFE0A070;
-         case Short s -> 0xFFE0A070;
-         case Integer i -> 0xFF8FB8FF;
-         case Long l -> 0xFF6FD0C8;
-         case Float f -> 0xFFF0A0D0;
-         case Double d -> 0xFFF0A0D0;
-         case String s -> 0xFFFFD84A;
-         case List<?> l -> 0xFFB48CFF;
-         case Map<?, ?> m -> 0xFFC8C8C8;
-         default -> 0xFF9AC48A;
-      };
+      if (v instanceof Byte) return "B";
+      if (v instanceof Short) return "Sh";
+      if (v instanceof Integer) return "I";
+      if (v instanceof Long) return "L";
+      if (v instanceof Float) return "F";
+      if (v instanceof Double) return "D";
+      if (v instanceof String) return "S";
+      if (v instanceof byte[]) return "[B]";
+      if (v instanceof int[]) return "[I]";
+      if (v instanceof long[]) return "[L]";
+      if (v instanceof List) return "[ ]";
+      if (v instanceof Map) return "{ }";
+      return "?";
    }
 
    private static String preview(Object v) {
-      return switch (v) {
-         case Map<?, ?> m -> Ui.plural(K + "tags", m.size());
-         case List<?> l -> Ui.plural(K + "entries", l.size());
-         case byte[] a -> Ui.plural(K + "bytes", a.length);
-         case int[] a -> Ui.plural(K + "ints", a.length);
-         case long[] a -> Ui.plural(K + "longs", a.length);
-         case String s -> s.length() > 60 ? s.substring(0, 60) + "…" : s;
-         default -> String.valueOf(v);
-      };
+      if (v instanceof Map<?, ?> m) return Ui.plural(K + "tags", m.size());
+      if (v instanceof List<?> l) return Ui.plural(K + "entries", l.size());
+      if (v instanceof byte[] a) return Ui.plural(K + "bytes", a.length);
+      if (v instanceof int[] a) return Ui.plural(K + "ints", a.length);
+      if (v instanceof long[] a) return Ui.plural(K + "longs", a.length);
+      if (v instanceof String s) return s.length() > 60 ? s.substring(0, 60) + "…" : s;
+      return String.valueOf(v);
    }
 
    private static String hint(NbtScreen.Node n) {
@@ -555,18 +834,24 @@ final class NbtScreen extends AtlasScreen {
       this.map.drawUnder(g, partial);
       this.hits.clear();
       g.layer();
-      Glass.panel(g, this.px, this.py, this.pw, this.ph);
-      g.fill(this.px, this.py, this.px + this.pw, this.py + this.ph, 0x66000000);
-
+      Glass.card(g, this.px, this.py, this.pw, this.ph);
       String head = this.font.plainSubstrByWidth(Ui.t(K + "heading", this.where), this.pw - 12);
-      g.text(this.font, head, this.px + 6, this.py + 7, Ui.WHITE);
-      g.fill(this.px + 1, this.py + 19, this.px + this.pw - 1, this.py + 20, Glass.RULE);
+      Glass.parts(g, this.px, this.py, this.pw, this.ph, this.py + 19, this.footerY - 5);
+      Glass.title(g, this.font, head, this.px, this.pw, this.px + 6, this.px + this.pw - 6, this.py + 7);
       this.drawTree(g, mouseX, mouseY);
       this.drawPicked(g, mouseX, mouseY);
       this.drawFooter(g, mouseX, mouseY);
       super.draw(g, mouseX, mouseY, partial);
-      if (this.problem != null && editable(this.selected)) {
+      if ((this.adding != null ? this.addProblem : this.problem) != null && (editable(this.selected) || this.adding != null)) {
          g.outline(this.value.getX(), this.value.getY(), this.value.getWidth(), this.value.getHeight(), Ui.YELLOW);
+      }
+
+      if ((this.adding != null ? this.addNameProblem : this.nameProblem) != null && this.name.visible) {
+         g.outline(this.name.getX(), this.name.getY(), this.name.getWidth(), this.name.getHeight(), Ui.YELLOW);
+      }
+
+      if (this.typeMenu && this.adding != null) {
+         this.drawTypeMenu(g, mouseX, mouseY);
       }
 
       this.suggest.draw(g, this.width, this.height, mouseX, mouseY);
@@ -601,8 +886,8 @@ final class NbtScreen extends AtlasScreen {
          x += 7;
          String b = badge(n.value);
          int bw = this.font.width(b) + 4;
-         g.fill(x, y + 1, x + bw, y + 10, badgeColour(n.value));
-         g.text(this.font, b, x + 2, y + 2, 0xFF000000, false);
+         g.fill(x, y + 1, x + bw, y + 10, NbtInk.of(n.value));
+         g.text(this.font, b, x + 2, y + 2, Glass.FIELD, false);
          x += bw + 4;
          int right = x0 + this.treeW - 4;
          if (row.path() != null && !row.path().isEmpty()) {
@@ -634,8 +919,7 @@ final class NbtScreen extends AtlasScreen {
          int knob = Math.max(10, track * track / Math.max(1, this.rows.size() * ROW));
          int at = y0 + (track - knob) * this.scroll / max;
          int sx = x0 + this.treeW - 2;
-         g.fill(sx, y0, sx + 2, y0 + track, 0x20FFFFFF);
-         g.fill(sx, at, sx + 2, at + knob, 0x80FFFFFF);
+         Glass.scrollbar(g, sx, y0, track, at, knob, false);
       }
    }
 
@@ -683,6 +967,11 @@ final class NbtScreen extends AtlasScreen {
          return;
       }
 
+      if (this.adding != null) {
+         this.drawAdd(g, mouseX, mouseY);
+         return;
+      }
+
       String name = n.name();
       String up = n.parent == null ? "" : (n.parent.parent == null ? this.top.name() : this.top.name() + " › " + n.parent.path().replace(".", " › ")) + " › ";
       int nameW = this.font.width(name);
@@ -698,52 +987,107 @@ final class NbtScreen extends AtlasScreen {
       g.text(this.font, up, x, y, Glass.NOTE);
       g.text(this.font, name, x + this.font.width(up), y, Ui.WHITE);
       y += 12;
-
       String b = badge(n.value);
       int bw = this.font.width(b) + 4;
-      g.fill(x, y, x + bw, y + 9, badgeColour(n.value));
-      g.text(this.font, b, x + 2, y + 1, 0xFF000000, false);
+      g.fill(x, y, x + bw, y + 9, NbtInk.of(n.value));
+      g.text(this.font, b, x + 2, y + 1, Glass.FIELD, false);
       g.text(this.font, type(n.value), x + bw + 4, y + 1, Glass.LABEL);
       y += 14;
-      g.text(this.font, Ui.t(K + "value"), x, y, Glass.LABEL);
-      y += 10 + BOX_H + 3;
-
-      String note = this.problem != null ? this.problem : editable(n) ? hint(n) : preview(n.value);
-      for (FormattedCharSequence line : this.font.split(Component.literal(note), w)) {
-         g.text(this.font, line, x, y, this.problem != null ? Ui.YELLOW : Glass.NOTE);
-         y += 10;
+      if (this.name.visible) {
+         g.text(this.font, Ui.t(K + "name"), x, y, Glass.LABEL);
       }
 
+      g.text(this.font, Ui.t(K + "value"), x, this.valueLabelY, Glass.LABEL);
+      y = this.valueY + BOX_H + 3;
+      String bad = this.nameProblem != null ? this.nameProblem : this.problem;
+      String note = bad != null ? bad : editable(n) ? hint(n) : preview(n.value);
+      y = this.note(g, note, bad != null, x, y, w);
       y = Math.max(y + 4, this.valueY + BOX_H + 26);
       boolean real = n.parent != null;
       int bw2 = (w - 4) / 2;
-      Glass.button(g, this.font, this.hits, x, y, bw2, BOX_H, Ui.t(K + "copy_path"), Ui.WHITE, mouseX, mouseY, real ? this::copyPath : null);
-      Glass.button(g, this.font, this.hits, x + bw2 + 4, y, w - bw2 - 4, BOX_H, Ui.t(K + "delete"), Glass.DANGER, mouseX, mouseY, real ? this::deleteSelected : null);
+      Glass.button(g, this.font, this.hits, x, y, bw2, BOX_H, Ui.t(K + "add"), ButtonKind.GO, mouseX, mouseY, n.container() && !this.saving ? this::startAdd : null);
+      Glass.button(g, this.font, this.hits, x + bw2 + 4, y, w - bw2 - 4, BOX_H, Ui.t(K + "copy_path"), ButtonKind.NORMAL, mouseX, mouseY, real ? this::copyPath : null);
+      Glass.button(g, this.font, this.hits, x, y + BOX_H + 4, w, BOX_H, Ui.t(K + "delete"), ButtonKind.DANGER, mouseX, mouseY, real && !this.saving ? this::deleteSelected : null);
+   }
+
+   private int note(Gfx g, String text, boolean bad, int x, int y, int w) {
+      for (FormattedCharSequence line : this.font.split(Component.literal(text), w)) {
+         g.text(this.font, line, x, y, bad ? Ui.YELLOW : Glass.NOTE);
+         y += 10;
+      }
+
+      return y;
+   }
+
+   private void drawAdd(Gfx g, int mouseX, int mouseY) {
+      int x = this.rightX;
+      int w = this.rightW;
+      int y = this.py + 22;
+      boolean ready = this.checkAdd();
+      String where = this.adding.parent == null ? this.top.name() : this.adding.name();
+      g.text(this.font, this.font.plainSubstrByWidth(Ui.t(K + "add.to", where), w), x, y, Ui.WHITE);
+      boolean fixed = this.adding.value instanceof List<?> l && NbtEdit.elementType(l) != null;
+      int typeY = this.py + 32;
+      Glass.button(g, this.font, this.hits, x, typeY, w, Glass.SMALL_BUTTON_H, Ui.t(K + "type") + ": " + this.typeName(this.addType) + (fixed ? "" : " ▾"), ButtonKind.NORMAL, mouseX, mouseY, fixed ? null : () -> this.typeMenu = !this.typeMenu);
+      if (this.name.visible) {
+         g.text(this.font, Ui.t(K + "name"), x, this.py + 48, Glass.LABEL);
+      }
+
+      if (this.value.visible) {
+         g.text(this.font, Ui.t(K + "value"), x, this.valueLabelY, Glass.LABEL);
+      }
+
+      y = (this.value.visible ? this.valueY : this.name.visible ? this.nameY : this.py + 48) + BOX_H + 3;
+      String bad = this.addNameProblem != null ? this.addNameProblem : this.addProblem;
+      y = this.note(g, bad == null ? "" : bad, true, x, y, w);
+      y = Math.max(y + 4, this.nameY + 2 * BOX_H + 30);
+      int bw = (w - 4) / 2;
+      Glass.button(g, this.font, this.hits, x, y, bw, BOX_H, Ui.t(K + "add.confirm"), ButtonKind.GO, mouseX, mouseY, ready ? this::confirmAdd : null);
+      Glass.button(g, this.font, this.hits, x + bw + 4, y, w - bw - 4, BOX_H, Ui.t("chunkatlas.map.cancel"), ButtonKind.NORMAL, mouseX, mouseY, this::cancelAdd);
+   }
+
+   private void drawTypeMenu(Gfx g, int mouseX, int mouseY) {
+      List<Ui.Item> items = new ArrayList<>();
+      for (NbtEdit.Type t : NbtEdit.Type.values()) {
+         items.add(Ui.Item.radio(this.typeName(t), t == this.addType, () -> {
+            this.chooseType(t);
+         }));
+      }
+
+      this.menuW = Glass.menuWidth(this.font, items);
+      this.menuH = Glass.menuHeight(items);
+      this.menuX = Math.min(this.rightX, this.width - this.menuW - 4);
+      this.menuY = Math.max(4, Math.min(this.py + 32 + 14, this.height - this.menuH - 4));
+      g.layer();
+      Glass.menu(g, this.font, this.hits, items, this.menuX, this.menuY, mouseX, mouseY);
    }
 
    private void drawFooter(Gfx g, int mouseX, int mouseY) {
       int y = this.footerY;
-      g.fill(this.px + 1, y - 5, this.px + this.pw - 1, y - 4, Glass.RULE);
       String save = Ui.t(K + "save");
       String cancel = Ui.t("chunkatlas.map.cancel");
       int sw = Math.max(64, this.font.width(save) + 20);
       int cw = Math.max(56, this.font.width(cancel) + 20);
       int right = this.px + this.pw - 6;
-      Glass.button(g, this.font, this.hits, right - sw, y, sw, BOX_H, save, Glass.ACCENT, mouseX, mouseY, this.canSave() ? this::saveNow : null);
-      Glass.button(g, this.font, this.hits, right - sw - 4 - cw, y, cw, BOX_H, cancel, Ui.WHITE, mouseX, mouseY, this::onClose);
-
+      Glass.button(g, this.font, this.hits, right - sw, y, sw, BOX_H, save, ButtonKind.MAIN, mouseX, mouseY, this.canSave() && !this.saving ? this::saveNow : null);
+      Glass.button(g, this.font, this.hits, right - sw - 4 - cw, y, cw, BOX_H, cancel, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
       String text;
       int colour = Glass.NOTE;
       if (this.suggest.open()) {
          text = Suggest.keysHint();
+      } else if (this.saveFailed != null) {
+         text = this.saveFailed;
+         colour = Ui.YELLOW;
       } else if (this.flash != null && System.currentTimeMillis() < this.flashUntil) {
          text = this.flash;
-      } else if (this.problem != null) {
+      } else if (this.adding != null) {
+         text = Ui.t(K + "finish_add");
+         colour = Ui.YELLOW;
+      } else if (this.problem != null || this.nameProblem != null) {
          text = Ui.t(K + "fix_first");
          colour = Ui.YELLOW;
       } else {
-         int n = this.changes();
-         text = n == 0 ? "" : Ui.plural(K + "unsaved", n);
+         text = this.differs() ? Ui.t(K + "unsaved") : "";
       }
 
       int room = right - sw - 4 - cw - 6 - (this.px + 6);
@@ -756,9 +1100,18 @@ final class NbtScreen extends AtlasScreen {
          return true;
       }
 
+      if (this.saving) {
+         return true;
+      }
+
       double x = mouseX;
       double y = mouseY;
       if (this.suggest.mouseClicked(x, y, this.width, this.height)) {
+         return true;
+      }
+
+      if (this.typeMenu && !Glass.over((int)x, (int)y, this.menuX, this.menuY, this.menuW, this.menuH)) {
+         this.typeMenu = false;
          return true;
       }
 
@@ -774,6 +1127,7 @@ final class NbtScreen extends AtlasScreen {
             int i = (int)((y - this.treeY + this.scroll) / ROW);
             if (i >= 0 && i < this.rows.size()) {
                NbtScreen.Node n = this.rows.get(i).node();
+               this.commitName();
                boolean searching = !this.searchText.trim().isEmpty();
                if (n != this.selected) {
                   this.select(n);
@@ -801,6 +1155,11 @@ final class NbtScreen extends AtlasScreen {
    }
 
    @Override
+   protected boolean onChar(int codepoint, int mods) {
+      return this.saving || super.onChar(codepoint, mods);
+   }
+
+   @Override
    protected boolean onScroll(double x, double y, double scrollX, double scrollY) {
       if (Glass.over((int)x, (int)y, this.treeX, this.treeY, this.treeW, this.treeH) && this.maxScroll() > 0) {
          this.scroll = Math.max(0, Math.min(this.maxScroll(), this.scroll - (int)Math.round(scrollY * ROW * 2)));
@@ -816,12 +1175,48 @@ final class NbtScreen extends AtlasScreen {
          return true;
       }
 
+      if (this.saving) {
+         if (Keys.escape(keyCode)) {
+            this.onClose();
+         }
+
+         return true;
+      }
+
       if (this.suggest.keyPressed(keyCode, scanCode, modifiers)) {
          return true;
       }
 
       if (Keys.escape(keyCode)) {
-         this.onClose();
+         if (this.typeMenu) {
+            this.typeMenu = false;
+         } else if (this.adding != null) {
+            this.cancelAdd();
+         } else {
+            this.onClose();
+         }
+
+         return true;
+      }
+
+      boolean typing = this.search.isFocused() || this.name.isFocused() || this.value.isFocused();
+      if (this.adding == null && !typing && keyCode == InputConstants.KEY_INSERT && this.selected != null && this.selected.container()) {
+         this.startAdd();
+         return true;
+      }
+
+      if (this.adding == null && keyCode == InputConstants.KEY_DELETE && !typing) {
+         this.deleteSelected();
+         return true;
+      }
+
+      if (Keys.confirm(keyCode) && this.adding != null && (this.name.isFocused() || this.value.isFocused())) {
+         this.confirmAdd();
+         return true;
+      }
+
+      if (Keys.confirm(keyCode) && this.name.isFocused()) {
+         this.commitName();
          return true;
       }
 

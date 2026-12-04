@@ -1,7 +1,9 @@
 package dev.chunkatlas.gui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.chunkatlas.minimap.Config;
 import org.junit.jupiter.api.Test;
 
 class MarkClustersTest {
@@ -45,5 +47,21 @@ class MarkClustersTest {
       assertEquals(6, MobMarks.size(2.0));
       assertEquals(MobMarks.LARGE, MobMarks.size(4.0));
       assertEquals(MobMarks.LARGE, MobMarks.size(64.0));
+   }
+
+   @Test
+   void faceSizeFollowsTheZoomAndTheSetting() {
+      Config.RadarSize normal = Config.RadarSize.NORMAL;
+      double[] zooms = {0.25, 1.0, 2.0, 4.0, 64.0};
+      int[] world = {8, 8, 12, 16, 16};
+      int[] minimap = {6, 6, 8, 12, 12};
+      for (int i = 0; i < zooms.length; i++) {
+         assertEquals(world[i], MobMarks.face(zooms[i], true, normal), "world map at " + zooms[i]);
+         assertEquals(minimap[i], MobMarks.face(zooms[i], false, normal), "minimap at " + zooms[i]);
+         for (boolean w : new boolean[]{true, false}) {
+            int s = MobMarks.face(zooms[i], w, normal);
+            assertTrue(MobMarks.face(zooms[i], w, Config.RadarSize.SMALL) < s && s < MobMarks.face(zooms[i], w, Config.RadarSize.LARGE));
+         }
+      }
    }
 }

@@ -6,18 +6,16 @@ import dev.chunkatlas.engine.ChunkTasks;
 import dev.chunkatlas.engine.TaskBook;
 import dev.chunkatlas.gui.Ui;
 import dev.chunkatlas.net.AtlasNet;
+import dev.chunkatlas.port.ClientNet;
+import dev.chunkatlas.port.Events;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 
 public final class Generating {
    private static final long SHOWN_AFTER = 3000L;
-
    private static int local;
    private static ChunkGeneration.Progress localEnded;
    private static int remoteId;
@@ -31,14 +29,13 @@ public final class Generating {
    private static long startedAt;
    private static long endedAt;
    private static String problem;
-
    private static final double[] RATE = new double[ChunkGeneration.Speed.values().length];
 
    private Generating() {
    }
 
    static void register() {
-      ClientPlayNetworking.registerGlobalReceiver(AtlasNet.GenerateProgress.TYPE, (p, ctx) -> {
+      ClientNet.receive(AtlasNet.GenerateProgress.TYPE, p -> {
          if (p.id() != remoteId || remote == null) {
             return;
          }
@@ -53,7 +50,7 @@ public final class Generating {
             ended();
          }
       });
-      ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+      Events.clientTick(mc -> {
          if (local != 0 && endedAt == 0L) {
             ChunkGeneration.Progress p = progress();
             if (p == null || p.state().ended()) {
@@ -61,7 +58,7 @@ public final class Generating {
             }
          }
       });
-      ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
+      Events.left(mc -> {
          local = 0;
          localEnded = null;
          remote = null;
@@ -82,7 +79,7 @@ public final class Generating {
          try {
             made = server.submit(() -> {
                ChunkTasks tasks = ChunkTasks.of(server);
-               TaskBook.Task t = tasks == null ? null : tasks.addPicked(dim, chunks, at.ordinal(), finish);
+               TaskBook.Task t = tasks == null ? null : tasks.addPicked(dim, chunks, at.ordinal(), finish, mc.player.getStringUUID());
                return t == null ? 0 : t.id;
             }).get(5L, java.util.concurrent.TimeUnit.SECONDS);
          } catch (Exception e) {
@@ -110,7 +107,7 @@ public final class Generating {
          });
          List<ChunkSelection> pieces = pieces(chunks);
          for (int i = 0; i < pieces.size(); i++) {
-            ClientPlayNetworking.send(new AtlasNet.GenerateRequest(id, dim, at.ordinal(), finish, i == pieces.size() - 1, pieces.get(i)));
+            ClientNet.send(new AtlasNet.GenerateRequest(id, dim, at.ordinal(), finish, i == pieces.size() - 1, pieces.get(i)));
          }
 
          local = 0;
@@ -130,7 +127,7 @@ public final class Generating {
    }
 
    public static boolean remoteReady() {
-      return ServerLink.canEdit() && ClientPlayNetworking.canSend(AtlasNet.GenerateRequest.TYPE);
+      return ServerLink.canEdit() && ServerLink.canSend(AtlasNet.GenerateRequest.TYPE);
    }
 
    private static List<ChunkSelection> pieces(ChunkSelection chunks) {
@@ -231,16 +228,16 @@ public final class Generating {
       pausing = on;
       if (local != 0) {
          TaskClient.pause(local, on);
-      } else if (remote != null && ClientPlayNetworking.canSend(AtlasNet.GenerateControl.TYPE)) {
-         ClientPlayNetworking.send(new AtlasNet.GenerateControl(remoteId, on ? AtlasNet.GenerateControl.PAUSE : AtlasNet.GenerateControl.RESUME));
+      } else if (remote != null && ServerLink.canSend(AtlasNet.GenerateControl.TYPE)) {
+         ClientNet.send(new AtlasNet.GenerateControl(remoteId, on ? AtlasNet.GenerateControl.PAUSE : AtlasNet.GenerateControl.RESUME));
       }
    }
 
    public static void stop() {
       if (local != 0) {
          TaskClient.cancel(local);
-      } else if (remote != null && ClientPlayNetworking.canSend(AtlasNet.GenerateControl.TYPE)) {
-         ClientPlayNetworking.send(new AtlasNet.GenerateControl(remoteId, AtlasNet.GenerateControl.STOP));
+      } else if (remote != null && ServerLink.canSend(AtlasNet.GenerateControl.TYPE)) {
+         ClientNet.send(new AtlasNet.GenerateControl(remoteId, AtlasNet.GenerateControl.STOP));
       }
    }
 

@@ -1,6 +1,7 @@
 package dev.chunkatlas.port;
 
 import java.util.Set;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -15,6 +16,11 @@ public final class Players {
 
    public static void teleport(ServerPlayer player, ServerLevel level, double x, double y, double z) {
       player.teleportTo(level, x, y, z, Set.of(), player.getYRot(), player.getXRot(), false);
+   }
+
+   public static void teleportWithVehicle(ServerPlayer player, ServerLevel level, double x, double y, double z) {
+      net.minecraft.world.entity.Entity v = player.getRootVehicle();
+      v.teleportTo(level, x, y, z, Set.of(), v.getYRot(), v.getXRot(), false);
    }
 
    public static void sound(ServerLevel level, ServerPlayer player, String id) {
@@ -34,5 +40,18 @@ public final class Players {
 
       level.sendParticles(to, options, true, false, x, y, z, count, spread, spread, spread, 0.0);
       return true;
+   }
+
+   public static boolean isOp(ServerPlayer player) {
+      return ((ServerLevel)player.level()).getServer().getPlayerList().isOp(player.nameAndId());
+   }
+
+   public static boolean particles(ServerLevel level, ServerPlayer to, String id, int colour, double x, double y, double z, int count, double spread) {
+      if (colour >= 0 && id != null && id.strip().equals("minecraft:dust")) {
+         level.sendParticles(to, new DustParticleOptions(colour & 0xFFFFFF, 1.0F), true, false, x, y, z, count, spread, spread, spread, 0.0);
+         return true;
+      }
+
+      return particles(level, to, id, x, y, z, count, spread);
    }
 }

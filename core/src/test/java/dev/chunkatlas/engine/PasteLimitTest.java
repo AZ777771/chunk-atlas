@@ -45,12 +45,9 @@ class PasteLimitTest {
       assertFalse(placed.contains(1, 1));
       assertFalse(limit.ring().contains(-1, 0));
       assertFalse(limit.band().contains(5, 0));
-
       assertFalse(limit.ring().contains(1, 1));
-
       assertTrue(limit.protects(1, 1) && limit.protects(-1, 0) && limit.protects(5, 0));
       assertFalse(limit.protects(40, 40));
-
       assertEquals(limit.ring().size(), limit.ring(placed, 2).size());
       limit.ring(placed, 2).forEach((x, z) -> assertTrue(limit.ring().contains(x, z)));
    }
@@ -58,11 +55,9 @@ class PasteLimitTest {
    @Test
    void theServerNeverClearsMoreThanTheMapShowed() {
       ChunkSelection shown = square(0, 0, 2, 2);
-
       BlendRing.Saved map = (x, z) -> !(x == 4 && z == 4) && !(x == 0 && z == 0);
       PasteLimit limit = PasteLimit.of(shown, 2, true, new ChunkSelection(), map, true);
       assertFalse(limit.ring().contains(4, 4));
-
       ChunkSelection serverPlaced = square(0, 0, 2, 2);
       serverPlaced.remove(0, 0);
       ChunkSelection ring = limit.ring(serverPlaced, 2);

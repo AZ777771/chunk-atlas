@@ -1,5 +1,6 @@
 package dev.chunkatlas.gui;
 
+import dev.chunkatlas.engine.Clamp;
 import dev.chunkatlas.port.Gfx;
 import java.util.List;
 import java.util.function.Consumer;
@@ -7,8 +8,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 
 final class PasteBar {
-   private static final int GO = 0xFF7EE07E;
-   private static final int ROW_H = Glass.ICON + 4;
    private boolean open;
    private int[] held;
    private int top;
@@ -83,16 +82,15 @@ final class PasteBar {
       }
 
       int cw = inner + 2 * Glass.INSET + 4;
-      int ch = rows.size() * ROW_H + 2 * Glass.INSET;
-      int cx = Math.clamp(tile[0] + tile[2] / 2 - cw / 2, Glass.MARGIN, Math.max(Glass.MARGIN, width - Glass.MARGIN - cw));
+      int ch = rows.size() * (Glass.ICON + 4) + 2 * Glass.INSET;
+      int cx = Clamp.clamp(tile[0] + tile[2] / 2 - cw / 2, Glass.MARGIN, Math.max(Glass.MARGIN, width - Glass.MARGIN - cw));
       int cy = this.top - 3 - ch;
       this.card = new int[]{cx, cy, cw, ch};
-      g.fill(cx, cy, cx + cw, cy + ch, Glass.MENU);
-      g.outline(cx, cy, cw, ch, Glass.MENU_EDGE);
+      UiPieces.MENU.draw(g, cx, cy, cw, ch);
       List<Component> tip = null;
       int y = cy + Glass.INSET;
       for (List<PasteFold.Part> row : rows) {
-         Glass.Bar line = new Glass.Bar(false).floating();
+         Glass.Bar line = new Glass.Bar(false).floating().inCard();
          for (PasteFold.Part p : row) {
             this.add(line, p, s, true);
          }
@@ -102,7 +100,7 @@ final class PasteBar {
             tip = t;
          }
 
-         y += ROW_H;
+         y += (Glass.ICON + 4);
       }
 
       return tip;
@@ -126,7 +124,7 @@ final class PasteBar {
                   case "keep" -> bar.word(p.text(), s.keep() ? Glass.ACCENT : Glass.SOFT, () -> s.setKeep().accept(true));
                   case "smart" -> BlendOptions.smart(bar, p.text(), inCard, !s.server());
                   case "cancel" -> bar.word(p.text(), Ui.WHITE, s.cancel());
-                  default -> bar.word(p.text(), GO, s.place());
+                  default -> bar.word(p.text(), Glass.GO, s.place());
                }
             }
          }

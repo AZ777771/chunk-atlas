@@ -24,7 +24,6 @@ final class ForceLoad {
 
    static ConfirmEditScreen.Also change(MapScreen map, WorldLayout.Dimension d, ChunkSelection chunks, boolean on, int dataVersion) {
       Minecraft mc = Minecraft.getInstance();
-
       String done = on ? "chunkatlas.fields.force_load.done" : "chunkatlas.fields.force_load.undone";
       IntegratedServer server = mc.getSingleplayerServer();
       if (map.live() != null && server != null) {

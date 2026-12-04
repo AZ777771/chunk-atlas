@@ -1,0 +1,17 @@
+{
+  "name": "Modern",
+  "parent": "base",
+  "icons": "white",
+  "colours": {
+    "panel": "#FF1B1C21", "panel-edge": "#FF2C2E36", "menu": "#FF1B1C21", "menu-edge": "#FF2C2E36", "chip": "#FF1B1C21", "icon-shadow": "#00000000", "compass-bar": "#FF1B1C21", "note": "#FFA5A8B0"
+  },
+  "numbers": { "map-bar-pad": 2, "map-box-pad": 2, "map-tabs-pad": 2 },
+  "pieces": {
+    "map-bar": { "fill": "@panel" },
+    "map-box": { "fill": "@panel" },
+    "map-tabs": { "fill": "@panel" },
+    "map-text": { "fill": "@chip" },
+    "map-cell-hover": { "fill": "#FF282A32" },
+    "map-cell-chosen": { "fill": "#FF34425A" }
+  }
+}

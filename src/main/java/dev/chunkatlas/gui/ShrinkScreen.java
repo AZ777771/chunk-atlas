@@ -25,9 +25,9 @@ final class ShrinkScreen extends AtlasScreen {
    private static final int[] PLAYED = {0, 1, 2, 5, 10, 15, 30, 60, 120};
    private static final int[] SPAWN = {0, 128, 256, 512, 1024, 2048, 4096};
    private static final int[] BORDER = {0, 1, 2, 4, 8, 16};
-
    private static final int AROUND_PLAYER = 8;
-   private static final int SLIDER_ROW = 26;
+   private static final int SLIDER_ROW = 32;
+   private static final int START_AT_MOST = 15;
 
    private final Minecraft mc = Minecraft.getInstance();
    private final Screen parent;
@@ -40,26 +40,28 @@ final class ShrinkScreen extends AtlasScreen {
    private final Integer playerX;
    private final Integer playerZ;
    private final long regionBytes;
-
    private final BiConsumer<ChunkSelection, Boolean> onDone;
    private final Map<Long, RegionFacts> facts = new ConcurrentHashMap<>();
    private final RuleList rules;
    private final ChunkFilter.Context ctx;
    private final List<Ui.Hit> hits = new ArrayList<>();
    private final List<Ui.Hit> overlayHits = new ArrayList<>();
-   private final ShrinkScreen.Slide[] slides;
+   private final ShrinkScreen.Slide played;
+   private final ShrinkScreen.Slide spawn;
+   private final ShrinkScreen.Slide border;
+   private final List<ShrinkScreen.Slide> slides;
    private volatile int loaded;
    private volatile boolean ready;
    private volatile boolean failed;
    private volatile boolean cancelled;
-
    private ChunkSelection kept = new ChunkSelection();
    private ChunkSelection deleted = new ChunkSelection();
    private long freed;
    private int generation;
+   private int shown;
+   private boolean untouched = true;
    private int ticks;
    private int lastLoaded = -1;
-
    private ChunkSelection ruleKept = new ChunkSelection();
    private ShrinkScreen.Reading reading;
    private int scroll;
@@ -110,11 +112,10 @@ final class ShrinkScreen extends AtlasScreen {
       );
       this.rules = new RuleList(this.font, spawnX != null, playerX != null, worldVersion, this::rulesChanged);
       this.rules.load(ChunkFilter.empty());
-      this.slides = new ShrinkScreen.Slide[]{
-         new ShrinkScreen.Slide("chunkatlas.shrink.played", PLAYED, 2, "minutes"),
-         new ShrinkScreen.Slide("chunkatlas.shrink.within_spawn", SPAWN, spawnX == null ? 0 : 3, "blocks"),
-         new ShrinkScreen.Slide("chunkatlas.shrink.border", BORDER, 4, "chunks")
-      };
+      this.played = new ShrinkScreen.Slide("chunkatlas.shrink.played", PLAYED, 2, "minutes");
+      this.spawn = new ShrinkScreen.Slide("chunkatlas.shrink.within_spawn", SPAWN, 3, "blocks");
+      this.border = new ShrinkScreen.Slide("chunkatlas.shrink.border", BORDER, 4, "chunks");
+      this.slides = spawnX == null ? List.of(this.played, this.border) : List.of(this.played, this.spawn, this.border);
       this.load();
    }
 
@@ -154,9 +155,9 @@ final class ShrinkScreen extends AtlasScreen {
 
    private void work() {
       int gen = ++this.generation;
-      long playedTicks = this.slides[0].value() * 60L * 20L;
-      int spawnRadius = this.spawnX == null ? 0 : this.slides[1].value();
-      int border = this.slides[2].value();
+      long playedTicks = this.played.value() * 60L * 20L;
+      int spawnRadius = this.spawnX == null ? 0 : this.spawn.value();
+      int border = this.border.value();
       ChunkFilter filter = this.rules.filter(0);
       ChunkRule quick = filter.isEmpty() ? null : filter.toRule(this.ctx);
       ChunkSelection fromRules = this.ruleKept.copy();
@@ -216,9 +217,16 @@ final class ShrinkScreen extends AtlasScreen {
                this.kept = grown;
                this.deleted = gone;
                this.freed = bytes;
+               this.shown = gen;
+               if (this.ready && this.untouched && gone.isEmpty() && this.played.value() < START_AT_MOST) {
+                  this.played.at++;
+                  this.work();
+                  return;
+               }
+
                if (this.mapScreen != null) {
-                  this.mapScreen.preview(grown, MapScreen.KEPT);
-                  this.mapScreen.previewAlso(gone, MapScreen.DIMMED);
+                  this.mapScreen.preview(grown, MapInk.KEPT);
+                  this.mapScreen.previewAlso(gone, MapInk.DIMMED);
                }
             }
          });
@@ -239,6 +247,7 @@ final class ShrinkScreen extends AtlasScreen {
    }
 
    private void rulesChanged() {
+      this.untouched = false;
       ChunkFilter filter = this.rules.filter(0);
       if (this.reading != null) {
          this.reading.cancelled = true;
@@ -306,11 +315,11 @@ final class ShrinkScreen extends AtlasScreen {
    }
 
    private boolean busy() {
-      return !this.ready || this.reading != null;
+      return !this.ready || this.reading != null || this.shown != this.generation;
    }
 
    boolean tourReady() {
-      return this.ready && this.reading == null;
+      return !this.busy();
    }
 
    String tourResult() {
@@ -322,7 +331,7 @@ final class ShrinkScreen extends AtlasScreen {
    }
 
    private void finish(boolean deleteNow) {
-      if (!this.busy() && !this.deleted.isEmpty()) {
+      if (!this.busy() && !this.deleted.isEmpty() && this.rules.usable()) {
          Game.open(this.mc, this.parent);
          this.onDone.accept(this.deleted, deleteNow);
       }
@@ -347,7 +356,7 @@ final class ShrinkScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
@@ -369,7 +378,7 @@ final class ShrinkScreen extends AtlasScreen {
       int mx = covered ? -1000 : mouseX;
       int my = covered ? -1000 : mouseY;
       int[] b = RulePanel.bounds(this.width, this.height);
-      int body = RulePanel.frame(g, this.font, b, Ui.t("chunkatlas.shrink.title"), null);
+      int body = RulePanel.frame(g, this.font, b, Ui.t("chunkatlas.shrink.title_in", Ui.dimension(this.index.dimension().id())), null);
 
       int lx = RulePanel.leftX(b);
       int lw = RulePanel.leftW(b);
@@ -379,7 +388,7 @@ final class ShrinkScreen extends AtlasScreen {
       this.viewBottom = RulePanel.footerTop(b) - 4;
       int view = this.viewBottom - this.viewTop;
       int listW = lw - RulePanel.BAR_W - 4;
-      int slidersH = this.slides.length * SLIDER_ROW + 14;
+      int slidersH = this.slides.size() * SLIDER_ROW + 14;
       int rulesY = this.viewTop - this.scroll + slidersH;
       this.content = slidersH + this.rules.layout(lx, rulesY, listW, this.viewTop, this.viewBottom);
       int max = Math.max(0, this.content - view);
@@ -393,12 +402,12 @@ final class ShrinkScreen extends AtlasScreen {
       int sy = this.viewTop - this.scroll;
       for (ShrinkScreen.Slide s : this.slides) {
          boolean shown = sy >= this.viewTop && sy + SLIDER_ROW - 4 <= this.viewBottom;
-         s.box = shown ? new int[]{lx, sy + 11, listW, 12} : null;
-         boolean hot = this.dragging == s || (shown && Glass.over(mx, my, lx, sy + 9, listW, 14));
+         s.box = shown ? new int[]{lx, sy + 12, listW, 14} : null;
+         boolean hot = this.dragging == s || (shown && Glass.over(mx, my, lx, sy + 11, listW, 16));
          String value = Ui.amount(s.value(), s.unit);
          g.text(this.font, Ui.fit(this.font, Ui.t(s.key), listW - this.font.width(value) - 6), lx, sy, Ui.WHITE);
          g.text(this.font, value, lx + listW - this.font.width(value), sy, s.at == 0 ? Glass.LABEL : Glass.ACCENT);
-         RulePanel.slider(g, lx, sy + 11, listW, 12, s.fraction(), hot);
+         RulePanel.slider(g, lx, sy + 12, listW, 14, s.fraction(), hot);
          sy += SLIDER_ROW;
       }
 
@@ -413,7 +422,7 @@ final class ShrinkScreen extends AtlasScreen {
 
       int rx = RulePanel.rightX(b);
       int ry = body + 5;
-      for (FormattedCharSequence line : this.font.split(Component.translatable("chunkatlas.shrink.always_kept"), RulePanel.RIGHT_W)) {
+      for (FormattedCharSequence line : this.font.split(Component.translatable("chunkatlas.shrink.always_kept"), RulePanel.rightW())) {
          g.text(this.font, line, rx, ry, Glass.LABEL);
          ry += 10;
       }
@@ -427,6 +436,13 @@ final class ShrinkScreen extends AtlasScreen {
       this.fact(g, rx, ry, Ui.t("chunkatlas.shrink.deletes"), known ? Ui.count(this.deleted.size()) : "–", Glass.DANGER);
       ry += 12;
       this.fact(g, rx, ry, Ui.t("chunkatlas.shrink.frees"), known && !this.deleted.isEmpty() ? Ui.size(this.freed) : "–", Ui.WHITE);
+      if (!this.busy() && this.deleted.isEmpty() && !this.failed) {
+         ry += 18;
+         for (FormattedCharSequence line : this.font.split(Component.translatable("chunkatlas.shrink.keeps_all"), RulePanel.rightW())) {
+            g.text(this.font, line, rx, ry, Glass.WARNING);
+            ry += 10;
+         }
+      }
 
       int fy = RulePanel.footerY(b);
       String deleteText = Ui.t("chunkatlas.shrink.delete");
@@ -438,10 +454,10 @@ final class ShrinkScreen extends AtlasScreen {
       int dx = b[0] + b[2] - RulePanel.PAD - dw;
       int sx = dx - 6 - sw;
       int cx = sx - 6 - cw;
-      boolean can = !this.busy() && !this.deleted.isEmpty();
-      Glass.button(g, this.font, this.hits, dx, fy, dw, RulePanel.CTRL, deleteText, Glass.DANGER, mx, my, can ? () -> this.finish(true) : null);
-      Glass.button(g, this.font, this.hits, sx, fy, sw, RulePanel.CTRL, selectText, Ui.WHITE, mx, my, can ? () -> this.finish(false) : null);
-      Glass.button(g, this.font, this.hits, cx, fy, cw, RulePanel.CTRL, cancelText, Ui.WHITE, mx, my, this::onClose);
+      boolean can = !this.busy() && !this.deleted.isEmpty() && this.rules.usable();
+      Glass.button(g, this.font, this.hits, dx, fy, dw, RulePanel.CTRL, deleteText, ButtonKind.DANGER, mx, my, can ? () -> this.finish(true) : null);
+      Glass.button(g, this.font, this.hits, sx, fy, sw, RulePanel.CTRL, selectText, ButtonKind.NORMAL, mx, my, can ? () -> this.finish(false) : null);
+      Glass.button(g, this.font, this.hits, cx, fy, cw, RulePanel.CTRL, cancelText, ButtonKind.NORMAL, mx, my, this::onClose);
       int statusW = cx - 8 - lx;
       int regions = this.index.regions().size();
       String status;
@@ -475,7 +491,7 @@ final class ShrinkScreen extends AtlasScreen {
 
    private void fact(Gfx g, int x, int y, String label, String value, int colour) {
       g.text(this.font, label, x, y, Glass.LABEL);
-      g.text(this.font, value, x + RulePanel.RIGHT_W - this.font.width(value), y, colour);
+      g.text(this.font, value, x + RulePanel.rightW() - this.font.width(value), y, colour);
    }
 
    private int maxScroll() {
@@ -491,6 +507,7 @@ final class ShrinkScreen extends AtlasScreen {
       int at = (int)Math.round(Math.max(0.0, Math.min(1.0, along)) * (s.steps.length - 1));
       if (at != s.at) {
          s.at = at;
+         this.untouched = false;
          this.work();
       }
    }

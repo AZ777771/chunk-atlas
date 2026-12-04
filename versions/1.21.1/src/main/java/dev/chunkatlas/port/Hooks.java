@@ -1,6 +1,7 @@
 package dev.chunkatlas.port;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import dev.chunkatlas.engine.GuiDepth;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -23,10 +24,6 @@ import net.minecraft.world.level.chunk.LevelChunk;
 public final class Hooks {
    private static final float HUD_LAYER = 200.0F;
 
-   private static final int CROSSHAIR_LAYER = 1;
-
-   private static final int CHAT_LAYER = 11;
-
    private Hooks() {
    }
 
@@ -44,11 +41,14 @@ public final class Hooks {
    }
 
    public static void hud(String id, Under under, Hud hud) {
-      float z = ((under == Under.CHAT ? CHAT_LAYER : CROSSHAIR_LAYER) - 0.5F) * HUD_LAYER;
+      float z = under == Under.CHAT ? GuiDepth.HUD_UNDER_CHAT : GuiDepth.HUD_UNDER_CROSSHAIR;
       HudRenderCallback.EVENT.register((g, delta) -> {
          g.pose().pushPose();
          g.pose().translate(0.0F, 0.0F, z);
-         hud.draw(Gfx.of(g), delta.getGameTimeDeltaPartialTick(true));
+         Gfx gfx = Gfx.of(g);
+         gfx.base();
+         hud.draw(gfx, delta.getGameTimeDeltaPartialTick(true));
+         gfx.unbase();
          g.pose().popPose();
       });
    }
@@ -76,10 +76,8 @@ public final class Hooks {
       Screens.getButtons(screen).add(widget);
    }
 
-   public static SpriteIconButton iconButton(Component tooltip, Button.OnPress onPress, String sprite) {
-      SpriteIconButton b = SpriteIconButton.builder(tooltip, onPress, true).sprite(ResourceLocation.parse(sprite), 16, 16).size(20, 20).build();
-      b.setTooltip(Tooltip.create(tooltip));
-      return b;
+   public static boolean isIconButton(Button button) {
+      return button instanceof SpriteIconButton;
    }
 
    public static void serverChunkLoaded(BiConsumer<ServerLevel, LevelChunk> loaded) {

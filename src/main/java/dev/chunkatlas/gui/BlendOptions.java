@@ -30,7 +30,7 @@ final class BlendOptions {
    }
 
    static Glass.Bar row(boolean usable, Integer lift) {
-      Glass.Bar bar = new Glass.Bar(false).floating();
+      Glass.Bar bar = new Glass.Bar(false).floating().inCard();
       bar.label(Ui.t("chunkatlas.paste.blend"), usable ? Glass.LABEL : Glass.OFF);
       for (int n : WIDTHS) {
          width(bar, n, n == 0 ? Ui.t("chunkatlas.paste.blend.off") : Integer.toString(n), usable);

@@ -23,9 +23,7 @@ public record ServerEdit(
    BitSet done
 ) {
    public static final byte PLACE = 0;
-
    public static final byte CLEAR = 1;
-
    public static final byte CLEAR_ENTITIES = 2;
 
    public static ServerEdit atRestart(long id, ChunkEdits.Kind kind, String dimension, String who, ChunkSelection chunks) {

@@ -5,11 +5,11 @@ import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.ChunkTasks;
 import dev.chunkatlas.net.AtlasNet;
 import dev.chunkatlas.net.TaskWire;
+import dev.chunkatlas.port.ServerNet;
 import java.util.Map;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -18,7 +18,6 @@ final class Tasks {
    private static int ticks;
    private static int toldTasks = -1;
    private static int toldBorders = -1;
-
    private static final java.util.Set<java.util.UUID> joined = new java.util.HashSet<>();
 
    private Tasks() {
@@ -27,6 +26,7 @@ final class Tasks {
    static void register() {
       ServerLifecycleEvents.SERVER_STARTED.register(server -> {
          Borders.options(ServerSettings.borderOptions());
+         ChunkTasks.pauseRules(ServerSettings.pauseRules());
          ChunkTasks.started(server, true);
          Borders.started(server);
       });
@@ -37,7 +37,13 @@ final class Tasks {
       ServerTickEvents.END_SERVER_TICK.register(Tasks::tick);
       ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> joined.add(handler.getPlayer().getUUID())));
       ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> server.execute(() -> joined.remove(handler.getPlayer().getUUID())));
-      ServerPlayNetworking.registerGlobalReceiver(AtlasNet.TaskCommand.TYPE, (c, ctx) -> command(ctx.server(), ctx.player(), c));
+      ServerNet.receive(AtlasNet.TaskCommand.TYPE, (server, player, c) -> command(server, player, c));
+   }
+
+   static void heardFrom(MinecraftServer server, ServerPlayer player) {
+      if (joined.remove(player.getUUID())) {
+         tell(server, player, true, Map.of());
+      }
    }
 
    private static void tick(MinecraftServer server) {
@@ -61,7 +67,7 @@ final class Tasks {
             return true;
          }
 
-         if (!ServerPlayNetworking.canSend(p, AtlasNet.TasksUpdate.TYPE)) {
+         if (!Peers.canSend(p, AtlasNet.TasksUpdate.TYPE)) {
             return ticks % 1200 == 0;
          }
 
@@ -89,8 +95,8 @@ final class Tasks {
    }
 
    private static void tell(MinecraftServer server, ServerPlayer p, boolean full, Map<Integer, ChunkSelection> fresh) {
-      if (ServerPlayNetworking.canSend(p, AtlasNet.TasksUpdate.TYPE)) {
-         ServerPlayNetworking.send(p, TaskWire.update(ChunkTasks.of(server), Borders.of(server), ServerEdits.mayEdit(p), full, fresh));
+      if (Peers.canSend(p, AtlasNet.TasksUpdate.TYPE)) {
+         ServerNet.send(p, TaskWire.update(ChunkTasks.of(server), Borders.of(server), ServerEdits.mayEdit(p), full, fresh));
       }
    }
 
@@ -100,10 +106,11 @@ final class Tasks {
          return;
       }
 
-      String why = TaskWire.apply(ChunkTasks.of(server), Borders.of(server), c);
+      String why = TaskWire.apply(ChunkTasks.of(server), Borders.of(server), c, player.getStringUUID());
       if (why != null) {
          ServerEdits.reply(player, c.id(), false, why, 0, 0);
       } else if (c.action() == AtlasNet.TaskCommand.ADD) {
+         ServerEdits.reply(player, c.id(), true, "", 0, 0);
          server.sendSystemMessage(net.minecraft.network.chat.Component.literal("[Chunk Atlas] " + player.getScoreboardName() + " added a chunk task in " + c.dimension()));
       }
 

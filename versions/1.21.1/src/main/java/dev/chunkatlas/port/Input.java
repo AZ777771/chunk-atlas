@@ -30,4 +30,12 @@ public final class Input {
    public static void press(AbstractButton button) {
       button.onPress();
    }
+
+   public static void cursorToEnd(net.minecraft.client.gui.components.EditBox box) {
+      box.moveCursorToEnd(false);
+   }
+
+   public static void cursorToStart(net.minecraft.client.gui.components.EditBox box) {
+      box.moveCursorToStart(false);
+   }
 }

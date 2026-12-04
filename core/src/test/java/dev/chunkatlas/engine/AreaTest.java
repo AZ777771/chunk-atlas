@@ -32,7 +32,6 @@ class AreaTest {
          Area a = new Area(s, 37.5, -260, 300, 180);
          ChunkSelection listed = a.chunks();
          assertEquals(a.chunkCount(), listed.size(), s.id());
-
          int[] b = a.chunkBounds();
          int in = 0;
          for (int z = b[1] - 1; z <= b[3] + 1; z++) {
@@ -68,7 +67,6 @@ class AreaTest {
       Area star = Area.of(Area.Shape.STAR, 0, 0, 100);
       assertTrue(star.contains(0, -95));
       assertTrue(star.contains(0, 0));
-
       assertFalse(star.contains(Math.cos(Math.toRadians(-54)) * 90, Math.sin(Math.toRadians(-54)) * 90));
    }
 
@@ -133,5 +131,112 @@ class AreaTest {
       BorderBook back = BorderBook.read(book.write());
       assertEquals(book.borders, back.borders);
       assertTrue(BorderBook.read("nonsense\nminecraft:overworld star 0 0").borders.isEmpty());
+   }
+
+   @Test
+   void defaultWorldBorderIsCountedAtOnceAndRefused() {
+      Area a = new Area(Area.Shape.SQUARE, 0, 0, 29_999_984.0, 29_999_984.0);
+      Area[] big = {a, Area.of(Area.Shape.CIRCLE, 0, 0, 29_999_984.0), Area.of(Area.Shape.STAR, 0, 0, 29_999_984.0), new Area(Area.Shape.ELLIPSE, 0, 0, 29_999_984.0, 1_000_000.0)};
+      for (Area x : big) {
+         x.chunkCount();
+      }
+
+      long start = System.nanoTime();
+      long n = 0L;
+      for (Area x : big) {
+         n += x.chunkCount();
+      }
+
+      long ms = (System.nanoTime() - start) / 1_000_000L;
+      assertTrue(ms < 250L, "four counts took " + ms + " ms");
+      double square = 59_999_968.0 * 59_999_968.0 / 256.0;
+      assertEquals(square, a.chunkCount(), square * 1.0E-5);
+      assertTrue(n > 0L);
+      assertTrue(TaskBook.refused(a));
+      assertTrue(TaskBook.refused(big[1]));
+      assertFalse(TaskBook.refused(Area.of(Area.Shape.CIRCLE, 0, 0, 3200)));
+   }
+
+   @Test
+   void bigAreasAreOverTheLimit() {
+      Area a = Area.of(Area.Shape.CIRCLE, 0, 0, 100_000);
+      assertTrue(a.chunkCount() > TaskBook.MAX_CHUNKS);
+      assertTrue(TaskBook.refused(a));
+   }
+
+   private static long brute(Area a) {
+      int[] b = a.chunkBounds();
+      long n = 0L;
+      for (int z = b[1] - 1; z <= b[3] + 1; z++) {
+         for (int x = b[0] - 1; x <= b[2] + 1; x++) {
+            n += a.containsChunk(x, z) ? 1L : 0L;
+         }
+      }
+
+      return n;
+   }
+
+   @Test
+   void aThinLongRectangleIsCountedExactlyOrRefused() {
+      Area over = new Area(Area.Shape.RECTANGLE, 0, 0, 8, 29_999_984.0);
+      assertTrue(over.chunkCount() > TaskBook.MAX_CHUNKS);
+      assertTrue(TaskBook.refused(over));
+      Area under = new Area(Area.Shape.RECTANGLE, 0, 0, 8, 40_000);
+      assertEquals(brute(under), under.chunkCount());
+      assertEquals(under.chunks().size(), under.chunkCount());
+      assertFalse(TaskBook.refused(under));
+      assertEquals(TaskBook.Task.of(1, "overworld", under, 1, false).total, under.chunkCount());
+   }
+
+   @Test
+   void aRectangleOfExactlyTheLimitIsTaken() {
+      Area a = new Area(Area.Shape.RECTANGLE, 0, 0, 4_096, 65_536);
+      assertEquals(TaskBook.MAX_CHUNKS, a.chunkCount());
+      assertFalse(TaskBook.refused(a));
+      assertTrue(TaskBook.refused(new Area(Area.Shape.RECTANGLE, 0, 0, 4_104, 65_536)));
+   }
+
+   @Test
+   void aOneBlockWideStripCountsWhatItLists() {
+      for (double cx : new double[]{0, 8, 3, 100.5}) {
+         Area a = new Area(Area.Shape.RECTANGLE, cx, 0, 1, 200_000);
+         assertEquals(brute(a), a.chunkCount(), "cx " + cx);
+         assertEquals(a.chunks().size(), a.chunkCount(), "cx " + cx);
+      }
+   }
+
+   @Test
+   void everyShapeCountsExactlyWhereItIsUnderTheLimit() {
+      for (Area.Shape s : Area.Shape.values()) {
+         for (double r : new double[]{500, 5_000, 18_000, 20_000}) {
+            Area a = new Area(s, 13.5, -77, r, r * 0.6);
+            long real = brute(a);
+            if (real <= TaskBook.MAX_CHUNKS) {
+               assertEquals(real, a.chunkCount(), s.id() + " " + r);
+            } else {
+               assertTrue(a.chunkCount() > TaskBook.MAX_CHUNKS, s.id() + " " + r);
+            }
+         }
+      }
+   }
+
+   @Test
+   void everyShapeAtTheDefaultBorderIsRefusedQuickly() {
+      for (Area.Shape s : Area.Shape.values()) {
+         Area a = new Area(s, 0, 0, 29_999_984.0, 29_999_984.0);
+         long start = System.nanoTime();
+         long n = a.chunkCount();
+         long ms = (System.nanoTime() - start) / 1_000_000L;
+         assertTrue(n > TaskBook.MAX_CHUNKS, s.id());
+         assertTrue(ms < 250L, s.id() + " took " + ms + " ms");
+         assertTrue(TaskBook.refused(a), s.id());
+      }
+
+      Area almost = new Area(Area.Shape.ELLIPSE, 0, 0, 2_000, 160_000);
+      assertEquals(brute(almost), almost.chunkCount());
+      Area thin = new Area(Area.Shape.ELLIPSE, 0, 0, 10, 29_999_984.0);
+      long start = System.nanoTime();
+      thin.chunkCount();
+      assertTrue((System.nanoTime() - start) / 1_000_000L < 250L, "thin ellipse");
    }
 }

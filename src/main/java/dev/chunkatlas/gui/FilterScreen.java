@@ -28,7 +28,6 @@ public final class FilterScreen extends AtlasScreen {
    private int border;
    private int scroll;
    private int content;
-
    private int viewTop;
    private int viewBottom;
    private int barX;
@@ -36,7 +35,6 @@ public final class FilterScreen extends AtlasScreen {
    private int dragGrab;
    private boolean presetsOpen;
    private int[] presetsAt;
-
    private ChunkSelection matched = new ChunkSelection();
    private int regionsRead;
    private int generation;
@@ -105,7 +103,7 @@ public final class FilterScreen extends AtlasScreen {
    }
 
    private boolean ready() {
-      return !this.current.isEmpty();
+      return !this.current.isEmpty() && this.rules.usable();
    }
 
    private void select() {
@@ -133,7 +131,7 @@ public final class FilterScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
@@ -155,7 +153,7 @@ public final class FilterScreen extends AtlasScreen {
       int px = b[0] + b[2] - RulePanel.PAD - pw;
       int py = b[1] + (RulePanel.HEADER - RulePanel.CTRL) / 2;
       this.presetsAt = new int[]{px, py + RulePanel.CTRL + 1};
-      Glass.button(g, this.font, this.hits, px, py, pw, RulePanel.CTRL, presets, Ui.WHITE, mx, my, () -> {
+      Glass.button(g, this.font, this.hits, px, py, pw, RulePanel.CTRL, presets, ButtonKind.NORMAL, mx, my, () -> {
          this.rules.closeOverlays();
          this.presetsOpen = !this.presetsOpen;
       });
@@ -197,7 +195,7 @@ public final class FilterScreen extends AtlasScreen {
       RulePanel.heading(g, this.font, rx, ry, Ui.t("chunkatlas.filter.border"));
       ry += 12;
       RulePanel.stepper(
-         g, this.font, this.hits, rx, ry, RulePanel.RIGHT_W, Ui.amount(this.border, "chunks"), mx, my,
+         g, this.font, this.hits, rx, ry, RulePanel.rightW(), Ui.amount(this.border, "chunks"), mx, my,
          this.border > 0 ? () -> this.setBorder(this.border - 1) : null,
          this.border < MAX_BORDER ? () -> this.setBorder(this.border + 1) : null
       );
@@ -213,7 +211,7 @@ public final class FilterScreen extends AtlasScreen {
       }
 
       int fy = RulePanel.footerY(b);
-      String selectText = this.matched != null && !this.current.isEmpty()
+      String selectText = this.matched != null && this.ready()
          ? Ui.t("chunkatlas.filter.select_n", Ui.count(this.matched.size()))
          : Ui.t("chunkatlas.filter.select");
       String cancelText = Ui.t("chunkatlas.filter.cancel");
@@ -221,8 +219,8 @@ public final class FilterScreen extends AtlasScreen {
       int cw = RulePanel.buttonWidth(this.font, cancelText);
       int sx = b[0] + b[2] - RulePanel.PAD - sw;
       int cx = sx - 6 - cw;
-      Glass.button(g, this.font, this.hits, sx, fy, sw, RulePanel.CTRL, selectText, Glass.ACCENT, mx, my, this.ready() ? this::select : null);
-      Glass.button(g, this.font, this.hits, cx, fy, cw, RulePanel.CTRL, cancelText, Ui.WHITE, mx, my, this::onClose);
+      Glass.button(g, this.font, this.hits, sx, fy, sw, RulePanel.CTRL, selectText, ButtonKind.MAIN, mx, my, this.ready() ? this::select : null);
+      Glass.button(g, this.font, this.hits, cx, fy, cw, RulePanel.CTRL, cancelText, ButtonKind.NORMAL, mx, my, this::onClose);
       String note = this.rules.note();
       String status;
       int colour = Glass.LABEL;
@@ -230,7 +228,7 @@ public final class FilterScreen extends AtlasScreen {
          status = note;
          colour = Glass.WARNING;
       } else {
-         status = this.matched == null || this.current.isEmpty() ? "" : Ui.plural("chunkatlas.filter.matches", this.matched.size());
+         status = this.matched == null || !this.ready() ? "" : Ui.plural("chunkatlas.filter.matches", this.matched.size());
       }
 
       g.text(this.font, Ui.fit(this.font, status, cx - 8 - lx), lx, fy + (RulePanel.CTRL - 8) / 2, colour);

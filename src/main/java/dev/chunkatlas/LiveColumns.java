@@ -18,7 +18,7 @@ public final class LiveColumns {
    private final IdentityHashMap<Biome, Short> biomes = new IdentityHashMap<>();
    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
    private int generation = -1;
-
+   int clearY;
    private final boolean stored;
 
    public LiveColumns() {
@@ -50,6 +50,7 @@ public final class LiveColumns {
       boolean coverDry = false;
       int coverY = Integer.MIN_VALUE;
       int topY = Integer.MIN_VALUE;
+      this.clearY = Integer.MIN_VALUE;
       for (int y = startY; y >= minY; y--) {
          Block block = chunk.getBlockState(this.pos.set(x, y, z)).getBlock();
          long look = this.look(colours, block);
@@ -62,6 +63,10 @@ public final class LiveColumns {
                coverLook = look;
                coverDry = waterTop == Integer.MIN_VALUE;
                coverY = y;
+            }
+
+            if (this.clearY == Integer.MIN_VALUE && Look.is(look, Look.CLEAR)) {
+               this.clearY = y;
             }
 
             if (Look.is(look, Look.WATER) && waterTop == Integer.MIN_VALUE) {
@@ -84,7 +89,7 @@ public final class LiveColumns {
          }
 
          topY = waterTop != Integer.MIN_VALUE ? waterTop : y;
-         top[i] = Surface.top(look);
+         top[i] = Surface.top(look) | Surface.plantMark(coverLook, waterTop != Integer.MIN_VALUE);
          depth[i] = (byte)(waterTop != Integer.MIN_VALUE ? Math.min(254, waterTop - y) : 0);
          break;
       }
@@ -107,8 +112,14 @@ public final class LiveColumns {
 
       this.pos.set(x, topY + 1, z);
       biome[i] = this.biome(this.stored ? chunk.getNoiseBiome(x >> 2, topY + 1 >> 2, z >> 2) : level.getBiome(this.pos));
-      light[i] = (byte)level.getBrightness(LightLayer.BLOCK, this.pos);
+      int lamps = level.getBrightness(LightLayer.BLOCK, this.pos);
+      int low = waterTop == Integer.MIN_VALUE ? 0 : 8 - chunk.getBlockState(this.pos.set(x, waterTop, z)).getFluidState().getAmount();
+      light[i] = Surface.light(lamps, low);
       return true;
+   }
+
+   long lookAt(LevelChunk chunk, int x, int y, int z) {
+      return this.look(GameColours.get(), chunk.getBlockState(this.pos.set(x, y, z)).getBlock());
    }
 
    private long look(GameColours colours, Block block) {

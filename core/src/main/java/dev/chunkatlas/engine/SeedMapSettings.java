@@ -17,7 +17,6 @@ public final class SeedMapSettings {
    private static final Set<String> HIDDEN_AT_FIRST = Set.of(
       "minecraft:mineshaft", "minecraft:nether_fossil", "minecraft:fossil", "minecraft:amethyst_geode", "minecraft:lava_pool"
    );
-
    private static final String LAST = "last.properties";
    private final Path file;
    private final Path last;
@@ -26,10 +25,8 @@ public final class SeedMapSettings {
    private boolean biomes = true;
    private boolean structures = false;
    private boolean slime;
-
    private Long seed;
    private final Set<String> hidden = new TreeSet<>(HIDDEN_AT_FIRST);
-
    private boolean featuresOpen;
 
    private SeedMapSettings(Path file, Path last) {
@@ -84,6 +81,15 @@ public final class SeedMapSettings {
       }
 
       return s;
+   }
+
+   public static void hideLast(Path home) {
+      Path last = home == null ? null : home.resolve("seedmap").resolve(LAST);
+      Properties p = read(last);
+      if (p != null) {
+         p.setProperty("shown", "false");
+         store(last, p);
+      }
    }
 
    private static Properties read(Path file) {

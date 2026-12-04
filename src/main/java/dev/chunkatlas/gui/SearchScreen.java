@@ -51,7 +51,7 @@ final class SearchScreen extends AtlasScreen {
 
    @Override
    protected void init() {
-      this.box = new EditBox(this.font, this.left() + 6, this.top() + 20, W - 12, 18, Component.translatable("chunkatlas.search.hint"));
+      this.box = new TextBox(this.font, this.left() + 6, this.top() + 20, W - 12, 18, Component.translatable("chunkatlas.search.hint"));
       this.box.setHint(Component.translatable("chunkatlas.search.hint"));
       this.box.setBordered(true);
       this.box.setResponder(s -> this.refresh());
@@ -124,7 +124,7 @@ final class SearchScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return false;
+      return Ui.pausesWithMap();
    }
 
    @Override

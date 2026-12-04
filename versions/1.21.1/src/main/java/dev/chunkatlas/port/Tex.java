@@ -1,6 +1,7 @@
 package dev.chunkatlas.port;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.chunkatlas.theme.Canvas;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -9,7 +10,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
 
-public final class Tex implements AutoCloseable {
+public final class Tex implements Canvas.Picture {
    private static final AtomicInteger COUNT = new AtomicInteger();
    private final NativeImage image;
    private DynamicTexture texture;
@@ -29,10 +30,12 @@ public final class Tex implements AutoCloseable {
       return id != null && Minecraft.getInstance().getResourceManager().getResource(id).isPresent();
    }
 
+   @Override
    public int width() {
       return this.image.getWidth();
    }
 
+   @Override
    public int height() {
       return this.image.getHeight();
    }
@@ -76,6 +79,20 @@ public final class Tex implements AutoCloseable {
       this.texture.bind();
       this.image.upload(0, x, y, x, y, w, h, false, false, false, false);
    }
+
+   void smooth(boolean on) {
+      if (this.texture == null) {
+         this.upload();
+      }
+
+      if (on != this.smooth) {
+         this.smooth = on;
+         this.texture.bind();
+         this.texture.setFilter(on, false);
+      }
+   }
+
+   private boolean smooth;
 
    ResourceLocation id() {
       if (this.texture == null) {

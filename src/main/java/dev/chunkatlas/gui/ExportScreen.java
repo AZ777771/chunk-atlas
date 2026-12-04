@@ -38,7 +38,6 @@ final class ExportScreen extends AtlasScreen {
    private final List<Ui.Hit> hits = new ArrayList<>();
    private EditBox name;
    private boolean newWorld;
-
    private volatile long bytes = -1L;
 
    ExportScreen(Screen parent, int chunks, String startName, Done done) {
@@ -129,7 +128,7 @@ final class ExportScreen extends AtlasScreen {
    @Override
    protected void init() {
       int y = this.cardY() + 14 + 22 + 16 + 10;
-      this.name = new EditBox(this.font, this.textX(), y, this.textW(), 20, Component.translatable("chunkatlas.export.name"));
+      this.name = new TextBox(this.font, this.textX(), y, this.textW(), 20, Component.translatable("chunkatlas.export.name"));
       this.name.setMaxLength(64);
       this.name.setValue(this.startName);
       this.addRenderableWidget(this.name);
@@ -183,7 +182,7 @@ final class ExportScreen extends AtlasScreen {
 
    @Override
    public boolean isPauseScreen() {
-      return true;
+      return Ui.pausesWithMap();
    }
 
    @Override
@@ -195,7 +194,7 @@ final class ExportScreen extends AtlasScreen {
    protected void draw(Gfx g, int mouseX, int mouseY, float partial) {
       if (this.map != null) {
          this.map.drawUnder(g, partial);
-         g.fill(0, 0, this.width, this.height, 0x66000000);
+         UiPieces.BACKDROP.draw(g, 0, 0, this.width, this.height);
       }
 
       this.hits.clear();
@@ -204,8 +203,7 @@ final class ExportScreen extends AtlasScreen {
       int cardX = (this.width - cardW) / 2;
       int y = this.cardY();
       int cx = this.width / 2;
-      Glass.panel(g, cardX, y, cardW, h);
-      g.fill(cardX, y, cardX + cardW, y + h, 0x66000000);
+      Glass.card(g, cardX, y, cardW, h);
       y += 14;
       g.centered(this.font, Component.literal(Ui.t("chunkatlas.export.title")).withStyle(ChatFormatting.BOLD), cx, y, Ui.WHITE);
       y += 22;
@@ -249,8 +247,8 @@ final class ExportScreen extends AtlasScreen {
       String no = Ui.t("chunkatlas.confirm.cancel");
       int yw = Math.max(BUTTON_W, this.font.width(yes) + 24);
       int nw = Math.max(80, this.font.width(no) + 24);
-      Glass.button(g, this.font, this.hits, right - yw, by, yw, 20, yes, Glass.ACCENT, mouseX, mouseY, this.canGo() ? this::go : null);
-      Glass.button(g, this.font, this.hits, right - yw - 8 - nw, by, nw, 20, no, Ui.WHITE, mouseX, mouseY, this::onClose);
+      Glass.button(g, this.font, this.hits, right - yw, by, yw, Glass.BUTTON_H, yes, ButtonKind.MAIN, mouseX, mouseY, this.canGo() ? this::go : null);
+      Glass.button(g, this.font, this.hits, right - yw - 8 - nw, by, nw, Glass.BUTTON_H, no, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
       super.draw(g, mouseX, mouseY, partial);
    }
 }

@@ -1,0 +1,10 @@
+# Mobs whose front tells nothing: their picture is the whole mob seen from the side. One entity id a line; ids a version does not have are ignored.
+minecraft:cod
+minecraft:salmon
+minecraft:tropical_fish
+minecraft:tadpole
+minecraft:dolphin
+minecraft:endermite
+minecraft:nautilus
+minecraft:zombie_nautilus
+minecraft:armadillo

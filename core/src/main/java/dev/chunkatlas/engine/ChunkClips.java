@@ -155,7 +155,6 @@ public final class ChunkClips {
    }
 
    static final List<String> WORLD_FILES = List.of("data/minecraft/world_gen_settings.dat", "data/minecraft/game_rules.dat");
-
    static final String DATA_PACKS = "datapacks";
 
    public static Path newWorld(Path saves, Path sourceWorld, String name) throws IOException {

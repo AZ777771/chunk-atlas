@@ -12,7 +12,6 @@ class RateEstimateTest {
    void aSlowStartDoesNotStretchTheFirstEstimate() {
       RateEstimate e = new RateEstimate();
       long done = 0;
-
       for (long t = 0; t <= 3 * S; t += S / 2) {
          e.sample(t, done);
       }
@@ -25,7 +24,6 @@ class RateEstimateTest {
       }
 
       int left = e.secondsLeft(12 * S, 100_000);
-
       assertTrue(left > 800 && left < 1250, "left " + left);
    }
 

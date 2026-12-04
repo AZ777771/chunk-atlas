@@ -22,7 +22,6 @@ public final class ChunkBiomes {
 
          Map<String, Object> root = Nbt.read(chunk.data(), ChunkDecoder.SKIP_BUT_BIOMES, ChunkDecoder.COUNT);
          ChunkDecoder decoder = new ChunkDecoder(colours);
-         decoder.detailed = true;
          boolean decoded = decoder.decode(root, ChunkDecoder.facts(root));
          short[] out = decoded ? decoder.biome.clone() : new short[256];
          if (!decoded || out[0] < 0) {
@@ -49,7 +48,6 @@ public final class ChunkBiomes {
 
          Map<String, Object> root = Nbt.read(chunk.data(), ChunkDecoder.SKIP_BUT_BIOMES, ChunkDecoder.COUNT);
          ChunkDecoder decoder = new ChunkDecoder(colours);
-         decoder.detailed = true;
          return decoder.decode(root, ChunkDecoder.facts(root)) ? decoder.height.clone() : null;
       } catch (IOException | RuntimeException e) {
          return null;

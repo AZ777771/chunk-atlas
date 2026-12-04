@@ -1,0 +1,30 @@
+{
+  "name": "Floating",
+  "parent": "vanilla",
+  "icons": "coloured",
+  "minimap-frame": "line",
+  "colours": {
+    "text-outline": "#FF000000"
+  },
+  "numbers": {
+    "map-icon-gap": 1,
+    "map-bar-pad": 0,
+    "map-box-pad": 0,
+    "map-tab-pad": 0,
+    "map-tabs-pad": 0,
+    "map-tab-height": 14
+  },
+  "pieces": {
+    "map-bar": { "texture": "", "fill": "#00000000", "edge": "#00000000" },
+    "map-box": { "like": "map-bar" },
+    "map-tabs": { "like": "map-bar" },
+    "map-text": { "like": "map-bar" },
+    "map-cell-chosen": { "like": "map-bar" },
+    "map-cell-hover": { "like": "map-bar" },
+    "map-cell-pressed": { "like": "map-bar" },
+    "tile-chosen": { "like": "map-bar", "text": "#FFFFFFFF" },
+    "tile-hover": { "like": "map-bar" },
+    "underline": { "texture": "line.png", "size": [3, 3], "cut": [1, 1, 1, 1], "grow": [1, 1, 1, 1], "fill": "#FFFFFFFF" },
+    "tab": { "texture": "line.png", "size": [3, 3], "cut": [1, 1, 1, 1], "grow": [1, 1, 1, 1], "fill": "#FFFFFFFF", "text": "#FFFFFFFF" }
+  }
+}

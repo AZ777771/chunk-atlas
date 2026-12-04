@@ -63,4 +63,50 @@ class TaskBookTest {
       good[good.length - 1] = 9;
       assertTrue(TaskBook.read(good).tasks.isEmpty());
    }
+
+   @Test
+   void theLoadChoiceAndTheStarterAreSaved() {
+      TaskBook book = new TaskBook();
+      TaskBook.Task t = TaskBook.Task.of(book.nextId++, "minecraft:overworld", Area.of(Area.Shape.SQUARE, 0, 0, 64), 1, false, true);
+      t.starter = "11111111-2222-3333-4444-555555555555";
+      book.tasks.add(t);
+      book.tasks.add(TaskBook.Task.of(book.nextId++, "minecraft:the_nether", Area.of(Area.Shape.SQUARE, 0, 0, 64), 1, false));
+      TaskBook back = TaskBook.read(book.write());
+      assertEquals(2, back.tasks.size());
+      assertTrue(back.tasks.get(0).loadExisting);
+      assertEquals("11111111-2222-3333-4444-555555555555", back.tasks.get(0).starter);
+      assertFalse(back.tasks.get(1).loadExisting);
+      assertEquals("", back.tasks.get(1).starter);
+   }
+
+   @Test
+   void aBookSavedBeforeTheLoadChoiceLoadsAsSkip() throws java.io.IOException {
+      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+      try (java.io.DataOutputStream out = new java.io.DataOutputStream(bytes)) {
+         out.writeInt(0x43415453);
+         out.writeInt(1);
+         out.writeInt(2);
+         out.writeInt(8);
+         out.writeInt(1);
+         out.writeInt(7);
+         out.writeUTF("minecraft:overworld");
+         out.writeBoolean(true);
+         out.writeUTF(Area.of(Area.Shape.CIRCLE, 0, 0, 320).write());
+         out.writeByte(1);
+         out.writeBoolean(true);
+         out.writeInt(100);
+         out.writeByte(TaskBook.State.PAUSED.ordinal());
+         out.writeInt(0);
+         TaskBook.writeSelection(out, new ChunkSelection());
+      }
+
+      TaskBook book = TaskBook.read(bytes.toByteArray());
+      assertEquals(1, book.tasks.size());
+      TaskBook.Task t = book.tasks.get(0);
+      assertEquals(7, t.id);
+      assertFalse(t.loadExisting);
+      assertEquals("", t.starter);
+      assertTrue(t.finishPartial);
+      assertEquals(TaskBook.State.PAUSED, t.state);
+   }
 }

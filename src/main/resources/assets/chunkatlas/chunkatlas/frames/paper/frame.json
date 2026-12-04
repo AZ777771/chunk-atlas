@@ -1,0 +1,14 @@
+{
+  "name": "Paper",
+  "colours": {
+
+  },
+  "numbers": {
+    "minimap-frame-width": 6
+  },
+  "pieces": {
+    "minimap-frame-square": { "texture": "square.png", "size": [147, 149], "cut": [9, 9, 10, 12], "tile": true, "unit": 16, "grow": [1, 1, 2, 4], "fill": "#FFDEC9A6", "edge": "#FF1E1409" },
+    "minimap-frame-round": { "texture": "round.png", "size": [130, 14], "cut": [1, 6, 1, 6], "fill": "#FFDEC9A6", "edge": "#FF1E1409" },
+    "info-box": { "texture": "words.png", "size": [139, 141], "cut": [5, 5, 6, 8], "tile": true, "unit": 16, "grow": [1, 1, 2, 4], "text": "#FF1E1409", "shadow": false, "fill": "#FFDEC9A6", "edge": "#FF1E1409" }
+  }
+}

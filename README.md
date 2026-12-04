@@ -7,13 +7,13 @@ delete, copy, paste, blend or generate them, without leaving the game.
 
 ## The map
 
-- **Every dimension**, drawn from the saved files, in a Detailed or a Vanilla map style, with biome colours, shading and
-  a night view.
-- **Cave view**: cave floors, or a slice at any height.
+- **Every dimension**, drawn from the saved files in 2D or 3D, in the look you choose.
+- **Live light**: sun by the game's clock, shadows, moving water, clouds, and light sources at night. It can be turned off.
+- **Layers**: cave floors, or a slice at any height.
 - **Seed map**: the land the seed will make beyond what you've explored, with biomes, structures, trees and snow. Off
-  until you turn it on.
+  until you turn it on. Minecraft 26.3 only for now.
 - **Live while you play**: chunks appear as the game loads and generates them.
-- **Layers**: loaded chunks and what keeps them loaded, mobs, spawnable blocks, slime chunks, protected chunks and your
+- **Show**: loaded chunks and what keeps them loaded, mobs, spawnable blocks, slime chunks, protected chunks and your
   footsteps.
 - **Minimap** with waypoints, a mob radar, cave view and the seed map.
 
@@ -43,14 +43,9 @@ delete, copy, paste, blend or generate them, without leaving the game.
 Put **Chunk Atlas Server** on a server and operators can edit its world from their own map: delete, copy, paste,
 blend and generate chunks, either when the server restarts or live in chunks nobody is near.
 
-## Safe by design
-
-Chunk Atlas won't touch a world another game has open. It writes changes so that a crash part-way through can be put
-right the next time you open the map, and it keeps everything it saves inside your Minecraft folder.
-
 ## Requirements
 
-- Minecraft 26.3
+- Minecraft 1.20.1, 1.21.1 or 26.3
 - Fabric Loader and Fabric API
 - Mod Menu (optional) opens the settings from the mod list
 - Chunk Atlas Server on the server, to edit a server's world
@@ -60,10 +55,10 @@ Press **K** in game, or use the **Map** button in the pause menu or the world li
 ## Building
 
 ```
-./gradlew build
+./gradlew -Pwith_experimental=true build
 ```
 
-Needs JDK 25. The jars are in `build/libs/`. See [PORTING.md](PORTING.md) for how the build is laid out for each
+Needs JDK 25. Without the flag only the 26.3 jars are built. The jars are in `build/libs/`. See [PORTING.md](PORTING.md) for how the build is laid out for each
 Minecraft version.
 
 ## License

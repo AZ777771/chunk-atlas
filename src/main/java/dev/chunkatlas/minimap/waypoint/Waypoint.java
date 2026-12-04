@@ -1,5 +1,7 @@
 package dev.chunkatlas.minimap.waypoint;
 
+import dev.chunkatlas.engine.WaypointRules;
+import dev.chunkatlas.port.Game;
 import java.util.Locale;
 import net.minecraft.world.item.DyeColor;
 
@@ -16,10 +18,10 @@ public final class Waypoint {
    public String set = Waypoints.DEFAULT_SET;
    public Type type = Type.LOCAL;
    public boolean death;
-
    public boolean visible = true;
-
    public boolean inWorld = true;
+   public boolean temporary;
+   public transient boolean armed;
    public long created;
 
    public Waypoint() {
@@ -48,7 +50,19 @@ public final class Waypoint {
          }
       }
 
-      return this.dye().getTextureDiffuseColor() & 0xFFFFFF;
+      return Game.dyeRgb(this.dye()) & 0xFFFFFF;
+   }
+
+   public void setRgb(int rgb) {
+      int want = rgb & 0xFFFFFF;
+      for (DyeColor dye : DyeColor.values()) {
+         if ((Game.dyeRgb(dye) & 0xFFFFFF) == want) {
+            this.colour = dye.getSerializedName();
+            return;
+         }
+      }
+
+      this.colour = String.format(Locale.ROOT, "#%06X", want);
    }
 
    public String label() {
@@ -62,6 +76,10 @@ public final class Waypoint {
    public static String initialsOf(String name) {
       String trimmed = name == null ? "" : name.trim();
       return trimmed.isEmpty() ? "?" : trimmed.substring(0, 1).toUpperCase(Locale.ROOT);
+   }
+
+   public boolean inShownSet() {
+      return this.death || WaypointRules.inSet(this.set, Waypoints.shownSet());
    }
 
    public double[] placeIn(String here) {

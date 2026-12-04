@@ -3,12 +3,16 @@ package dev.chunkatlas.engine;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +22,22 @@ import org.junit.jupiter.api.io.TempDir;
 class ClipArchiveTest {
    @TempDir
    Path dir;
+
+   @Test
+   void hugeCountWithoutChunksFailsQuickly() throws Exception {
+      for (int version : new int[]{1, 2}) {
+         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+         DataOutputStream out = new DataOutputStream(bytes);
+         out.writeInt(0x43415458);
+         out.writeInt(version);
+         out.writeUTF("world");
+         out.writeUTF("minecraft:overworld");
+         out.writeInt(3000);
+         out.writeInt(Integer.MAX_VALUE);
+         assertTimeoutPreemptively(Duration.ofSeconds(1), () ->
+            assertThrows(IOException.class, () -> ClipArchive.read(bytes.toByteArray(), Integer.MAX_VALUE)));
+      }
+   }
 
    private static byte[] doc(String key, String value) throws java.io.IOException {
       Map<String, Object> root = new LinkedHashMap<>();
