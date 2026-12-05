@@ -21,8 +21,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 
 public final class TaskClient {
-   public static final String[] SOUNDS = {"", "minecraft:entity.enderman.teleport", "minecraft:block.note_block.bass", "minecraft:block.bell.use"};
-   public static final String[] EFFECTS = {"", "minecraft:portal", "minecraft:smoke", "minecraft:witch"};
    private static List<ChunkTasks.View> remote = List.of();
    private static int remoteAtOnce = 1;
    private static boolean remoteAdmin;
@@ -47,9 +45,9 @@ public final class TaskClient {
             ChunkTasks.pauseRules(localPauseRules());
             boolean fromList = GenerateFromList.wants(server);
             ChunkTasks started = ChunkTasks.started(server, fromList || Settings.tasksRejoin() == 0);
-            Borders.started(server);
+            Borders borders = Borders.started(server);
             if (fromList) {
-               GenerateFromList.started(started);
+               GenerateFromList.started(started, borders);
             }
          }
       });
@@ -86,12 +84,7 @@ public final class TaskClient {
    }
 
    static Borders.Options localOptions() {
-      String message = Settings.borderMessage();
-      return new Borders.Options(
-         message == null ? Ui.t("chunkatlas.border.message.default") : message, SOUNDS[Math.min(SOUNDS.length - 1, Settings.borderSound())],
-         EFFECTS[Math.min(EFFECTS.length - 1, Settings.borderEffect())], Settings.borderParticles(), "minecraft:end_rod", Settings.borderOpsCross(),
-         Settings.borderMessageIn() == 1, 8 << Settings.borderEdgeRange(), -1, Settings.borderMobsOutside()
-      );
+      return Borders.Options.DEFAULT.with(Settings.borderOpsCross(), Settings.borderMobsOutside());
    }
 
    static TaskPause.Rules localPauseRules() {
@@ -265,6 +258,11 @@ public final class TaskClient {
       return p;
    }
 
+   public static boolean keepsWorldRunning() {
+      ChunkTasks t = local();
+      return t != null && t.views().stream().anyMatch(v -> v.state().active());
+   }
+
    private static void onServer(java.util.function.Consumer<ChunkTasks> run) {
       IntegratedServer s = server();
       if (s != null) {
@@ -312,29 +310,29 @@ public final class TaskClient {
          : Ui.t("chunkatlas.tasks.started_refused", batch.started(), batch.total(), batch.firstRefusedDimension(), Ui.t(batch.firstReason()));
    }
 
-   public static void add(String dimension, Area area, ChunkTasks.WorldBorderUse border, double borderSize, boolean load) {
-      add(dimension, area, border, borderSize, load, null);
+   public static void add(String dimension, Area area, boolean load) {
+      add(dimension, area, load, null);
    }
 
-   public static void addAll(List<String> dimensions, Area area, ChunkTasks.WorldBorderUse border, double borderSize, boolean load) {
+   public static void addAll(List<String> dimensions, Area area, boolean load) {
       AddBatch batch = new AddBatch(dimensions);
       if (local() == null) {
          batches.put(batch, System.nanoTime() + ANSWER_WAIT_NANOS);
       }
 
       for (String d : dimensions) {
-         add(d, area, border, borderSize, load, batch);
+         add(d, area, load, batch);
       }
    }
 
-   private static void add(String dimension, Area area, ChunkTasks.WorldBorderUse border, double borderSize, boolean load, AddBatch batch) {
+   private static void add(String dimension, Area area, boolean load, AddBatch batch) {
       int speed = Settings.generateSpeed();
       boolean finish = Settings.generateFinish();
       String starter = Minecraft.getInstance().player == null ? "" : Minecraft.getInstance().player.getStringUUID();
       if (local() != null) {
          onServer(t -> {
-            String why = t.refusal(dimension, border == ChunkTasks.WorldBorderUse.FIT ? 1 : (int)Math.min(Integer.MAX_VALUE, area.chunkCount()));
-            if (why == null && t.add(dimension, area, border, borderSize, speed, finish, load, starter) == null) {
+            String why = t.refusal(dimension, (int)Math.min(Integer.MAX_VALUE, area.chunkCount()));
+            if (why == null && t.add(dimension, area, speed, finish, load, starter) == null) {
                why = "chunkatlas.tasks.failed";
             }
 
@@ -349,7 +347,7 @@ public final class TaskClient {
          });
       } else {
          int id = ask(batch, dimension);
-         if (!send(new AtlasNet.TaskCommand(AtlasNet.TaskCommand.ADD, id, dimension, area.write(), border.ordinal(), borderSize, speed, finish, 0, false, load))) {
+         if (!send(new AtlasNet.TaskCommand(AtlasNet.TaskCommand.ADD, id, dimension, area.write(), 0, 0.0, speed, finish, 0, false, load))) {
             ServerLink.answer(id, new AtlasNet.Reply(id, false, "chunkatlas.tasks.failed", 0, 0, 0));
          }
       }

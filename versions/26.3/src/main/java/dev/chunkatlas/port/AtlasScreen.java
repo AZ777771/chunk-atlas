@@ -7,6 +7,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 
 public abstract class AtlasScreen extends Screen {
    public static int[] tourMouse;
@@ -14,6 +15,15 @@ public abstract class AtlasScreen extends Screen {
 
    protected AtlasScreen(Component title) {
       super(title);
+   }
+
+   public final boolean clickText(Style style) {
+      if (style.getClickEvent() == null) {
+         return false;
+      }
+
+      defaultHandleClickEvent(style.getClickEvent(), this.minecraft, this);
+      return true;
    }
 
    protected final int mods() {

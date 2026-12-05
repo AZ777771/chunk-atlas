@@ -5,11 +5,10 @@ import dev.chunkatlas.GameColours;
 import dev.chunkatlas.MapStyles;
 import dev.chunkatlas.Settings;
 import dev.chunkatlas.SpawnLight;
-import dev.chunkatlas.StillLight;
-import dev.chunkatlas.engine.LandPictures;
 import dev.chunkatlas.engine.MinimapMatch;
 import dev.chunkatlas.engine.Style;
 import dev.chunkatlas.engine.Surface;
+import dev.chunkatlas.gui.MinimapLight;
 import dev.chunkatlas.minimap.Config;
 import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Heights;
@@ -43,7 +42,6 @@ public final class MapCache implements ChunkScanner.Reader {
    private final Long2ObjectOpenHashMap<Tile> surface = new Long2ObjectOpenHashMap<>();
    private final Long2ObjectOpenHashMap<Tile> caves = new Long2ObjectOpenHashMap<>();
    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-   private final BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
    private ResourceKey<Level> dimension;
    private ClientLevel level;
    private int layer = Tile.SURFACE;
@@ -58,12 +56,10 @@ public final class MapCache implements ChunkScanner.Reader {
    private it.unimi.dsi.fastutil.longs.LongArrayList taken = new it.unimi.dsi.fastutil.longs.LongArrayList();
    private static final int MAX_CHANGED = 1 << 16;
    private final dev.chunkatlas.LiveColumns columns = new dev.chunkatlas.LiveColumns();
-   private final TilePainter painter = new TilePainter(GameColours.get(), StillLight::ask);
+   private final TilePainter painter = new TilePainter(GameColours.get());
    private int look = -1;
    private Style style;
-   private Style live;
-   private double hour;
-   private boolean water;
+   private boolean dark;
    private final Map<Block, Boolean> open = new IdentityHashMap<>();
    private int openFor = -1;
    private final SeedTiles seed = new SeedTiles();
@@ -80,28 +76,21 @@ public final class MapCache implements ChunkScanner.Reader {
       return this.layer;
    }
 
-   static double hour(Minecraft mc, int look, boolean under, boolean sun) {
-      return steady(MapStyles.flat(), sun) ? StillLight.NOON : Math.floor(StillLight.hour(mc, look, under) * 2.0 + 0.5) / 2.0 % 24.0;
+   public Style painted() {
+      return this.style == null ? null : this.painter.painted();
    }
 
-   static boolean steady(Style flat, boolean sun) {
-      return flat.get(Style.LIVE_LIGHT) <= 0.0 || flat.get(Style.GAME_LIGHT) > 0.0 && !sun;
+   public MinimapLight.Land lit() {
+      String in = this.dimension();
+      return new MinimapLight.Land(this.painter.painted(), this.painter.air(), this.painter.hasSun(in), this.painter.cloudsAt(in), in, this.caves());
    }
 
-   boolean own() {
-      return this.painter.own();
-   }
-
-   public boolean moves() {
-      return this.water && this.style != null && !LandPictures.isView(this.look);
-   }
-
-   int[] light(double seconds, double water, int step) {
-      return this.painter.light(seconds, water, step);
+   public String dimension() {
+      return this.dimension == null ? null : Ids.of(this.dimension);
    }
 
    public int look() {
-      return this.look;
+      return this.look == -1 || !this.dark || this.caves() ? this.look : this.look | dev.chunkatlas.engine.TileRenderer.NIGHT;
    }
 
    public FarTiles far() {
@@ -130,7 +119,19 @@ public final class MapCache implements ChunkScanner.Reader {
 
    public Tile tile(int cx, int cz) {
       Tile t = this.current().get(Tile.key(cx, cz));
-      return t == null || !t.painted ? null : t;
+      return t == null || t.land == null ? null : t;
+   }
+
+   public boolean lacks(int c0x, int c0z, int c1x, int c1z) {
+      for (int cz = c0z; cz <= c1z; cz++) {
+         for (int cx = c0x; cx <= c1x; cx++) {
+            if (this.tile(cx, cz) == null) {
+               return true;
+            }
+         }
+      }
+
+      return false;
    }
 
    private Long2ObjectOpenHashMap<Tile> current() {
@@ -167,10 +168,7 @@ public final class MapCache implements ChunkScanner.Reader {
 
       int newLayer = this.chooseLayer(level, viewer);
       int bits = dev.chunkatlas.Settings.lookBits();
-      if (newLayer == Tile.SURFACE && night(level)) {
-         bits |= dev.chunkatlas.engine.TileRenderer.NIGHT;
-      }
-
+      this.dark = night(level);
       boolean moved = newLayer != this.layer;
       if (moved) {
          this.layer = newLayer;
@@ -179,15 +177,10 @@ public final class MapCache implements ChunkScanner.Reader {
          ChunkScanner.again(this);
       }
 
-      double hour = hour(mc, bits, newLayer != Tile.SURFACE, this.painter.hasSun(Ids.of(this.dimension)));
-      boolean water = MapWater.wanted();
-      if (moved || bits != this.look || MapStyles.flat() != this.style || !MapStyles.live().equals(this.live) || hour != this.hour || water != this.water) {
+      if (moved || bits != this.look || MapStyles.flat() != this.style) {
          this.look = bits;
          this.style = MapStyles.flat();
-         this.live = MapStyles.live();
-         this.hour = hour;
-         this.water = water;
-         this.painter.look(this.style, MapStyles.live(), bits, Ids.of(this.dimension), hour, water);
+         this.painter.look(this.style, bits, Ids.of(this.dimension));
          this.painter.again(this.current(), this.layer, viewer.getBlockX() >> 4, viewer.getBlockZ() >> 4);
       }
 
@@ -229,7 +222,7 @@ public final class MapCache implements ChunkScanner.Reader {
 
    @Override
    public boolean quickCheck() {
-      return this.layer == Tile.SURFACE && !this.spawnsOn && (this.look & dev.chunkatlas.engine.TileRenderer.NIGHT) == 0;
+      return this.layer == Tile.SURFACE && !this.spawnsOn && !this.dark;
    }
 
    @Override
@@ -309,21 +302,36 @@ public final class MapCache implements ChunkScanner.Reader {
    }
 
    private boolean underRoof(ClientLevel level, Entity viewer, int head) {
-      int size = Config.get().caveRoof;
+      return underRoof(level, viewer.getBlockX(), viewer.getBlockZ(), head, Config.get().caveRoof);
+   }
+
+   public static boolean underRoof(ClientLevel level, int px, int pz, int head, int size) {
       int half = size / 2;
-      int px = viewer.getBlockX();
-      int pz = viewer.getBlockZ();
+      BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 
       for (int dz = -half; dz <= size - 1 - half; dz++) {
          for (int dx = -half; dx <= size - 1 - half; dx++) {
-            int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, px + dx, pz + dz);
-            if (top <= head + 1 || !level.getFluidState(this.above.set(px + dx, top - 1, pz + dz)).isEmpty()) {
+            int top = topBelowLeaves(level, px + dx, pz + dz, head);
+            if (top <= head || !level.getFluidState(at.set(px + dx, top, pz + dz)).isEmpty()) {
                return false;
             }
          }
       }
 
       return true;
+   }
+
+   public static int topBelowLeaves(ClientLevel level, int x, int z, int floor) {
+      BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+      int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1;
+
+      for (; y > floor; y--) {
+         if (Heightmap.Types.MOTION_BLOCKING_NO_LEAVES.isOpaque().test(level.getBlockState(at.set(x, y, z)))) {
+            return y;
+         }
+      }
+
+      return floor;
    }
 
    private Surface scan(ClientLevel level, LevelChunk chunk, Tile t, ChunkScanner.Columns shared) {

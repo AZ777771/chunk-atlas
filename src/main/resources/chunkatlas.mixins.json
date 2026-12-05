@@ -7,6 +7,9 @@
 		"LevelChunkMixin",
 		"NaturalSpawnerMixin"
 	],
+	"client": [
+		"WorldBorderMixin"
+	],
 	"injectors": {
 		"defaultRequire": 1
 	}

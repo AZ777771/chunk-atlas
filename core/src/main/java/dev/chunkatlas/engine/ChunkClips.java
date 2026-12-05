@@ -32,11 +32,48 @@ public final class ChunkClips {
       return dir(home).resolve(".clipboard");
    }
 
-   public static Path freshClipboard(Path home) throws IOException {
-      Path folder = clipboard(home);
-      delete(new Clip("", folder, "", "", 0, 0, 0L));
+   public static Path newClipboard(Path home) throws IOException {
+      Files.createDirectories(dir(home));
+      Path folder = free(dir(home), ".clipboard-new");
       Files.createDirectories(folder.resolve("region"));
       return folder;
+   }
+
+   public static void useClipboard(Path home, Path written) throws IOException {
+      Path clipboard = clipboard(home);
+      Path old = free(dir(home), ".clipboard-old");
+      boolean had = Files.exists(clipboard, LinkOption.NOFOLLOW_LINKS);
+      if (had) {
+         Files.move(clipboard, old);
+      }
+
+      try {
+         Files.move(written, clipboard);
+      } catch (IOException e) {
+         if (had) {
+            Files.move(old, clipboard);
+         }
+
+         throw e;
+      }
+
+      try (DirectoryStream<Path> left = Files.newDirectoryStream(dir(home), ".clipboard-*")) {
+         for (Path p : left) {
+            discard(p);
+         }
+      } catch (IOException | RuntimeException ignored) {
+      }
+   }
+
+   public static void discard(Path folder) {
+      try {
+         if (folder != null && Files.isSymbolicLink(folder)) {
+            Files.delete(folder);
+         } else if (folder != null) {
+            delete(new Clip("", folder, "", "", 0, 0, 0L));
+         }
+      } catch (IOException | RuntimeException ignored) {
+      }
    }
 
    public static Path freshScratch(Path home, String name) throws IOException {

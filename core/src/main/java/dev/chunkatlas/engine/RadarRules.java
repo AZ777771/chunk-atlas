@@ -107,7 +107,7 @@ public final class RadarRules {
       List<Group> out = new ArrayList<>();
       for (Kind k : Kind.values()) {
          boolean on = k == Kind.PLAYERS ? p : k == Kind.HOSTILE ? h : k != Kind.ITEMS && k != Kind.OTHER && f;
-         out.add(new Group(k.id, on, colour(k), k == Kind.PLAYERS, defaultMark(k, old)));
+         out.add(new Group(k.id, on, colour(k), false, defaultMark(k, old)));
       }
 
       return out;

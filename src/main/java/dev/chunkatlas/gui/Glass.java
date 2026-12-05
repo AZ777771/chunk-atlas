@@ -50,6 +50,7 @@ public final class Glass {
    public static int FADE = Keys.FADE.normal;
    public static int TAG = Keys.TAG.normal;
    public static int TAG_WORLD = Keys.TAG_WORLD.normal;
+   public static int WORLD_BORDER = Keys.WORLD_BORDER.normal;
    public static int HOVER_EDGE = Keys.HOVER_EDGE.normal;
    public static int FAINT = Keys.FAINT.normal;
    public static int GHOST = Keys.GHOST.normal;
@@ -379,7 +380,7 @@ public final class Glass {
       }
    }
 
-   private static void tick(Gfx g, int x, int y, int c) {
+   static void tick(Gfx g, int x, int y, int c) {
       g.fill(x + 2, y + 4, x + 3, y + 5, c);
       g.fill(x + 3, y + 5, x + 4, y + 6, c);
       g.fill(x + 4, y + 4, x + 5, y + 5, c);
@@ -1056,6 +1057,22 @@ public final class Glass {
       int h = menuHeight(items);
       UiPieces.MENU.draw(g, x, y, w, h);
       menuRows(g, font, hits, items, x, y, w, mouseX, mouseY);
+   }
+
+   static int menuPart(Gfx g, Font font, List<Ui.Hit> hits, List<Ui.Item> items, int first, int x, int y, int h, int mouseX, int mouseY) {
+      int w = menuWidth(font, items) + 6;
+      int last = first;
+      while (last < items.size() && menuHeight(items.subList(first, last + 1)) <= h) {
+         last++;
+      }
+
+      List<Ui.Item> shown = items.subList(first, last);
+      int all = menuHeight(items);
+      UiPieces.MENU.draw(g, x, y, w, h);
+      menuRows(g, font, hits, shown, x, y, w - 6, mouseX, mouseY);
+      int knob = Math.max(12, h * h / all);
+      scrollbar(g, x + w - 5, y + 2, h - 4, y + 2 + (h - 4 - knob) * first / Math.max(1, items.size() - shown.size()), knob, false);
+      return shown.size();
    }
 
    private static void menuRows(Gfx g, Font font, List<Ui.Hit> hits, List<Ui.Item> items, int x, int y, int w, int mouseX, int mouseY) {

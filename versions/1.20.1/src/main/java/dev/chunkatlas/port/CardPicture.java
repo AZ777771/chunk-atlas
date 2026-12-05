@@ -6,23 +6,30 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.opengl.GL32;
 
 public final class CardPicture implements AutoCloseable {
    private final RenderTarget target;
    private final int side;
+   private final int high;
    private static boolean noMemory;
    private boolean closed;
 
-   private CardPicture(int side) {
+   private CardPicture(int side, int high) {
       this.side = side;
-      this.target = new TextureTarget(side, side, false, Minecraft.ON_OSX);
+      this.high = high;
+      this.target = new TextureTarget(side, side * Math.max(1, high), false, Minecraft.ON_OSX);
    }
 
    public static CardPicture create(int side) {
+      return create(side, 0);
+   }
+
+   public static CardPicture fine(int side, int high) {
+      return create(side, high);
+   }
+
+   private static CardPicture create(int side, int high) {
       while (GL11.glGetError() != GL11.GL_NO_ERROR) {
       }
 
@@ -31,7 +38,12 @@ public final class CardPicture implements AutoCloseable {
       GlStateManager._disableScissorTest();
       int[] bound = bound();
       try {
-         CardPicture p = new CardPicture(side);
+         CardPicture p = new CardPicture(side, high);
+         if (high > 0 && !p.refine()) {
+            p.close();
+            return null;
+         }
+
          if (GL11.glGetError() == GL11.GL_OUT_OF_MEMORY) {
             noMemory = true;
             p.close();
@@ -47,6 +59,29 @@ public final class CardPicture implements AutoCloseable {
             GlStateManager._enableScissorTest();
          }
       }
+   }
+
+   private boolean refine() {
+      int was = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+      GlStateManager._bindTexture(this.id());
+      GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_RGBA16F, this.side, this.side * this.high, 0, GL11.GL_RGBA, GL11.GL_FLOAT, (java.nio.ByteBuffer)null);
+      GlStateManager._bindTexture(was);
+      this.target.bindWrite(false);
+      return GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
+   }
+
+   public boolean keeps() {
+      return this.high == 2;
+   }
+
+   void keep(CardPicture work, int[] box) {
+      int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+      int was = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+      GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, work.target.frameBufferId);
+      GlStateManager._bindTexture(this.id());
+      GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, box[0], this.side + box[1], box[0], box[1], box[2], box[3]);
+      GlStateManager._bindTexture(was);
+      GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
    }
 
    public static boolean noMemory() {
@@ -76,8 +111,21 @@ public final class CardPicture implements AutoCloseable {
    }
 
    void draw(Runnable what) {
+      this.draw(new int[]{0, 0, this.side, this.side}, what);
+   }
+
+   void draw(int[] box, Runnable what) {
       boolean cut = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
-      GlStateManager._disableScissorTest();
+      int[] had = new int[4];
+      GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, had);
+      boolean part = box[2] < this.target.width || box[3] < this.target.height;
+      if (part) {
+         GlStateManager._enableScissorTest();
+         GlStateManager._scissorBox(box[0], box[1], box[2], box[3]);
+      } else {
+         GlStateManager._disableScissorTest();
+      }
+
       RenderSystem.disableBlend();
       RenderSystem.disableDepthTest();
       RenderSystem.disableCull();
@@ -89,62 +137,33 @@ public final class CardPicture implements AutoCloseable {
          bind(bound);
          RenderSystem.enableCull();
          RenderSystem.enableDepthTest();
+         if (part) {
+            GlStateManager._scissorBox(had[0], had[1], had[2], had[3]);
+            GlStateManager._disableScissorTest();
+         }
+
          if (cut) {
             GlStateManager._enableScissorTest();
          }
       }
    }
 
-   public Reading read() {
-      int was = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-      GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, this.target.frameBufferId);
-      int buffer = GL15.glGenBuffers();
-      GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, buffer);
-      GL15.glBufferData(GL21.GL_PIXEL_PACK_BUFFER, this.side * this.side * 4L, GL15.GL_STREAM_READ);
-      GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 4);
-      GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
-      GL11.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, 0);
-      GL11.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0);
-      GL11.glReadPixels(0, 0, this.side, this.side, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L);
-      GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
-      GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, was);
-      return new Reading(buffer, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0), this.side * this.side);
+   int repeating(boolean smooth) {
+      if (this.repeats == null || this.repeats != smooth) {
+         this.repeats = smooth;
+         int was = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+         GlStateManager._bindTexture(this.id());
+         GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+         GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+         GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, smooth ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+         GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, smooth ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+         GlStateManager._bindTexture(was);
+      }
+
+      return this.id();
    }
 
-   public static final class Reading implements AutoCloseable {
-      private final int buffer;
-      private final long fence;
-      private final int many;
-      private boolean closed;
-
-      private Reading(int buffer, long fence, int many) {
-         this.buffer = buffer;
-         this.fence = fence;
-         this.many = many;
-      }
-
-      public int[] pixels() {
-         int now = GL32.glClientWaitSync(this.fence, GL32.GL_SYNC_FLUSH_COMMANDS_BIT, 0L);
-         if (now != GL32.GL_ALREADY_SIGNALED && now != GL32.GL_CONDITION_SATISFIED) {
-            return null;
-         }
-
-         int[] out = new int[this.many];
-         GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, this.buffer);
-         GL15.glGetBufferSubData(GL21.GL_PIXEL_PACK_BUFFER, 0L, out);
-         GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
-         return out;
-      }
-
-      @Override
-      public void close() {
-         if (!this.closed) {
-            this.closed = true;
-            GL32.glDeleteSync(this.fence);
-            GL15.glDeleteBuffers(this.buffer);
-         }
-      }
-   }
+   private Boolean repeats;
 
    int id() {
       return this.target.getColorTextureId();

@@ -120,8 +120,16 @@ public final class Style {
    public static final Key LIVE_CLOUDS = motion("live-clouds", 0.0, 2.0);
    public static final Key LIVE_WIND = motion("live-wind", 0.0, 2.0);
    public static final Key LIVE_SPEED = motion("live-speed", 1.0, 3.0);
-   public static final Key CLOUD_COVER = motion("cloud-cover", 0.09, 0.5);
-   public static final Key CLOUD_THROUGH = motion("cloud-through", 0.35, 1.0);
+   public static final Key CLOUDS = motion("clouds", 0.0, 1.0);
+   public static final Key CLOUD_THROUGH = motion("cloud-through", 0.65, 1.0);
+   public static final Key MINIMAP_CLOUDS = motion("minimap-clouds", 0.6, 1.0);
+   public static final Key LIVE_WAVES = motion("live-waves", 0.0, 1.0);
+   public static final Key LIVE_DEPTHS = motion("live-depths", 0.0, 1.0);
+   public static final Key SHORE_LINES = motion("shore-lines", 0.0, 1.0);
+   public static final Key SHORE_FOAM = motion("shore-foam", 1.0, 1.0);
+   public static final Key LIVE_SHIMMER = motion("live-shimmer", 0.0, 2.0);
+   public static final Key EFFECT_PIXEL = new Key("effect-pixel", 1.0, 0.125, 4.0, false, true);
+   public static final Key NIGHT_WATER = motion("night-water", 1.0, 1.0);
    public static final Key GAME_LIGHT = part("game-light", 0.0, 1.0);
    public static final Key GAME_SHADE = motion("game-shade", 0.7, 1.0);
    public static final Key GAME_SOUTH = new Key("game-south", 0.45, -1.0, 1.0, false, true);
@@ -133,6 +141,28 @@ public final class Style {
    public static final Key GAME_CLEAR = motion("game-clear", 0.0, 1.0);
    public static final Key GAME_COLOUR = motion("game-colour", 1.0, 2.0);
    public static final Key GAME_BRIGHT = motion("game-bright", 1.0, 2.0);
+   public static final Key PATH_LIGHT = part("path-light", 0.0, 1.0);
+   public static final Key PATH_MIRROR = part("path-mirror", 0.0, 1.0);
+   public static final Key RAIN = motion("rain", 1.0, 2.0);
+   public static final Key SNOWFALL = motion("snowfall", 1.0, 2.0);
+   public static final Key RAIN_DARK = motion("rain-dark", 0.12, 1.0);
+   public static final Key OVERCAST = motion("overcast", 1.0, 1.5);
+   public static final Key GUSTS = motion("gusts", 1.0, 2.0);
+   public static final Key GUST_VEIL = motion("gust-veil", 1.0, 2.0);
+   public static final Key PUDDLES = motion("puddles", 1.0, 2.0);
+   public static final Key THUNDER = motion("thunder", 0.7, 2.0);
+   public static final Key BOLT_LENGTH = motion("bolt-length", 90.0, 200.0);
+   public static final Key BOLT_BRANCHES = motion("bolt-branches", 4.0, 4.0);
+   public static final Key BOLT_LIGHT = motion("bolt-light", 1.0, 2.0);
+   public static final Key BOLT_REACH = motion("bolt-reach", 24.0, 64.0);
+   public static final Key END_FLASH = motion("end-flash", 0.7, 2.0);
+   public static final Key END_FLASH_COLOUR = new Key("end-flash-colour", 0xC58CFF, 0.0, 0xFFFFFF, true, true);
+   public static final Key END_FLASH_SHADOW = motion("end-flash-shadow", 0.8, 1.0);
+   public static final Key FOG = motion("fog", 0.6, 1.0);
+   public static final Key FOG_TOP = motion("fog-top", 11.0, 64.0);
+   public static final Key LAVA_GLOW = motion("lava-glow", 0.6, 2.0);
+   public static final Key FIREFLIES = motion("fireflies", 1.0, 2.0);
+   public static final Key PARTICLES = motion("particles", 1.0, 2.0);
    private static final Map<Key, Double> BARE = Map.ofEntries(
       Map.entry(MAP_TOPS, 0.0), Map.entry(SHADOWS, 0.0), Map.entry(WALLS, 1.0), Map.entry(SUN_WALLS, 1.0), Map.entry(LEAF_WALLS, 1.0), Map.entry(UNDER, 1.0),
       Map.entry(WALL_FOOT, 1.0), Map.entry(COVER_SHADE, 0.0), Map.entry(SMOOTH_LIGHT, 0.0), Map.entry(STEPS_NORTH, 0.0), Map.entry(STEPS_WEST, 0.0),
@@ -144,7 +174,8 @@ public final class Style {
       WALLS, 1.0, SUN_WALLS, 1.0, LEAF_WALLS, 1.0, LOW_SHADES, 0.0, GLOW_SHADE, 1.0, CONTRAST, 0.0
    );
 
-   public static final List<String> SHIPPED = List.of("classic", "trailer", "vanilla", "vanilla-game", "vibrant", "storybook", "moonlit", "misty", "comic", "soft", "golden");
+   public static final List<String> SHIPPED = List.of("default", "classic", "trailer", "vanilla", "vanilla-game", "vibrant", "storybook", "moonlit", "misty", "comic", "soft", "golden", "realistic");
+   public static final List<String> OFFERED = List.of("default", "vanilla", "vanilla-game", "golden", "realistic");
    private static final Style CLASSIC = new Style(normal(), Hours.NONE);
 
    private final double[] values;
@@ -152,15 +183,18 @@ public final class Style {
    private final boolean bare;
    private final Style own;
 
+   private final String edge;
+
    private Style(double[] values, Hours hours) {
-      this(values, hours, false, null);
+      this(values, hours, false, null, "");
    }
 
-   private Style(double[] values, Hours hours, boolean bare, Style own) {
+   private Style(double[] values, Hours hours, boolean bare, Style own, String edge) {
       this.values = values;
       this.hours = hours;
       this.bare = bare;
       this.own = own;
+      this.edge = edge;
    }
 
    private static Key key(String name, double normal, double least, double most) {
@@ -212,6 +246,10 @@ public final class Style {
       return this.values[key.at];
    }
 
+   public String edge() {
+      return this.edge;
+   }
+
    int rgb(Key key) {
       return (int)this.values[key.at];
    }
@@ -219,15 +257,20 @@ public final class Style {
    public Style with(Key key, double value) {
       double[] v = this.values.clone();
       v[key.at] = within(key, value);
-      return new Style(v, this.hours, this.bare, this.own);
+      return new Style(v, this.hours, this.bare, this.own, this.edge);
    }
 
    public Hours hours() {
       return this.hours;
    }
 
+   public Style with(Hours hours) {
+      return new Style(this.values, hours, this.bare, this.own, this.edge);
+   }
+
    public double[] light(double hour) {
       double[] v = this.hours.at(hour);
+      v[Hours.FOAM.at()] *= this.get(SHORE_FOAM);
       if (this.get(GAME_LIGHT) <= 0.0) {
          return v;
       }
@@ -243,7 +286,7 @@ public final class Style {
       }
 
       v[Hours.DUSK.at()] *= this.get(GAME_WARM);
-      v[Hours.FOAM.at()] = this.get(GAME_FOAM);
+      v[Hours.FOAM.at()] = this.get(GAME_FOAM) * this.get(SHORE_FOAM);
       v[Hours.SATURATION.at()] = this.get(GAME_COLOUR);
       v[Hours.BRIGHTNESS.at()] = this.get(GAME_BRIGHT);
       v[Hours.CLOUDS.at()] = 1.0;
@@ -269,7 +312,7 @@ public final class Style {
          s = s.with(e.getKey(), e.getValue());
       }
 
-      return new Style(s.values, Hours.NONE, true, null);
+      return new Style(s.values, Hours.NONE, true, null, "");
    }
 
    Style ownBare() {
@@ -284,7 +327,7 @@ public final class Style {
          s = s.with(WALLS, this.get(WALLS) * sun).with(LEAF_WALLS, this.get(LEAF_WALLS) * sun);
       }
 
-      return new Style(s.values, Hours.NONE, true, this);
+      return new Style(s.values, Hours.NONE, true, this, "");
    }
 
    double sunOnWalls() {
@@ -313,7 +356,7 @@ public final class Style {
          s = k.motion && s.get(k) != k.normal ? s.with(k, k.normal) : s;
       }
 
-      return s.hours == Hours.NONE ? s : new Style(s.values, Hours.NONE, s.bare, s.own);
+      return s.hours == Hours.NONE && s.edge.isEmpty() ? s : new Style(s.values, Hours.NONE, s.bare, s.own, "");
    }
 
    private static double within(Key key, double value) {
@@ -327,7 +370,7 @@ public final class Style {
 
    @Override
    public boolean equals(Object o) {
-      return o instanceof Style && Arrays.equals(this.values, ((Style)o).values) && this.bare == ((Style)o).bare && Objects.equals(this.own, ((Style)o).own) && this.hours.equals(((Style)o).hours);
+      return o instanceof Style && Arrays.equals(this.values, ((Style)o).values) && this.bare == ((Style)o).bare && Objects.equals(this.own, ((Style)o).own) && this.hours.equals(((Style)o).hours) && this.edge.equals(((Style)o).edge);
    }
 
    @Override
@@ -346,19 +389,15 @@ public final class Style {
    private String write(boolean motion) {
       StringBuilder s = new StringBuilder("{");
       for (Key k : ALL) {
-         if (k.motion && !motion || (k == LIVE_LIGHT || k == GAME_LIGHT) && this.values[k.at] == 0.0) {
+         if (k.motion && !motion || (k == LIVE_LIGHT || k == GAME_LIGHT || k == PATH_LIGHT || k == PATH_MIRROR) && this.values[k.at] == 0.0) {
             continue;
          }
 
-         s.append(k.at == 0 ? "\n" : ",\n").append("  \"").append(k.name).append("\": ");
-         double v = this.values[k.at];
-         if (k.colour) {
-            s.append(String.format(Locale.ROOT, "\"#%06X\"", (int)v));
-         } else if (v == Math.rint(v)) {
-            s.append((long)v);
-         } else {
-            s.append(v);
-         }
+         s.append(k.at == 0 ? "\n" : ",\n").append(this.line(k));
+      }
+
+      if (motion && !this.edge.isEmpty()) {
+         s.append(",\n  \"edge\": \"").append(this.edge).append('"');
       }
 
       if (motion && !this.hours.equals(Hours.NONE)) {
@@ -368,24 +407,38 @@ public final class Style {
       return s.append("\n}\n").toString();
    }
 
+   String line(Key k) {
+      double v = this.values[k.at];
+      return "  \"" + k.name + "\": " + (k.colour ? String.format(Locale.ROOT, "\"#%06X\"", (int)v) : v == Math.rint(v) ? Long.toString((long)v) : Double.toString(v));
+   }
+
    public static Style read(String json) {
-      double[] v = normal();
       try {
-         Text text = new Text(json);
-         text.object(v);
-         return new Style(v, text.hours.isEmpty() ? Hours.NONE : new Hours(text.hours));
+         return read(json, null, Map.of());
       } catch (RuntimeException e) {
          return CLASSIC;
       }
    }
 
+   static Style read(String json, Style on, Map<String, List<String>> words) {
+      double[] v = on == null ? normal() : on.values.clone();
+      Text text = new Text(json, on == null ? Hours.NONE : on.hours, words);
+      text.object(v);
+      return new Style(v, text.hours.isEmpty() ? text.on : text.on.with(text.hours), false, null, text.edge.isEmpty() && on != null ? on.edge : text.edge);
+   }
+
    private static final class Text {
       private final String s;
+      private final Hours on;
+      private final Map<String, List<String>> words;
       private final List<Hours.Hour> hours = new ArrayList<>();
+      private String edge = "";
       private int at;
 
-      Text(String s) {
+      Text(String s, Hours on, Map<String, List<String>> words) {
          this.s = s;
+         this.on = on;
+         this.words = words;
       }
 
       private char next() {
@@ -437,6 +490,9 @@ public final class Style {
          if (c == '[' && name.equals("hours")) {
             this.hours();
             return;
+         } else if (this.words.containsKey(name) && (c == '[' || c == '"')) {
+            this.words(this.words.get(name));
+            return;
          } else if (c == '{' || c == '[') {
             this.skip();
             return;
@@ -451,6 +507,7 @@ public final class Style {
          try {
             if (c == '"') {
                String text = this.string();
+               this.edge = name.equals("edge") && text.matches("[a-z0-9_-]{1,40}") ? text : this.edge;
                value = key != null && key.colour && text.matches("#[0-9A-Fa-f]{6}") ? Integer.parseInt(text.substring(1), 16) : Double.NaN;
             } else {
                int from = this.at;
@@ -468,6 +525,33 @@ public final class Style {
          }
       }
 
+      private void words(List<String> into) {
+         if (this.next() == '"') {
+            into.add(this.string());
+            return;
+         }
+
+         this.expect('[');
+         while (this.next() != ']') {
+            if (this.next() == '"') {
+               into.add(this.string());
+            } else {
+               int from = this.at;
+               while (",]".indexOf(this.s.charAt(this.at)) < 0) {
+                  this.at++;
+               }
+
+               into.add(this.s.substring(from, this.at).strip());
+            }
+
+            if (this.next() == ',') {
+               this.at++;
+            }
+         }
+
+         this.at++;
+      }
+
       private void hours() {
          this.expect('[');
          while (this.next() != ']') {
@@ -482,7 +566,8 @@ public final class Style {
 
       private void hour() {
          double hour = 12.0;
-         double[] v = Hours.normal();
+         double[] v = new double[Hours.MANY];
+         Arrays.fill(v, Double.NaN);
          this.expect('{');
          while (this.next() != '}') {
             String name = this.string();
@@ -504,6 +589,11 @@ public final class Style {
          }
 
          this.at++;
+         double[] there = this.on.times().length == 0 ? Hours.normal() : this.on.at(hour);
+         for (int i = 0; i < v.length; i++) {
+            v[i] = Double.isNaN(v[i]) ? there[i] : v[i];
+         }
+
          this.hours.add(new Hours.Hour(hour, v));
       }
 

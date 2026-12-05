@@ -56,7 +56,7 @@ public final class LabLook {
          new LookColours.Dimension(colour(dimension, "fog_color"), colour(dimension, "sky_color"), colour(dimension, "water_fog_color"),
             colour(dimension, "ambient_light_color"), colour(dimension, "sky_light_color"), Double.parseDouble(value(dimension, "fog_end_distance", "0")),
             value(dimension, "has_skylight", "true").equals("true"), !value(dimension, "skybox", "none").equals("none"), Integer.parseInt(p[1]),
-            Integer.parseInt(p[2])),
+            Integer.parseInt(p[2]), Double.parseDouble(value(dimension, "cloud_height", "NaN"))),
          biomes);
    }
 }

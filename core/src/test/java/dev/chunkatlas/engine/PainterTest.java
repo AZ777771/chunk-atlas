@@ -244,7 +244,7 @@ class PainterTest {
 
    private static final java.util.Map<String, Long> BEFORE = java.util.Map.of(
       "classic", 2156023879L, "trailer", 1817800230L, "vanilla", 4286842028L, "vibrant", 1209492807L, "storybook", 583735119L, "moonlit", 3545296988L,
-      "misty", 1593244945L, "comic", 1808055494L, "soft", 3131576602L
+      "misty", 1593244945L, "comic", 1808055494L, "soft", 3131576602L, "default", 2977656484L
    );
 
    static long checksum(String look) {
@@ -562,7 +562,7 @@ class PainterTest {
       Map<Integer, LookColours.Biome> biomes = new HashMap<>();
       biomes.put((int)varied().surface().biome[100], first);
       biomes.put((int)varied().surface().biome[40], second);
-      return new LookColours(new LookColours.Dimension(FOG, LookColours.NONE, DEEP, 0x302821, 0xAC60CD, fogEnd, skyLight, ownSkybox, 0, 40), biomes);
+      return new LookColours(new LookColours.Dimension(FOG, LookColours.NONE, DEEP, 0x302821, 0xAC60CD, fogEnd, skyLight, ownSkybox, 0, 40, CloudSky.HEIGHT), biomes);
    }
 
    private static LookColours.Biome biome(int fog, int sky, int waterFog) {
@@ -599,10 +599,15 @@ class PainterTest {
          assertArrayEquals(middle(style(name), look(true, false, 0.0, NO_WORD, NO_WORD)), middle(style(name), look(true, false, 0.0, biome(FOG, 0x78A7FF, DEEP), NO_WORD)), name);
       }
 
-      LookColours nothing = new LookColours(new LookColours.Dimension(-1, -1, -1, -1, -1, 0.0, false, false, 0, 0), Map.of());
+      LookColours nothing = new LookColours(new LookColours.Dimension(-1, -1, -1, -1, -1, 0.0, true, false, 0, 0, CloudSky.HEIGHT), Map.of());
       assertEquals(0xC0D8FF, nothing.fog(-1));
       assertEquals(0xC0D8FF, nothing.fog(7));
-      assertEquals(0x302821, new LookColours(new LookColours.Dimension(-1, -1, -1, 0x302821, -1, 0.0, false, false, 0, 0), Map.of()).fog(3));
+      for (int said : new int[]{-1, 0xC0D8FF}) {
+         assertEquals(0x302821, new LookColours(new LookColours.Dimension(said, -1, -1, -1, -1, 0.0, false, false, 0, 32, CloudSky.HEIGHT), Map.of()).fog(-1));
+      }
+
+      assertEquals(0x1C2026, new LookColours(new LookColours.Dimension(0x1C2026, -1, -1, -1, -1, 0.0, false, true, 0, 0, CloudSky.HEIGHT), Map.of()).fog(-1), "the End's own");
+      assertEquals(0x302821, new LookColours(new LookColours.Dimension(-1, -1, -1, 0x302821, -1, 0.0, false, false, 0, 0, CloudSky.HEIGHT), Map.of()).fog(3));
    }
 
    @Test

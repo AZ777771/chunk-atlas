@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.TreeMap;
 
 public final class Hours {
    public record Part(String name, int at, int many, double normal, double least, double most) {
@@ -103,6 +104,57 @@ public final class Hours {
       return out;
    }
 
+   public double[] times() {
+      return this.hours.clone();
+   }
+
+   int place(double hour) {
+      for (int i = 0; i < this.hours.length; i++) {
+         if (this.hours[i] == hour) {
+            return i;
+         }
+      }
+
+      return -1;
+   }
+
+   Hours with(List<Hour> more) {
+      TreeMap<Double, Hour> all = new TreeMap<>();
+      for (int i = 0; i < this.hours.length; i++) {
+         all.put(this.hours[i], new Hour(this.hours[i], this.values[i]));
+      }
+
+      for (Hour h : more) {
+         all.put(h.hour(), h);
+      }
+
+      return new Hours(new ArrayList<>(all.values()));
+   }
+
+   public Hours with(double hour) {
+      return this.place(hour) >= 0 ? this : this.with(List.of(new Hour(hour, this.at(hour))));
+   }
+
+   public Hours with(double hour, Part part, double... numbers) {
+      double[] v = this.at(hour);
+      for (int k = 0; k < part.many; k++) {
+         v[part.at + k] = Math.max(part.least, Math.min(part.most, numbers[k]));
+      }
+
+      return this.with(List.of(new Hour(hour, v)));
+   }
+
+   public Hours without(double hour) {
+      List<Hour> all = new ArrayList<>();
+      for (int i = 0; i < this.hours.length; i++) {
+         if (this.hours[i] != hour) {
+            all.add(new Hour(this.hours[i], this.values[i]));
+         }
+      }
+
+      return new Hours(all);
+   }
+
    @Override
    public boolean equals(Object o) {
       return o instanceof Hours h && Arrays.equals(this.hours, h.hours) && Arrays.deepEquals(this.values, h.values);
@@ -114,25 +166,36 @@ public final class Hours {
    }
 
    String write() {
-      StringBuilder s = new StringBuilder("[");
-      for (int i = 0; i < this.hours.length; i++) {
-         s.append(i == 0 ? "\n" : ",\n").append("    {\"hour\": ").append(number(this.hours[i]));
-         for (Part p : ALL) {
-            s.append(", \"").append(p.name).append("\": ").append(p.many > 1 ? "[" : "");
-            for (int k = 0; k < p.many; k++) {
-               s.append(k == 0 ? "" : ", ").append(number(this.values[i][p.at + k]));
-            }
-
-            s.append(p.many > 1 ? "]" : "");
-         }
-
-         s.append("}");
-      }
-
-      return s.append("\n  ]").toString();
+      return this.write(null);
    }
 
-   private static String number(double v) {
+   String write(Hours on) {
+      StringBuilder s = new StringBuilder();
+      for (int i = 0; i < this.hours.length; i++) {
+         int was = on == null ? -1 : on.place(this.hours[i]);
+         StringBuilder one = new StringBuilder();
+         for (Part p : ALL) {
+            if (was >= 0 && Arrays.equals(this.values[i], p.at, p.at + p.many, on.values[was], p.at, p.at + p.many)) {
+               continue;
+            }
+
+            one.append(", \"").append(p.name).append("\": ").append(p.many > 1 ? "[" : "");
+            for (int k = 0; k < p.many; k++) {
+               one.append(k == 0 ? "" : ", ").append(number(this.values[i][p.at + k]));
+            }
+
+            one.append(p.many > 1 ? "]" : "");
+         }
+
+         if (was < 0 || one.length() > 0) {
+            s.append(s.length() == 0 ? "[\n" : ",\n").append("    {\"hour\": ").append(number(this.hours[i])).append(one).append("}");
+         }
+      }
+
+      return s.length() == 0 ? "" : s.append("\n  ]").toString();
+   }
+
+   static String number(double v) {
       return v == Math.rint(v) ? String.format(Locale.ROOT, "%d", (long)v) : Double.toString(v);
    }
 }

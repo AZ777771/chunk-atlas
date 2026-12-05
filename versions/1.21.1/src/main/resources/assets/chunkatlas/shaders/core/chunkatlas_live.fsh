@@ -21,6 +21,7 @@ flat in vec4 n9;
 flat in vec4 n10;
 flat in vec4 n11;
 flat in vec4 n12;
+flat in vec4 n13;
 
 out vec4 fragColor;
 
@@ -30,9 +31,10 @@ float picture(int x, int z, int c);
 
 #moj_import <water.glsl>
 #moj_import <live.glsl>
+#moj_import <trace.glsl>
 
 void main() {
-    if (vertexColor.g > 0.5) {
+    if (vertexColor.g > 0.5 && !repeats()) {
         int region = int(vertexColor.r * 255.0 + 0.5);
         fragColor = whole(ivec2(gl_FragCoord.xy), ivec2(region & 15, region >> 4));
         return;

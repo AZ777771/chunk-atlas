@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 
 public abstract class AtlasScreen extends Screen {
    private static final long DOUBLE_MS = 250L;
@@ -21,6 +22,10 @@ public abstract class AtlasScreen extends Screen {
    protected AtlasScreen(Component title) {
       super(title);
       this.font = Minecraft.getInstance().font;
+   }
+
+   public final boolean clickText(Style style) {
+      return this.handleComponentClicked(style);
    }
 
    protected final int mods() {

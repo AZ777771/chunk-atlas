@@ -18,7 +18,7 @@ sourceSets {
             include 'dev/chunkatlas/server/**', 'dev/chunkatlas/engine/**', 'dev/chunkatlas/net/**'
             include(['Ids', 'Reg', 'Pos', 'Heights', 'Net', 'Msg', 'Version', 'Tickets', 'ChunkIo', 'Players'].collect { "dev/chunkatlas/port/${it}.java" })
             include 'dev/chunkatlas/port/Perms.java', 'dev/chunkatlas/port/ServerNet.java', 'dev/chunkatlas/port/mixin/**'
-            exclude 'dev/chunkatlas/port/mixin/LevelChunkMixin.java'
+            exclude 'dev/chunkatlas/port/mixin/LevelChunkMixin.java', 'dev/chunkatlas/port/mixin/WorldBorderMixin.java'
         }
         resources.srcDirs = [new File(shared, 'main/resources'), 'src/main/resources']
     }

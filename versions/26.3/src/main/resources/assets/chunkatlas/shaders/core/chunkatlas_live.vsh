@@ -27,6 +27,7 @@ layout(location = 11) flat out vec4 n9;
 layout(location = 12) flat out vec4 n10;
 layout(location = 13) flat out vec4 n11;
 layout(location = 14) flat out vec4 n12;
+layout(location = 15) flat out vec4 n13;
 
 #include <chunkatlas:live_numbers.glsl>
 
@@ -52,4 +53,5 @@ void main() {
     n10 = numbers(10);
     n11 = numbers(11);
     n12 = numbers(12);
+    n13 = numbers(13);
 }

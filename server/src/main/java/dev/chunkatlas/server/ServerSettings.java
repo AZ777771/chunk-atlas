@@ -41,7 +41,7 @@ final class ServerSettings {
          PROPS.putIfAbsent("border_message", dev.chunkatlas.engine.Borders.Options.DEFAULT.message());
          PROPS.putIfAbsent("border_sound", dev.chunkatlas.engine.Borders.Options.DEFAULT.sound());
          PROPS.putIfAbsent("border_effect", dev.chunkatlas.engine.Borders.Options.DEFAULT.effect());
-         PROPS.putIfAbsent("border_edge_particles", "true");
+         PROPS.putIfAbsent("border_edge_particles", "false");
          PROPS.putIfAbsent("border_edge_particle", dev.chunkatlas.engine.Borders.Options.DEFAULT.edgeParticle());
          PROPS.putIfAbsent("border_ops_cross", "false");
          PROPS.putIfAbsent("border_message_in", "action_bar");
@@ -106,7 +106,7 @@ final class ServerSettings {
       Properties p = props();
       return new dev.chunkatlas.engine.Borders.Options(
          p.getProperty("border_message", ""), p.getProperty("border_sound", ""), p.getProperty("border_effect", ""),
-         Boolean.parseBoolean(p.getProperty("border_edge_particles", "true")), p.getProperty("border_edge_particle", ""),
+         Boolean.parseBoolean(p.getProperty("border_edge_particles", "false")), p.getProperty("border_edge_particle", ""),
          Boolean.parseBoolean(p.getProperty("border_ops_cross", "false")), "chat".equalsIgnoreCase(p.getProperty("border_message_in", "action_bar").strip()),
          number("border_edge_range", 16, 8, 32), colour(p.getProperty("border_edge_colour", "")), Boolean.parseBoolean(p.getProperty("border_mobs_outside", "true"))
       );

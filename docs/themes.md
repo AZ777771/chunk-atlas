@@ -37,9 +37,44 @@ You only write what differs. Everything else comes from the theme named in `pare
 
 Both may name a `parent` too and leave out what doesn't differ.
 
+**Edges of the world map** are folders beside `themes/` too: `edges/<name>/edge.json`, see [Map edges](#map-edges).
+
 **If something is wrong** in a file, the game's log says which file, which word and why, and the value from below is used. A file that can't be read at all leaves the look as it was.
 
 **In a resource pack**, the same folders go in `assets/<your name>/chunkatlas/`. A pack comes before the config folder, and that before the mod.
+
+## Map edges
+
+What the world map shows where explored land ends. Make the folder `edges/fog/` in `config/chunkatlas/`, put a picture `fog.png` of 16 by 16 pixels in it, and this as `edge.json`:
+
+```json
+{
+  "name": "My fog",
+  "beyond": "fog.png",
+  "width": 32
+}
+```
+
+It is in Settings, Map, "Map edge" a moment later. Change the picture or the file and the map shows it within two seconds. One pixel of a picture is one block of the world, and pictures repeat, so make the left side fit the right and the top the bottom. They may be up to 256 by 256 pixels.
+
+Only `beyond` is needed. What you leave out has a normal value:
+
+- `name`: what the settings call it. Without it, the folder's name.
+- `beyond`: what is where nobody has been, a colour like `"#B9C7D6"` or a picture. Without it nothing is drawn there.
+- `width` (24; 0 to 160): how many blocks of the land the whole edge takes.
+- `bands`: a list, from the outside in, at most 6. Each has a `colour`, a `picture` or both, and can have a `width` in blocks (those without share what is left), a `strength` (1; 0 to 1) and `land`: `"cover"` lies over the land, `"tint"` colours it, `"grey"` makes it grey, or with a `colour` that one from dark to light, and `"pale"` lightens it towards the colour. Without `bands`, what is beyond gets thinner in three steps; `[]` is none.
+- `fray`: a grey picture that makes the borders uneven: where it is dark, land goes first. Without it, the mod's own; `"none"` for straight borders. `fray-width` (a third of the width): how many blocks further the darkest goes.
+- `line`: a line along the last chunks, a colour or `{ "colour": "#000000", "width": 2 }`, or a list of two from the land out.
+- `shadow`: what is beyond throws one on the land: `{ "x": 12, "z": 20, "colour": "#000000", "strength": 0.3 }`, in blocks east and south. A list of two can have a side too: the first is drawn over the second.
+- `pixel` (1; 2, 4, 8 or 16): how many blocks one pixel is.
+- `above` (false): whether it floats over the land as clouds do, or lies on it.
+- `moves`: blocks a second east and south, `[0.5, 0]`.
+- `night` (false): whether it gets dark with the land. `air` (false): whether it has the colour of the air in the Nether and the like. `rain`: a colour it's multiplied by while it rains.
+- `small-holes` (false): whether unknown places of fewer than 16 chunks inside explored land have the edge too.
+- `parent`: another edge, from which comes whatever isn't said here: `"parent": "clouds"`. The mod's own: `mist`, `clouds`, `big-clouds`, `faded`, `paper`, `dark`, `outline`, `plain`.
+- `normal` (false): whether it's the one of map styles that name none. A map style names one with `"edge": "fog"`.
+
+An edge with something wrong in it isn't offered; the game's log says in one line what it is. The player's "Edge colour" goes over the colours of `beyond` and the bands.
 
 ## Colours and numbers
 
@@ -74,6 +109,7 @@ With the normal value, and for numbers how far they go.
 - `lift` #40FFFFFF: Lighter ground: a chosen suggestion, an empty bar.
 - `fade` #C0000000: The dark that fades a scrolled list's edges.
 - `tag` #99000000, `tag-world` #90000000: What a name floats on over the map, and over the world.
+- `world-border` #FF20A0FF: A world border on the maps: the blue of the game's wall.
 - `hover-edge` #C0FFFFFF: The line round what is under the mouse.
 - `faint` #1AFFFFFF, `ghost` #10FFFFFF, `row` #14FFFFFF, `line` #30FFFFFF, `split` #FF262A30: The line and the ground of what can't be used, a row's ground, lines between rows, and the line down the middle of a screen.
 - `track` #20FFFFFF, `knob` #80FFFFFF: A bar beside something that scrolls, and its mark.
@@ -162,7 +198,6 @@ With the normal value, and for numbers how far they go.
 - `row-ask`: A row that asks something of the player.
 - `field`: The box a value is typed in.
 - `edit-box`, `edit-box-focus`: A box text is typed in, as drawn by the game: at rest and being typed in.
-- `count-box`: A number between − and + that isn't typed.
 - `key-cap`, `slider-track`, `slider-track-off`, `slider-fill`, `slider-fill-hover`, `slider-knob`, `scroll-track`, `scroll-knob`, `scroll-knob-hover`: A key on the Keybinds tab.
 - `minimap-frame-round`, `minimap-frame-square`: The minimap's frame, and the glass of its lines of words.
 - `minimap-overlay`: A picture laid over the map's edge, of any shape.

@@ -1,5 +1,6 @@
 package dev.chunkatlas.port;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -252,20 +253,47 @@ public final class Gfx implements Canvas {
    }
 
    private static void whole(CardPicture to, ShaderInstance shader, Tex land, Tex numbers, int red) {
+      whole(to, new int[]{0, 0, to.side(), to.side()}, shader, land, numbers, 0.0F, 0.0F, red, 0, 255);
+   }
+
+   private static void whole(CardPicture to, int[] box, ShaderInstance shader, Tex land, Tex numbers, float first, float second, int red, int blue, int alpha) {
       RenderSystem.setShaderTexture(0, land.id());
       RenderSystem.setShaderTexture(2, numbers.id());
-      to.draw(() -> {
+      to.draw(box, () -> {
          RenderSystem.setShader(() -> shader);
          com.mojang.blaze3d.vertex.BufferBuilder b = com.mojang.blaze3d.vertex.Tesselator.getInstance()
             .begin(com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
          for (int k = 0; k < 4; k++) {
             int u = k == 0 || k == 3 ? 0 : 1;
             int v = k < 2 ? 0 : 1;
-            b.addVertex(u * 2 - 1, v * 2 - 1, 0.0F).setUv(u, v).setColor(red, 255, 0, 255);
+            b.addVertex(u * 2 - 1, v * 2 - 1, 0.0F).setUv(first, second).setColor(red, 255, blue, alpha);
          }
 
          com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(b.buildOrThrow());
       });
+   }
+
+   private static ShaderInstance trace;
+   private static boolean noTrace;
+
+   public static boolean traces() {
+      if (trace == null && !noTrace) {
+         try {
+            trace = shader("chunkatlas_trace");
+         } catch (IOException | RuntimeException e) {
+            noTrace = true;
+            LOG.warn("The shader for path traced light can't be made here ({})", String.valueOf(e.getMessage()).lines().findFirst().orElse(""));
+         }
+      }
+
+      return trace != null;
+   }
+
+   public static void trace(CardPicture to, CardPicture work, CardPicture had, Tex land, Tex heights, Tex numbers, int[] box, int rows, int even, int how, int tall) {
+      RenderSystem.setShaderTexture(1, heights.id());
+      RenderSystem.setShaderTexture(3, had.id());
+      whole(work, box, trace, land, numbers, how, tall, rows / 16 + 128, even >> 8 & 255, even & 255);
+      to.keep(work, box);
    }
 
    public void live(Tex land, CardPicture sun, Tex numbers, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side, int place) {
@@ -276,12 +304,57 @@ public final class Gfx implements Canvas {
       this.quads(() -> live, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | (place & 255) << 16 | place >> 8);
    }
 
-   public void live(Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place, int alpha) {
-      this.g.flush();
-      RenderSystem.setShaderTexture(0, land.id());
+   public static void sunlightParts(CardPicture to, Tex land, Tex heights, Tex numbers, float[] xyuv, int quads) {
+      RenderSystem.setShaderTexture(1, heights.id());
+      parts(to, sunlight, land, numbers, xyuv, quads, 128, 0, false);
+   }
+
+   public static void litParts(CardPicture to, Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place) {
       RenderSystem.setShaderTexture(1, sun.id());
+      parts(to, live, land, numbers, xyuv, quads, place, place >> 8, false);
+   }
+
+   public static void weatherParts(CardPicture to, Tex land, Tex sky, Tex numbers, float[] xyuv, int quads, int place) {
+      RenderSystem.setShaderTexture(1, sky.id());
+      parts(to, weather, land, numbers, xyuv, quads, place, 0, true);
+   }
+
+   public static void flashParts(CardPicture to, Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place) {
+      RenderSystem.setShaderTexture(1, sun.id());
+      parts(to, weather, land, numbers, xyuv, quads, place, 1, true);
+   }
+
+   private static void parts(CardPicture to, ShaderInstance shader, Tex land, Tex numbers, float[] xyuv, int quads, int place, int blue, boolean over) {
+      RenderSystem.setShaderTexture(0, land.id());
       RenderSystem.setShaderTexture(2, numbers.id());
-      this.quads(() -> live, xyuv, quads, alpha << 24 | (place & 255) << 16 | place >> 8);
+      to.draw(() -> {
+         if (over) {
+            RenderSystem.enableBlend();
+            RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+         }
+
+         RenderSystem.setShader(() -> shader);
+         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+         com.mojang.blaze3d.vertex.BufferBuilder b = com.mojang.blaze3d.vertex.Tesselator.getInstance()
+            .begin(com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+         for (int i = 0; i < quads * 16; i += 4) {
+            b.addVertex(xyuv[i], xyuv[i + 1], 0.0F).setUv(xyuv[i + 2], xyuv[i + 3]).setColor(place & 255, 255, blue, 255);
+         }
+
+         com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(b.buildOrThrow());
+         if (over) {
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableBlend();
+         }
+      });
+   }
+
+   public void quads(CardPicture t, float[] xyuv, int quads, int argb, boolean smooth) {
+      if (quads > 0) {
+         this.g.flush();
+         RenderSystem.setShaderTexture(0, t.repeating(smooth));
+         this.quads(net.minecraft.client.renderer.GameRenderer::getPositionTexColorShader, xyuv, quads, argb);
+      }
    }
 
    public void blit(CardPicture t, int x, int y, float u, float v, int w, int h, int regionW, int regionH) {
@@ -296,6 +369,44 @@ public final class Gfx implements Canvas {
       float u1 = (u + regionW) / side;
       float v1 = (v + regionH) / side;
       return new float[]{x, y, u0, v0, x, y + h, u0, v1, x + w, y + h, u1, v1, x + w, y, u1, v0};
+   }
+
+   private static ShaderInstance weather;
+   private static boolean noWeather;
+
+   public static boolean weathers() {
+      if (weather == null && !noWeather) {
+         try {
+            weather = shader("chunkatlas_weather");
+         } catch (IOException | RuntimeException e) {
+            noWeather = true;
+            LOG.warn("The shader for the weather on the map can't be made here: the map has none ({})", String.valueOf(e.getMessage()).lines().findFirst().orElse(""));
+         }
+      }
+
+      return weather != null;
+   }
+
+   public void weather(Tex land, Tex sky, Tex numbers, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side, int place) {
+      this.g.flush();
+      RenderSystem.setShaderTexture(1, sky.id());
+      this.weather(land, numbers, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | (place & 255) << 16);
+   }
+
+   public void flash(Tex land, CardPicture sun, Tex numbers, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side) {
+      this.g.flush();
+      RenderSystem.setShaderTexture(1, sun.id());
+      this.weather(land, numbers, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000001);
+   }
+
+   private void weather(Tex first, Tex numbers, float[] xyuv, int quads, int argb) {
+      RenderSystem.setShaderTexture(0, first.id());
+      RenderSystem.setShaderTexture(2, numbers.id());
+      RenderSystem.enableBlend();
+      RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+      this.shapes(() -> weather, xyuv, quads, argb);
+      RenderSystem.defaultBlendFunc();
+      RenderSystem.disableBlend();
    }
 
    private static ShaderInstance water;
@@ -322,10 +433,44 @@ public final class Gfx implements Canvas {
       this.quads(() -> water, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | how);
    }
 
+   private static ShaderInstance edge;
+   private static boolean noEdge;
+
+   public static boolean edges() {
+      if (edge == null && !noEdge) {
+         try {
+            edge = shader("chunkatlas_edge");
+         } catch (IOException | RuntimeException e) {
+            noEdge = true;
+            LOG.warn("The shader for the edge of explored land can't be made here: it stays plain ({})", String.valueOf(e.getMessage()).lines().findFirst().orElse(""));
+         }
+      }
+
+      return edge != null;
+   }
+
+   public void edge(Tex land, CardPicture sun, Tex field, float[] xyuv, int quads, int how) {
+      this.g.flush();
+      RenderSystem.setShaderTexture(0, (land == null ? field : land).id());
+      if (sun != null) {
+         RenderSystem.setShaderTexture(1, sun.id());
+      } else {
+         RenderSystem.setShaderTexture(1, field.id());
+      }
+
+      RenderSystem.setShaderTexture(2, field.id());
+      this.quads(() -> edge, xyuv, quads, 0xFF000000 | how);
+   }
+
    private void quads(java.util.function.Supplier<ShaderInstance> shader, float[] xyuv, int quads, int argb) {
-      RenderSystem.setShader(shader);
       RenderSystem.enableBlend();
       RenderSystem.defaultBlendFunc();
+      this.shapes(shader, xyuv, quads, argb);
+      RenderSystem.disableBlend();
+   }
+
+   private void shapes(java.util.function.Supplier<ShaderInstance> shader, float[] xyuv, int quads, int argb) {
+      RenderSystem.setShader(shader);
       org.joml.Matrix4f pose = this.g.pose().last().pose();
       if (pose.m32() + this.z * pose.m22() >= GuiDepth.TOAST) {
          reach(pose.m32() + this.z * pose.m22(), "quads");
@@ -338,7 +483,6 @@ public final class Gfx implements Canvas {
       }
 
       com.mojang.blaze3d.vertex.BufferUploader.drawWithShader(b.buildOrThrow());
-      RenderSystem.disableBlend();
    }
 
    private void blitId(ResourceLocation id, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int texW, int texH, int argb) {
@@ -421,7 +565,10 @@ public final class Gfx implements Canvas {
 
    public void widget(Renderable widget, int mouseX, int mouseY, float partial) {
       this.lift(this.z, "widget");
+      float was = this.z;
+      this.z = 0.0F;
       widget.render(this.g, mouseX, mouseY, partial);
+      this.z = was;
       this.drop();
    }
 

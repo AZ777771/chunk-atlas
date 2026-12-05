@@ -195,6 +195,7 @@ final class SavedLand {
 
    private final BlockColours colours;
    private final SavedLand.Store store;
+   private final boolean corner;
    final AtomicLong filesRead = new AtomicLong();
    final AtomicLong chunksRead = new AtomicLong();
    private final LinkedHashMap<Key, Kept> kept = new LinkedHashMap<>(32, 0.75F, true);
@@ -214,8 +215,17 @@ final class SavedLand {
    }
 
    SavedLand(BlockColours colours, SavedLand.Store store) {
+      this(colours, store, false);
+   }
+
+   private SavedLand(BlockColours colours, SavedLand.Store store, boolean corner) {
       this.colours = colours;
       this.store = store;
+      this.corner = corner;
+   }
+
+   static SavedLand corner(BlockColours colours) {
+      return new SavedLand(colours, (r, caveY) -> null, true);
    }
 
    Region region(WorldLayout.RegionInfo r, BooleanSupplier cancelled) {
@@ -369,8 +379,11 @@ final class SavedLand {
       }
 
       long most = this.most() - this.waiting - this.painted;
-      this.shrink(mine, most, true);
-      this.shrink(mine, most, false);
+      if (!this.corner) {
+         this.shrink(mine, most, true);
+         this.shrink(mine, most, false);
+      }
+
       for (Iterator<Kept> it = this.kept.values().iterator(); this.bytes > most && it.hasNext();) {
          Kept k = it.next();
          if (k != mine) {
@@ -398,11 +411,15 @@ final class SavedLand {
 
    private Region read(WorldLayout.RegionInfo r, int caveY, int caveRoof, Region had, long[] wanted, BooleanSupplier cancelled) {
       this.filesRead.incrementAndGet();
-      return read(r, this.colours, caveY, caveRoof, had, wanted, this.chunksRead, cancelled);
+      return read(r, this.colours, caveY, caveRoof, this.corner, had, wanted, this.chunksRead, cancelled);
    }
 
    RegionFacts beside(WorldLayout.RegionInfo r, int caveY, int caveRoof, int[] around, Land to, BooleanSupplier cancelled) {
-      Region region = this.region(r, caveY, caveRoof, in(around, r.rx(), r.rz()), cancelled);
+      return this.beside(r, caveY, caveRoof, in(around, r.rx(), r.rz()), to, cancelled);
+   }
+
+   RegionFacts beside(WorldLayout.RegionInfo r, int caveY, int caveRoof, long[] wanted, Land to, BooleanSupplier cancelled) {
+      Region region = this.region(r, caveY, caveRoof, wanted, cancelled);
       if (region == null) {
          return null;
       }
@@ -446,11 +463,11 @@ final class SavedLand {
    }
 
    static Region read(WorldLayout.RegionInfo r, BlockColours colours, int caveY, int caveRoof, long[] wanted, BooleanSupplier cancelled) {
-      return read(r, colours, caveY, caveRoof, null, wanted == null ? ALL : wanted, null, cancelled);
+      return read(r, colours, caveY, caveRoof, false, null, wanted == null ? ALL : wanted, null, cancelled);
    }
 
    private static Region read(
-      WorldLayout.RegionInfo r, BlockColours colours, int caveY, int caveRoof, Region had, long[] wanted, AtomicLong count, BooleanSupplier cancelled
+      WorldLayout.RegionInfo r, BlockColours colours, int caveY, int caveRoof, boolean corner, Region had, long[] wanted, AtomicLong count, BooleanSupplier cancelled
    ) {
       boolean all = had != null || count != null;
       RegionMarks marks = null;
@@ -461,14 +478,17 @@ final class SavedLand {
       ChunkDecoder decoder = new ChunkDecoder(colours);
       decoder.night = true;
       decoder.withSides = true;
+      decoder.corner = corner;
       decoder.caveY = caveY;
       decoder.caveRoof = caveRoof;
       boolean[] other = new boolean[32];
+      boolean otherEast = false;
       short[] height = new short[256];
       byte[] depth = new byte[256];
       try (RegionFile file = RegionFile.open(r.file())) {
          RegionFile.Header header = file.header();
          marks = had == null ? new RegionMarks(header.fileSize, header.modified) : had.marks.next(header.fileSize, header.modified);
+         marks.west = corner && marks.west == null ? new short[1024 * 16] : marks.west;
          RegionFacts facts = marks.facts;
          for (int index = 1023; index >= 0; index--) {
             int cx = index & 31;
@@ -480,8 +500,10 @@ final class SavedLand {
             boolean there = header.present(index) && (all || is(wanted, index));
             int mark = there && all ? file.mark(index) : 0;
             boolean same = had != null && mark == marks.file[index] && marks.facts.state[index] != RegionFacts.UNREADABLE;
-            if (same && (!there || !other[cx] && (is(had.held, index) || !is(wanted, index)))) {
+            otherEast &= cx < 31;
+            if (same && (!there || !other[cx] && !otherEast && (is(had.held, index) || !is(wanted, index)))) {
                other[cx] = false;
+               otherEast = false;
                if (!there || is(had.held, index)) {
                   sides.put(cx, cz, had.sides.chunk(cx, cz));
                   held[index >> 6] |= 1L << (index & 63);
@@ -491,7 +513,9 @@ final class SavedLand {
             }
 
             short[] before = marks.openOf(index);
+            short[] beforeWest = corner ? marks.westOf(index) : null;
             decoder.openSouth = cz == 31 ? null : marks.openOf(index + 32);
+            decoder.openEast = !corner || cx == 31 ? null : marks.westOf(index + 1);
             marks.file[index] = mark;
             marks.like[index] = 0L;
             marks.above[index] = 0;
@@ -520,6 +544,10 @@ final class SavedLand {
                      Sides.Chunk walls = decoder.sides();
                      sides.put(cx, cz, walls);
                      System.arraycopy(decoder.openNorth, 0, marks.open, index * 16, 16);
+                     if (corner) {
+                        System.arraycopy(decoder.openWest, 0, marks.west, index * 16, 16);
+                     }
+
                      if (any) {
                         for (int i = 0; i < 256; i++) {
                            height[i] = (short)decoder.height[i];
@@ -543,6 +571,7 @@ final class SavedLand {
             }
 
             other[cx] = !Arrays.equals(before, marks.openOf(index));
+            otherEast = corner && !Arrays.equals(beforeWest, marks.westOf(index));
          }
 
          for (int i = 0; i < 1024; i++) {

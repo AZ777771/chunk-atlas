@@ -56,7 +56,8 @@ string work on ids (namespace, path, validity) is `engine/IdText` in core.
 
 | Adapter | What it covers |
 |---|---|
-| `Game` (client only) | the open screen (`screen`, `open`, `busy`), spawn, day time, night, the camera's eye and view matrix, the picked world in the world list, leaving a level, `mac()`, background workers, and dev-tour calls (GUI resize, screenshot, screen pixel samples, create-world screen, creative world settings, `unthrottled` frames for measuring) |
+| `BorderDraw` (client only) | a world border's wall drawn as this version's game draws its own; `port/mixin/WorldBorderMixin` calls it where the game draws its border |
+| `Game` (client only) | the open screen (`screen`, `open`, `busy`), spawn, day time, night, the picked world in the world list, leaving a level, `mac()`, background workers, and dev-tour calls (GUI resize, screenshot, screen pixel samples, create-world screen, creative world settings, `unthrottled` frames for measuring) |
 | `Ids` | `ResourceKey` to id string (`of`, `namespace`, `path`) and back (`key`, `dimension`, `biome`) |
 | `Reg` | blocks and items by id (`blockId`, `block`, `blockName`, `blockIds`, `itemId`, `itemReady`) and a world registry's ids (`ids`) |
 | `Pos`, `Heights` | chunk position x/z and packing; a level's lowest and highest (inclusive) block y |

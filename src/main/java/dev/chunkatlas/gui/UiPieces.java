@@ -96,7 +96,6 @@ public final class UiPieces {
    public static volatile Drawn FIELD = simple(Pieces.FIELD);
    public static volatile Drawn EDIT_BOX = simple(Pieces.EDIT_BOX);
    public static volatile Drawn EDIT_BOX_FOCUS = simple(Pieces.EDIT_BOX_FOCUS);
-   public static volatile Drawn COUNT_BOX = simple(Pieces.COUNT_BOX);
    public static volatile Drawn KEY_CAP = simple(Pieces.KEY_CAP);
    public static volatile Drawn SLIDER_TRACK = simple(Pieces.SLIDER_TRACK);
    public static volatile Drawn SLIDER_TRACK_OFF = simple(Pieces.SLIDER_TRACK_OFF);

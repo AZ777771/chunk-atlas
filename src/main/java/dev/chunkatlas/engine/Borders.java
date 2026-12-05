@@ -15,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -32,8 +33,12 @@ public final class Borders {
       String message, String sound, String effect, boolean edge, String edgeParticle, boolean opsCross, boolean chat, int edgeRange, int edgeColour, boolean mobsOutside
    ) {
       public static final Options DEFAULT = new Options(
-         "You can't go past the border", "minecraft:entity.enderman.teleport", "minecraft:portal", true, "minecraft:end_rod", false, false, 16, -1, true
+         "", "", "", false, "minecraft:end_rod", false, false, 16, -1, true
       );
+
+      public Options with(boolean operators, boolean mobs) {
+         return new Options(this.message, this.sound, this.effect, this.edge, this.edgeParticle, operators, this.chat, this.edgeRange, this.edgeColour, mobs);
+      }
 
       public int range() {
          return this.edgeRange <= 8 ? 8 : this.edgeRange >= 32 ? 32 : 16;
@@ -122,6 +127,7 @@ public final class Borders {
          this.book.borders.remove(dimension);
       } else {
          this.book.borders.put(dimension, border);
+         this.clear(dimension, border.area());
       }
 
       this.shown = Map.copyOf(this.book.borders);
@@ -134,6 +140,16 @@ public final class Borders {
          Files.move(tmp, this.file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
       } catch (IOException e) {
          LOG.warn("Chunk Atlas: couldn't save the borders: {}", e.toString());
+      }
+   }
+
+   private void clear(String dimension, Area area) {
+      for (ServerLevel level : this.server.getAllLevels()) {
+         WorldBorder own = level.getWorldBorder();
+         if (Ids.of(level.dimension()).equals(dimension) && area.holds(own.getCenterX(), own.getCenterZ(), own.getSize())) {
+            LOG.info("Chunk Atlas: the game's border in {} lay inside the new one ({} blocks), taken away", dimension, own.getSize());
+            own.setSize(WorldBorder.MAX_SIZE);
+         }
       }
    }
 
@@ -314,6 +330,7 @@ public final class Borders {
    static double ground(ServerLevel level, double x, double z, double nearY) {
       int bx = (int)Math.floor(x);
       int bz = (int)Math.floor(z);
+      level.getChunk(bx >> 4, bz >> 4);
       if (!level.dimensionType().hasCeiling()) {
          return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz);
       }

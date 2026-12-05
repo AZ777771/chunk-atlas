@@ -150,6 +150,12 @@ public final class Config {
    public boolean centreLines = false;
    public boolean smoothScaling = false;
 
+   public boolean live = true;
+   public boolean liveWaves = true;
+   public boolean liveClouds = true;
+   public boolean liveWeather = true;
+   public boolean liveFlicker = true;
+
    public boolean hideScreen = true;
    public boolean hideDebug = false;
    public boolean hideChat = false;
@@ -233,7 +239,7 @@ public final class Config {
    public boolean smartZoom = false;
    public MarkerSize markerSize = MarkerSize.NORMAL;
    public int markerColour = 0xFFFFFF;
-   public int version = 2;
+   public int version = 3;
 
    private static int changes;
 
@@ -268,6 +274,10 @@ public final class Config {
       current = next;
       changes++;
       return current;
+   }
+
+   public dev.chunkatlas.gui.MinimapLight.On liveMap() {
+      return new dev.chunkatlas.gui.MinimapLight.On(this.live, this.liveWaves, this.liveClouds, this.liveWeather, this.liveFlicker);
    }
 
    public static Path file() {
@@ -313,6 +323,12 @@ public final class Config {
          read.radarGroups = RadarRules.fromFlags(read.radarPlayers, read.radarHostile, read.radarFriendly, read.radarStyle == null ? null : read.radarStyle.mark);
       } else {
          read.radarGroups = RadarRules.checked(read.radarGroups, read.radarStyle == null ? null : read.radarStyle.mark);
+      }
+
+      if (!text.contains("\"version\"") || read.version < 3) {
+         RadarRules.Group players = read.radar(RadarRules.Kind.PLAYERS);
+         read.radar(RadarRules.Kind.PLAYERS, new RadarRules.Group(players.id(), players.on(), players.colour(), false, players.mark()));
+         read.version = 3;
       }
 
       if (!text.contains("\"seedMapAgreed\"")) {

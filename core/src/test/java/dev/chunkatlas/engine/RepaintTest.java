@@ -98,7 +98,7 @@ class RepaintTest {
       }
 
       styles.add(Style.shipped("storybook").with(Style.LEAN, 1.0).with(Style.SUN_EAST, 0.2).with(Style.SUN_SOUTH, -0.9).with(Style.SUN_UP, 0.4));
-      LookColours air = new LookColours(new LookColours.Dimension(0x80A060, 0x78A7FF, 0x203010, LookColours.NONE, LookColours.NONE, 0.0, true, false, -64, 63),
+      LookColours air = new LookColours(new LookColours.Dimension(0x80A060, 0x78A7FF, 0x203010, LookColours.NONE, LookColours.NONE, 0.0, true, false, -64, 63, CloudSky.HEIGHT),
          Map.of(1, new LookColours.Biome(0xFF0000, 0x00FF00, 0x0000FF)));
       LandPictures pictures = new LandPictures(PainterTest.COLOURS);
       double painted = 0.0;
@@ -168,7 +168,7 @@ class RepaintTest {
       LandPictures pictures = new LandPictures(PainterTest.COLOURS);
       int unseen = 0;
       int moving = 0;
-      LookColours air = new LookColours(new LookColours.Dimension(0x80A060, 0x78A7FF, 0x203010, LookColours.NONE, LookColours.NONE, 0.0, true, false, -64, 63),
+      LookColours air = new LookColours(new LookColours.Dimension(0x80A060, 0x78A7FF, 0x203010, LookColours.NONE, LookColours.NONE, 0.0, true, false, -64, 63, CloudSky.HEIGHT),
          Map.of(1, new LookColours.Biome(0xFF0000, 0x00FF00, 0x0000FF)));
       for (Style style : List.of(Style.shipped("golden").bare(), Style.shipped("storybook"), Style.shipped("storybook").flat(), Style.shipped("classic").flat(),
          Style.shipped("storybook").ownBare(), Style.shipped("misty").ownBare(), Style.shipped("misty").flat().ownBare(), Style.shipped("classic").ownBare(), Style.shipped("vanilla").ownBare())) {

@@ -63,9 +63,10 @@ public final class MapMarkers {
       float angle = (float)Math.toRadians(facing + 90.0F);
       int half = face / 2 + 1;
       int ink = 0xFF000000 | rgb;
-      arrowHead(g, x + 1, y + 1, angle, Glass.SHADOW, half + 4);
+      int from = half + (face < 8 ? 3 : 4);
+      arrowHead(g, x + 1, y + 1, angle, Glass.SHADOW, from);
       shadow(g, x, y, new int[][]{{-half, -half, 2 * half, 2 * half}}, 0xFF);
-      arrowHead(g, x, y, angle, ink, half + 4);
+      arrowHead(g, x, y, angle, ink, from);
       g.fill(x - half, y - half, x + half, y + half, ink);
       g.face(skin, x - face / 2, y - face / 2, face);
    }

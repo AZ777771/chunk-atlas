@@ -1,6 +1,7 @@
 package dev.chunkatlas;
 
 import dev.chunkatlas.engine.Background;
+import dev.chunkatlas.gui.BlankMap;
 import dev.chunkatlas.gui.DevTour;
 import dev.chunkatlas.gui.LogoButton;
 import dev.chunkatlas.gui.MapScreen;
@@ -25,7 +26,10 @@ public final class ChunkAtlas {
    public static void start() {
       moveOldSettings();
       Settings.applyLimits();
-      Background.start(() -> dev.chunkatlas.engine.EditSnapshots.clearOld(home()));
+      Background.start(() -> {
+         dev.chunkatlas.engine.EditSnapshots.clearOld(home());
+         dev.chunkatlas.engine.WorldZip.clearOld(home());
+      });
       InGame.register();
       LiveMap.register();
       LiveChunks.register();
@@ -109,7 +113,7 @@ public final class ChunkAtlas {
    private static void addMapButton(Minecraft mc, SelectWorldScreen screen) {
       LogoButton button = ownButton(screen, () -> new LogoButton(
          Component.translatable("chunkatlas.select.tooltip"),
-         b -> selected(screen).ifPresent(world -> open(screen, Game.levelFolder(mc, world.getLevelId())))
+         b -> selected(screen).ifPresentOrElse(world -> open(screen, Game.levelFolder(mc, world.getLevelId())), () -> Game.open(mc, new BlankMap(screen)))
       ));
       Runnable place = () -> {
          int rowY = -1;
@@ -139,7 +143,6 @@ public final class ChunkAtlas {
          }
 
          Optional<LevelSummary> world = selected(screen);
-         button.active = world.isPresent();
          button.describe(
             world.isPresent()
                ? Component.translatable("chunkatlas.select.tooltip.world", world.get().getLevelName())

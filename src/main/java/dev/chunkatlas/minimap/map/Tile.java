@@ -1,5 +1,6 @@
 package dev.chunkatlas.minimap.map;
 
+import dev.chunkatlas.engine.ChunkLand;
 import dev.chunkatlas.engine.Surface;
 
 public final class Tile {
@@ -11,9 +12,7 @@ public final class Tile {
    Surface columns;
    long like;
    Surface likeOf;
-   boolean painted;
-   public final int[] pixels = new int[256];
-   int[] water;
+   ChunkLand land;
    int layer = SURFACE;
    long scanned;
 
@@ -22,8 +21,8 @@ public final class Tile {
       this.cz = cz;
    }
 
-   public int[] water() {
-      return this.water;
+   public ChunkLand land() {
+      return this.land;
    }
 
    public byte spawn(int i) {

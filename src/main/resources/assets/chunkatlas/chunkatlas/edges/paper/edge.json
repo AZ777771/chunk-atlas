@@ -1,0 +1,14 @@
+{
+  "name": "Paper",
+  "beyond": "paper.png",
+  "width": 40,
+  "fray": "fray.png",
+  "fray-width": 18,
+  "bands": [
+    { "colour": "#8A919B", "width": 1 },
+    { "colour": "#E6E9EC", "land": "pale" },
+    { "colour": "#E6E9EC", "land": "pale", "strength": 0.6 },
+    { "colour": "#E6E9EC", "land": "pale", "strength": 0.3 }
+  ],
+  "night": true
+}

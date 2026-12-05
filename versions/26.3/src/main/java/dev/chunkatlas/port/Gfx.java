@@ -3,12 +3,15 @@ package dev.chunkatlas.port;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -22,6 +25,7 @@ import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
 import org.joml.Matrix3x2f;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
@@ -199,6 +203,24 @@ public final class Gfx implements Canvas {
       .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
       .withCull(false)
       .build();
+   private static final RenderPipeline SUNLIGHT_FINE = fine("sunlight_fine", "sunlight", BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2);
+   private static final RenderPipeline TRACE = fine("trace", "trace", BindGroupLayout.builder()
+      .withUniform("Sampler0", UniformType.COMBINED_IMAGE_SAMPLER)
+      .withUniform("Sampler1", UniformType.COMBINED_IMAGE_SAMPLER)
+      .withUniform("Sampler2", UniformType.COMBINED_IMAGE_SAMPLER)
+      .withUniform("Sampler3", UniformType.COMBINED_IMAGE_SAMPLER)
+      .build());
+
+   private static RenderPipeline fine(String name, String fragment, BindGroupLayout pictures) {
+      return light(name, fragment)
+         .withShaderDefine("WHOLE")
+         .withBindGroupLayout(pictures)
+         .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA16_FLOAT, ColorTargetState.WRITE_ALL))
+         .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+         .withCull(false)
+         .build();
+   }
+
    private static boolean noLight;
 
    public static boolean lights() {
@@ -222,11 +244,60 @@ public final class Gfx implements Canvas {
    }
 
    public static void sunlight(CardPicture to, Tex land, Tex heights, Tex numbers, int from) {
-      whole(to, SUNLIGHT, land, heights.view(), numbers, from / 16 + 128);
+      whole(to, to.keeps() ? SUNLIGHT_FINE : SUNLIGHT, land, heights.view(), numbers, from / 16 + 128);
    }
 
    public static void lit(CardPicture to, Tex land, CardPicture sun, Tex numbers, int place) {
       whole(to, LIT, land, sun.view(), numbers, place & 255);
+   }
+
+   private static boolean noTrace;
+
+   public static boolean traces() {
+      if (!noTrace) {
+         try {
+            noTrace = RenderSystem.getCompiledPipelineNullable(TRACE) == null || RenderSystem.getCompiledPipelineNullable(SUNLIGHT_FINE) == null;
+         } catch (RuntimeException e) {
+            noTrace = true;
+         }
+
+         if (noTrace) {
+            org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("The shader for path traced light can't be made here");
+         }
+      }
+
+      return !noTrace;
+   }
+
+   private static GpuBuffer traceCorners;
+
+   public static void trace(CardPicture to, CardPicture work, CardPicture had, Tex land, Tex heights, Tex numbers, int[] box, int rows, int even, int how, int tall) {
+      int size = 3 * DefaultVertexFormat.POSITION_TEX_COLOR.getVertexSize();
+      if (traceCorners == null) {
+         traceCorners = RenderSystem.getDevice().createBuffer(() -> "Chunk Atlas map light", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, size);
+      }
+
+      ByteBuffer b = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
+      for (int k = 0; k < 3; k++) {
+         b.putFloat(k == 1 ? 3.0F : -1.0F).putFloat(k == 2 ? 3.0F : -1.0F).putFloat(0.0F).putFloat(how).putFloat(tall);
+         b.put((byte)(rows / 16 + 128)).put((byte)-1).put((byte)(even >> 8)).put((byte)even);
+      }
+
+      RenderSystem.getDevice().createCommandEncoder().writeToBuffer(traceCorners.slice(), b.flip());
+      GpuSampler sharp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+      GpuTextureView[] pictures = {land.view(), heights.view(), numbers.view(), had.view()};
+      try (RenderPass pass = work.pass()) {
+         pass.setPipeline(RenderSystem.getCompiledPipeline(TRACE));
+         for (int i = 0; i < pictures.length; i++) {
+            pass.setUniform("Sampler" + i, pictures[i], sharp);
+         }
+
+         pass.enableScissor(box[0], box[1], box[2], box[3]);
+         pass.setVertexBuffer(0, traceCorners.slice());
+         pass.draw(3, 1, 0, 0);
+      }
+
+      to.keep(work, box);
    }
 
    private static final GpuBuffer[] WHOLE = new GpuBuffer[256];
@@ -257,6 +328,10 @@ public final class Gfx implements Canvas {
          pass.setUniform("Sampler0", first, sharp);
          pass.setUniform("Sampler1", second, sharp);
          pass.setUniform("Sampler2", third, sharp);
+         if (to.keeps()) {
+            pass.enableScissor(0, 0, to.side(), to.side());
+         }
+
          pass.setVertexBuffer(0, corners.slice());
          pass.draw(3, 1, 0, 0);
       }
@@ -267,9 +342,62 @@ public final class Gfx implements Canvas {
       this.quads(LIVE, new TextureSetup(land.view(), sun.view(), numbers.view(), sharp, sharp, sharp), corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | (place & 255) << 16 | place >> 8);
    }
 
-   public void live(Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place, int alpha) {
+   public static void sunlightParts(CardPicture to, Tex land, Tex heights, Tex numbers, float[] xyuv, int quads) {
+      parts(to, SUNLIGHT, land, heights.view(), numbers, xyuv, quads, 128, 0);
+   }
+
+   public static void litParts(CardPicture to, Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place) {
+      parts(to, LIT, land, sun.view(), numbers, xyuv, quads, place, place >> 8);
+   }
+
+   public static void weatherParts(CardPicture to, Tex land, Tex sky, Tex numbers, float[] xyuv, int quads, int place) {
+      parts(to, WEATHER_PARTS, land, sky.view(), numbers, xyuv, quads, place, 0);
+   }
+
+   public static void flashParts(CardPicture to, Tex land, CardPicture sun, Tex numbers, float[] xyuv, int quads, int place) {
+      parts(to, WEATHER_PARTS, land, sun.view(), numbers, xyuv, quads, place, 1);
+   }
+
+   private static GpuBuffer partCorners;
+
+   private static void parts(CardPicture to, RenderPipeline pipeline, Tex land, GpuTextureView second, Tex numbers, float[] xyuv, int quads, int place, int blue) {
+      long size = quads * 6L * DefaultVertexFormat.POSITION_TEX_COLOR.getVertexSize();
+      if (partCorners == null || partCorners.size() < size) {
+         if (partCorners != null) {
+            partCorners.close();
+         }
+
+         partCorners = RenderSystem.getDevice().createBuffer(() -> "Chunk Atlas map parts", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, Math.max(4096L, size * 2L));
+      }
+
+      ByteBuffer b = ByteBuffer.allocateDirect((int)size).order(ByteOrder.nativeOrder());
+      for (int q = 0; q < quads; q++) {
+         for (int k = 0; k < 6; k++) {
+            int i = (q * 4 + (k < 3 ? k : k == 3 ? 0 : k - 2)) * 4;
+            b.putFloat(xyuv[i]).putFloat(xyuv[i + 1]).putFloat(0.0F).putFloat(xyuv[i + 2]).putFloat(xyuv[i + 3]);
+            b.put((byte)place).put((byte)-1).put((byte)blue).put((byte)-1);
+         }
+      }
+
+      RenderSystem.getDevice().createCommandEncoder().writeToBuffer(partCorners.slice(), b.flip());
       GpuSampler sharp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-      this.quads(LIVE, new TextureSetup(land.view(), sun.view(), numbers.view(), sharp, sharp, sharp), xyuv, quads, alpha << 24 | (place & 255) << 16 | place >> 8);
+      GpuTextureView first = land.view();
+      GpuTextureView third = numbers.view();
+      try (RenderPass pass = to.pass()) {
+         pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+         pass.setUniform("Sampler0", first, sharp);
+         pass.setUniform("Sampler1", second, sharp);
+         pass.setUniform("Sampler2", third, sharp);
+         pass.setVertexBuffer(0, partCorners.slice());
+         pass.draw(quads * 6, 1, 0, 0);
+      }
+   }
+
+   public void quads(CardPicture t, float[] xyuv, int quads, int argb, boolean smooth) {
+      this.quads(
+         RenderPipelines.GUI_TEXTURED, TextureSetup.singleTexture(t.view(), RenderSystem.getSamplerCache().getRepeat(smooth ? FilterMode.LINEAR : FilterMode.NEAREST)),
+         xyuv, quads, argb
+      );
    }
 
    public void blit(CardPicture t, int x, int y, float u, float v, int w, int h, int regionW, int regionH) {
@@ -283,6 +411,51 @@ public final class Gfx implements Canvas {
       float u1 = (u + regionW) / side;
       float v1 = (v + regionH) / side;
       return new float[]{x, y, u0, v0, x, y + h, u0, v1, x + w, y + h, u1, v1, x + w, y, u1, v0};
+   }
+
+   private static final RenderPipeline WEATHER = light("weather", "weather")
+      .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+      .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+      .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+      .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
+      .withPrimitiveTopology(PrimitiveTopology.QUADS)
+      .build();
+   private static final RenderPipeline WEATHER_PARTS = light("weather_parts", "weather")
+      .withShaderDefine("WHOLE")
+      .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+      .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
+      .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+      .withCull(false)
+      .build();
+   private static boolean noWeather;
+
+   public static boolean weathers() {
+      if (!noWeather) {
+         try {
+            noWeather = RenderSystem.getCompiledPipelineNullable(WEATHER) == null || RenderSystem.getCompiledPipelineNullable(WEATHER_PARTS) == null;
+         } catch (RuntimeException e) {
+            noWeather = true;
+         }
+
+         if (noWeather) {
+            org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("The shader for the weather on the map can't be made here: the map has none");
+         }
+      }
+
+      return !noWeather;
+   }
+
+   public void weather(Tex land, Tex sky, Tex numbers, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side, int place) {
+      this.weather(land, sky.view(), numbers, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | (place & 255) << 16);
+   }
+
+   public void flash(Tex land, CardPicture sun, Tex numbers, int x, int y, float u, float v, int w, int h, int regionW, int regionH, int side) {
+      this.weather(land, sun.view(), numbers, corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000001);
+   }
+
+   private void weather(Tex first, GpuTextureView second, Tex numbers, float[] xyuv, int quads, int argb) {
+      GpuSampler sharp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+      this.quads(WEATHER, new TextureSetup(first.view(), second, numbers.view(), sharp, sharp, sharp), xyuv, quads, argb);
    }
 
    private static final RenderPipeline WATER = RenderPipeline.builder()
@@ -320,6 +493,44 @@ public final class Gfx implements Canvas {
          WATER, new TextureSetup(picture.view(), mask.view(), patterns.view(), sharp, sharp, sharp),
          corners(x, y, u, v, w, h, regionW, regionH, side), 1, 0xFF000000 | how
       );
+   }
+
+   private static final RenderPipeline EDGE = RenderPipeline.builder()
+      .withLocation(Identifier.fromNamespaceAndPath("chunkatlas", "pipeline/edge"))
+      .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+      .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+      .withVertexShader(Identifier.fromNamespaceAndPath("chunkatlas", "core/chunkatlas_edge"))
+      .withFragmentShader(Identifier.fromNamespaceAndPath("chunkatlas", "core/chunkatlas_edge"))
+      .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+      .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+      .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+      .withPrimitiveTopology(PrimitiveTopology.QUADS)
+      .build();
+   private static boolean noEdge;
+
+   public static boolean edges() {
+      if (!noEdge) {
+         String why = "";
+         try {
+            noEdge = RenderSystem.getCompiledPipelineNullable(EDGE) == null;
+         } catch (RuntimeException e) {
+            noEdge = true;
+            why = String.valueOf(e.getMessage()).lines().findFirst().orElse("");
+         }
+
+         if (noEdge) {
+            org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("The shader for the edge of explored land can't be made here: it stays plain ({})", why);
+         }
+      }
+
+      return !noEdge;
+   }
+
+   public void edge(Tex land, CardPicture sun, Tex field, float[] xyuv, int quads, int how) {
+      GpuSampler sharp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+      GpuTextureView first = (land == null ? field : land).view();
+      GpuTextureView second = sun != null ? sun.view() : field.view();
+      this.quads(EDGE, new TextureSetup(first, second, field.view(), sharp, sharp, sharp), xyuv, quads, 0xFF000000 | how);
    }
 
    private void quads(RenderPipeline pipeline, TextureSetup setup, float[] xyuv, int quads, int argb) {

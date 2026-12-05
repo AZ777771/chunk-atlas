@@ -1,12 +1,14 @@
 package dev.chunkatlas.gui;
 
 import dev.chunkatlas.InGame;
+import dev.chunkatlas.MapStyles;
 import dev.chunkatlas.Settings;
 import dev.chunkatlas.TaskClient;
 import dev.chunkatlas.Perf;
 import dev.chunkatlas.UiThemes;
 import dev.chunkatlas.engine.Area;
 import dev.chunkatlas.engine.ChunkTasks;
+import dev.chunkatlas.engine.StyleRows;
 import dev.chunkatlas.minimap.Config;
 import dev.chunkatlas.minimap.gui.PositionScreen;
 import dev.chunkatlas.minimap.gui.WaypointsScreen;
@@ -33,7 +35,8 @@ final class UiSheets {
    static final String WORLD = "CA-Sheets";
    private static final long SEED = 8086L;
    private static final Map<String, int[]> SIZES = Map.of(
-      "s2", new int[]{2, 1792, 1008}, "s3", new int[]{3, 1792, 1008}, "s4", new int[]{4, 1792, 1008}, "small", new int[]{2, 854, 480}
+      "s2", new int[]{2, 1792, 1008}, "s3", new int[]{3, 1792, 1008}, "s4", new int[]{4, 1792, 1008}, "small", new int[]{2, 854, 480},
+      "hd", new int[]{2, 1920, 1080}, "hd3", new int[]{3, 1280, 720}
    );
 
    private record Shot(String name, Runnable open, BooleanSupplier ready, Supplier<int[]> mouse) {
@@ -376,7 +379,7 @@ final class UiSheets {
          clear.run();
          if (TaskClient.tasks().isEmpty()) {
             Area area = Area.of(Area.Shape.SQUARE, 4000.0, 4000.0, 400.0);
-            TaskClient.add("minecraft:overworld", area, ChunkTasks.WorldBorderUse.IGNORE, 0.0, false);
+            TaskClient.add("minecraft:overworld", area, false);
          }
       }, () -> {
          for (ChunkTasks.View t : TaskClient.tasks()) {
@@ -479,6 +482,11 @@ final class UiSheets {
    }
 
    private void screens() {
+      if (this.only.stream().anyMatch(n -> n.startsWith("look"))) {
+         this.looks();
+         return;
+      }
+
       this.map("map", false, false, null, null);
       this.map("map-hover", false, false, null, () -> this.button("layers"));
       this.map("map-layers", false, false, () -> this.map.tourOpenMenu("VIEW", "layers"), () -> this.map.tourMenuRow(2));
@@ -494,9 +502,8 @@ final class UiSheets {
          this.seedOn();
          this.map.seedPanel().tourTab(SeedPanel.Tab.BIOMES);
       }, null);
-      this.map("tasks", false, false, () -> this.map.tasksPanel().open(0), null);
-      this.map("tasks-options", false, false, () -> this.map.tasksPanel().tourOptions(true, true, true), null);
-      this.map("tasks-border", false, false, () -> this.map.tasksPanel().open(1), null);
+      this.map("tasks", false, false, () -> this.map.tasksPanel().open(false), null);
+      this.map("tasks-more", false, false, () -> this.map.tasksPanel().tourTick(true, true, true, true, true, true), null);
       this.map("edit-empty", true, false, null, null);
       this.map("edit", true, true, null, null);
       this.map("edit-hover", true, true, null, () -> this.button("delete"));
@@ -544,7 +551,7 @@ final class UiSheets {
             s.tourType("village");
          }
       }, null);
-      this.over("generate", () -> this.map.tourGenerate().open(), GenerateCard.class, null, null);
+      this.map("generate", true, true, () -> this.map.tasksPanel().open(true), null);
       this.over("choice", () -> this.map.tourOver(new ChoiceCard(
          this.map, Ui.t("chunkatlas.settings.reset_all.confirm"), Ui.t("chunkatlas.settings.reset_all.detail"), Ui.t("gui.cancel"), null, Ui.t("chunkatlas.settings.reset_all.yes"), () -> {
          })), ChoiceCard.class, null, null);
@@ -604,6 +611,78 @@ final class UiSheets {
             then.accept(s);
          }
       }, hover ? () -> Game.screen(this.mc) instanceof SettingsScreen s ? s.tourFirstControl() : null : null);
+   }
+
+   private void looks() {
+      this.look("look-tab", "golden", false, s -> {
+      });
+      for (String style : new String[]{"storybook", "golden", "vanilla-game"}) {
+         for (int i = 0; i < 14; i++) {
+            int page = i;
+            this.look("look-all-" + style + "-" + (char)('a' + i), style, true, s -> s.tourPage(page));
+         }
+      }
+
+      this.look("look-list", "golden", false, s -> s.tourLook().tourList());
+      this.look("look-new", "golden", false, s -> s.tourLook().tourName(true));
+      this.look("look-own", "golden", false, s -> {
+         s.tourLook().tourName(true);
+         s.tourLook().tourMake();
+      });
+      this.look("look-rename", null, false, s -> s.tourLook().tourName(false));
+      this.look("look-delete", null, false, s -> s.tourLook().tourAsk(false));
+      this.look("look-pasted", null, false, s -> s.tourLook().tourTwice());
+      this.look("look-before", "storybook", false, s -> s.tourScroll(250));
+      this.then("look-held", s -> s.tourSlide("shadows", 0.05, false));
+      this.then("look-after", s -> s.tourLetGo());
+      this.then("look-undo-all", s -> s.tourLook().tourAsk(true));
+      this.look("look-live-before", "golden", false, s -> s.tourScroll(250));
+      this.then("look-live-held", s -> s.tourSlide(StyleRows.HOUR, 0.35, false));
+      this.then("look-live-after", s -> s.tourLetGo());
+      this.then("look-type", s -> s.tourSlide(StyleRows.HOUR, 0.6, true));
+      this.look("look-colour", "storybook", false, s -> s.tourScroll(250));
+      this.then("look-colour-open", s -> s.tourChip("shade-colour"));
+      this.look("look-search", "golden", false, s -> s.tourSearch("colour"));
+      this.look("look-hours", "vanilla-game", false, s -> s.tourLook().tourHours());
+   }
+
+   private void look(String name, String style, boolean all, Consumer<SettingsScreen> then) {
+      int[] stage = new int[1];
+      this.shot(name, () -> {
+         stage[0] = 0;
+         this.plain(false, false);
+         Settings.mapLeans(true);
+         if (style != null) {
+            Settings.mapStyle(style);
+            MapStyles.show(MapStyles.base());
+            MapStyles.save();
+         }
+
+         for (StyleRows.Row r : StyleRows.all()) {
+            Settings.openLookGroup(r.group(), all || List.of("movement", "sun", "day").contains(r.group()));
+         }
+
+         this.map.settingsChanged();
+      }, () -> {
+         if (stage[0] == 0 && Game.screen(this.mc) == this.map && this.map.settled()) {
+            this.map.tourSettingsTab(SettingsScreen.LOOK);
+            stage[0] = 1;
+         } else if (stage[0] == 1 && Game.screen(this.mc) instanceof SettingsScreen s && s.tourDrawn()) {
+            then.accept(s);
+            stage[0] = 2;
+            this.at = System.currentTimeMillis();
+         }
+
+         return stage[0] == 2 && this.map.settled();
+      }, null);
+   }
+
+   private void then(String name, Consumer<SettingsScreen> then) {
+      this.shot(name, () -> {
+         if (Game.screen(this.mc) instanceof SettingsScreen s) {
+            then.accept(s);
+         }
+      }, this.map::settled, null);
    }
 
    static Path folder() {

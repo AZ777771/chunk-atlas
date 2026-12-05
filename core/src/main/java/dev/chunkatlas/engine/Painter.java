@@ -5,7 +5,7 @@ import java.util.Arrays;
 public final class Painter {
    static final int DEEP = 45;
    static final int SEA = 63;
-   private static final int EMPTY_HEIGHT = -32000;
+   static final int EMPTY_HEIGHT = -32000;
    private static final int EDGE = 4;
    static final int AWAY = 9;
    private static final int BEFORE = 7;
@@ -71,17 +71,17 @@ public final class Painter {
    private int under;
    private int wallFoot;
    private float coverShade;
-   private int earthTo;
+   int earthTo;
    private int earthMix;
    private float smooth;
    private float stepsNorth;
    private float stepsWest;
    private float stepsBright;
    private float stepsDark;
-   private float plantSaturation;
-   private float plantBrightness;
+   float plantSaturation;
+   float plantBrightness;
    private float leafLightness;
-   private float leafGrain;
+   float leafGrain;
    private int glow;
    private float glowShade;
    private boolean shaped;
@@ -90,18 +90,18 @@ public final class Painter {
    private float relief;
    private int edgeBack;
    private int edgeFront;
-   private int grain;
-   private float saturation;
-   private float brightness;
+   int grain;
+   float saturation;
+   float brightness;
    private float even;
    private float knee;
-   private int tufts;
+   int tufts;
    private float snow;
    private float grass;
-   private float leaves;
-   private int plants;
+   float leaves;
+   int plants;
    private int plantRows;
-   private int glassMix;
+   int glassMix;
    private float night;
    private float moonlit;
    private float roll;
@@ -110,15 +110,15 @@ public final class Painter {
    private final float[] bedLight = new float[3];
    private int bedWall;
    private int sunny;
-   private final int[] westCorner = new int[2];
-   private final int[] eastCorner = new int[2];
-   private int[] corner = new int[0];
+   final int[] westCorner = new int[2];
+   final int[] eastCorner = new int[2];
+   int[] corner = new int[0];
 
    private static final int KEPT = 2048;
    private final int[] toneKey = new int[KEPT];
    private final int[] tone = new int[KEPT];
    private final int[] leafKey = new int[KEPT];
-   private final int[] leafTone = new int[KEPT * 5];
+   final int[] leafTone = new int[KEPT * 5];
 
    private int at;
    private int wx;
@@ -633,6 +633,41 @@ public final class Painter {
       return most;
    }
 
+   void colours(Land land, int pixels, Style bare, Shader.Options options) {
+      this.land = land;
+      this.options = options;
+      if (this.tints != options.tints()) {
+         this.tints = options.tints();
+         Arrays.fill(this.tintOf, 0);
+      }
+
+      if (bare != this.style || this.fineFor != pixels) {
+         this.use(bare, pixels);
+      }
+
+      this.shadeHue(1.0F, 1.0F, 1.0F);
+   }
+
+   void at(int i, int x, int z) {
+      this.at = i;
+      this.wx = x;
+      this.wz = z;
+   }
+
+   int deepWater(int column) {
+      this.waterOf(this.tint(Look.TINT_WATER, column));
+      return this.deep;
+   }
+
+   int iced(int bed, int d, int column) {
+      if (this.waterFor != this.style) {
+         this.useWater(this.style);
+      }
+
+      int own = Shader.multiply(this.options.water(), this.tint(Look.TINT_WATER, column));
+      return this.ice(blend(times(bed, this.dim[d]), own, this.cover[d]), column, Daylight.LIT);
+   }
+
    private void walk(int x, int z, int blocks, int from, int to) {
       Land l = this.land;
       int edge = this.rim / this.px;
@@ -888,7 +923,7 @@ public final class Painter {
 
    private static final int[] LOOK = {0, 3, 3, 0, 0, -3, -3, 0, 5, 5, 5, -5, -5, 5, -5, -5, 0, 9, 9, 0, 0, -9, -9, 0};
 
-   private int groundNear(int i) {
+   int groundNear(int i) {
       Land l = this.land;
       for (int k = 0; k < LOOK.length; k += 2) {
          int j = i + LOOK[k] * l.wide + LOOK[k + 1];
@@ -900,7 +935,7 @@ public final class Painter {
       return -1;
    }
 
-   private int tint(int kind, int i) {
+   int tint(int kind, int i) {
       if (!this.options.biomeTint()) {
          return this.tint(kind, (short)-1);
       }
@@ -942,40 +977,40 @@ public final class Painter {
       return c & 0xFFFFFF;
    }
 
-   private int tinted(int packed, int i) {
+   int tinted(int packed, int i) {
       int kind = packed >> 24 & 7;
       int c = packed & 0xFFFFFF;
       return kind == 0 ? c : times(c, this.tint(kind, i));
    }
 
-   private int halfWayDown(int packed) {
+   int halfWayDown(int packed) {
       int c = this.sideColour(packed);
       return this.earthTo > 0 && (packed >> 24 & 7) == Look.TINT_GRASS ? blend(c, this.under(packed), this.earthMix) : c;
    }
 
-   private int sideColour(int packed) {
+   int sideColour(int packed) {
       int c = this.tinted(packed, this.at);
       return (packed & Surface.LEAVES) != 0 && !this.mapTops ? c : this.solid(c, (packed >> 24 & 7) == Look.TINT_GRASS ? this.meadow() : 0);
    }
 
-   private int under(int packed) {
+   int under(int packed) {
       return (packed >> 24 & 7) == Look.TINT_GRASS ? this.earth
          : (packed & Surface.LEAVES) != 0 ? this.solid(this.land.stone, 0) : this.sideColour(packed);
    }
 
-   private int earth;
+   int earth;
 
-   private int earthAt(Sides.Chunk c, int run, int end) {
+   int earthAt(Sides.Chunk c, int run, int end) {
       int t = run < end ? c.palette[c.runs[run] & 255] : 0;
       boolean earth = t != 0 && t != Sides.WATER && (t & (Sides.CLEAR | Surface.LEAVES)) == 0 && (t >> 24 & 7) != Look.TINT_GRASS;
       return this.solid(earth ? this.tinted(t, this.at) : this.land.earth, 0);
    }
 
-   private int meadow() {
+   int meadow() {
       return this.grass == 0.0F ? 0 : ((Patterns.LAND[(this.wz & Patterns.MASK) * Patterns.SIDE + (this.wx & Patterns.MASK)] & 255) >> 5) + 1;
    }
 
-   private int solid(int rgb, int meadow) {
+   int solid(int rgb, int meadow) {
       if (this.mapTops) {
          return Shader.saturate(rgb, this.saturation);
       }
@@ -1007,7 +1042,7 @@ public final class Painter {
       return g > (c >> 16 & 255) * 1.04F && g > (c & 255) * 1.2F;
    }
 
-   private int vivid(int c, float saturation, float brightness) {
+   int vivid(int c, float saturation, float brightness) {
       float r = c >> 16 & 255;
       float g = c >> 8 & 255;
       float b = c & 255;
@@ -1035,21 +1070,21 @@ public final class Painter {
       return a + (b - a) * t;
    }
 
-   private static int times(int a, int b) {
+   static int times(int a, int b) {
       return (a >> 16 & 255) * (b >> 16 & 255) / 255 << 16 | (a >> 8 & 255) * (b >> 8 & 255) / 255 << 8 | (a & 255) * (b & 255) / 255;
    }
 
-   private static int times(int c, float r, float g, float b) {
+   static int times(int c, float r, float g, float b) {
       return channel((c >> 16 & 255) * r) << 16 | channel((c >> 8 & 255) * g) << 8 | channel((c & 255) * b);
    }
 
-   private static int blend(int a, int b, int t) {
+   static int blend(int a, int b, int t) {
       int rb = (a & 0xFF00FF) * (256 - t) + (b & 0xFF00FF) * t >>> 8 & 0xFF00FF;
       int g = (a & 0xFF00) * (256 - t) + (b & 0xFF00) * t >>> 8 & 0xFF00;
       return rb | g;
    }
 
-   private static int hash(int x, int z) {
+   static int hash(int x, int z) {
       int h = x * 0x2C1B3C6D ^ z * 0x297A2D39;
       h = (h ^ h >>> 15) * 0x5BD1E995;
       return (h ^ h >>> 13) & 255;
@@ -1113,7 +1148,7 @@ public final class Painter {
       }
    }
 
-   private static int pixel(long light, int f) {
+   static int pixel(long light, int f) {
       int r = Math.min(255, (int)(light >>> 32) * f >>> 12);
       int g = Math.min(255, (int)(light >>> 16 & 0xFFFF) * f >>> 12);
       int b = Math.min(255, (int)(light & 0xFFFF) * f >>> 12);
@@ -1367,14 +1402,14 @@ public final class Painter {
       return l.ground[i] != Land.NOTHING || l.known(i % l.wide, i / l.wide);
    }
 
-   private static boolean contour(Land l, int i) {
+   static boolean contour(Land l, int i) {
       int band = l.ground[i] - 1 >> 3;
       int west = l.ground[i - 1];
       int north = l.ground[i - l.wide];
       return west != Land.NOTHING && west - 1 >> 3 != band || north != Land.NOTHING && north - 1 >> 3 != band;
    }
 
-   private int round(int i, int ground) {
+   int round(int i, int ground) {
       short[] g = this.land.ground;
       int w = this.land.wide;
       return (g[i - w] > ground ? 1 : 0) | (g[i + w] > ground ? 2 : 0) | (g[i + 1] > ground ? 4 : 0) | (g[i - 1] > ground ? 8 : 0)
@@ -1392,7 +1427,7 @@ public final class Painter {
       return 1.0F + Math.max(-this.stepsDark, Math.min(this.stepsBright, f));
    }
 
-   private int glowing(int c) {
+   int glowing(int c) {
       c = blend(c, this.vivid(c, 1.2F, 1.3F), this.glow);
       return this.night > 0.0F ? blend(c, 0xFFD98A, (int)(this.night * 110.0F)) : c;
    }
@@ -1423,16 +1458,16 @@ public final class Painter {
       }
    }
 
-   private int leafEven(int y) {
+   int leafEven(int y) {
       return (int)(this.leafLightness * (256.0F + this.leafGrain * (hash(this.wx * 31 + y * 7, this.wz * 17) - 128)));
    }
 
-   private long leaf(int tones, float facing, int y, int kind, int lamps) {
+   long leaf(int tones, float facing, int y, int kind, int lamps) {
       float n = facing + (hash(this.wx * 3, y * 5 + this.wz * 7) - 128) * (0.42F / 256.0F);
       return this.light(this.leafTone[tones + (n < -0.18F ? 0 : n < 0.14F ? 1 : n < 0.48F ? 2 : n < 0.8F ? 3 : 4)], this.leafLight, kind, lamps);
    }
 
-   private int leafTones(int rgb) {
+   int leafTones(int rgb) {
       int patch = this.leaves == 0.0F ? 0 : (Patterns.LAND[(this.wz & Patterns.MASK) * Patterns.SIDE + (this.wx & Patterns.MASK)] >> 8 & 255) >> 5;
       int key = rgb | patch + 1 << 24;
       int slot = (key ^ key >>> 11 ^ key >>> 20) * 0x9E3779B1 >>> 21;
@@ -1456,7 +1491,7 @@ public final class Painter {
       return to;
    }
 
-   private float facing(int i, int y) {
+   float facing(int i, int y) {
       Land l = this.land;
       int w = l.wide;
       int e1 = this.leavesAt(i + 1, y);
@@ -2177,7 +2212,7 @@ public final class Painter {
             }
 
             if (known) {
-               row[to + x] = 0xFF000000 | this.air.fog[this.air.at(column, firstRow + z / px)];
+               row[to + x] = this.nothing(column, firstRow + z / px);
             }
 
             continue;
@@ -2208,9 +2243,14 @@ public final class Painter {
          }
 
          if (row[to + x] == 0 && known) {
-            row[to + x] = 0xFF000000 | this.air.fog[this.air.at(column, landRow)];
+            row[to + x] = this.nothing(column, landRow);
          }
       }
+   }
+
+   private int nothing(int column, int landRow) {
+      int c = this.air.fog[this.air.at(column, landRow)];
+      return 0xFF000000 | (this.look.ownSkybox() ? c : c & 0xF8F8F8);
    }
 
    private int[] line = new int[0];
@@ -2344,11 +2384,11 @@ public final class Painter {
             out[row * n + k] = w == 0 || this.land.cover[c] < 0 ? LiveLand.land(tall, w == 0 ? this.kinds[i] & 255 : this.land.light[c] & 15)
                : this.ownBare ? LiveLand.painted(tall >> 4, this.day.shore[c], this.mapTops ? this.depthOf(c) : this.wetTall[i], this.day.open[c] / Daylight.STEP,
                   this.land.light[c] & 15, (w & FALLING) != 0) | (this.mapTops || plain || (w & FALLING) != 0 ? 0 : this.kinds[i] & LiveLand.FOAM) << 16
-               : LiveLand.water(tall >> 4, this.shoreNear(i, c), this.wetTall[i], this.land.light[c] & 15, (w & FALLING) != 0) | this.flow(c) << 11;
+               : LiveLand.water(tall >> 4, this.shoreNear(i, c), this.wetTall[i], this.land.light[c] & 15, (w & FALLING) != 0, this.day.shore[c], this.flow(c));
          }
       }
 
-      return LiveLand.of(out, this.air(x, z, blocks), this.land, x, z, blocks, this.px, this.style);
+      return LiveLand.of(out, this.air(x, z, blocks), this.squares(x, z, blocks), this.land, x, z, blocks, this.px, this.style);
    }
 
    private int[] air(int x, int z, int blocks) {
@@ -2374,7 +2414,8 @@ public final class Painter {
             if (this.gameBare) {
                row = Math.max(3, Math.min(this.land.deep - 4, row));
                out[i * 2] = LiveLand.fog(Shader.multiply(this.options.water(), this.tint(Look.TINT_WATER, row * this.land.wide + column)), 1.0);
-               out[i * 2 + 1] = 0xFF000000;
+               int w = this.wet[at];
+               out[i * 2 + 1] = 0xFF000000 | (w == 0 ? 15 : Math.min(15, this.day.open[(w & ~FALLING) - 1] / Daylight.STEP));
                continue;
             }
 
@@ -2387,7 +2428,40 @@ public final class Painter {
       return out;
    }
 
-   private int flow(int c) {
+   private int[] squares(int x, int z, int blocks) {
+      int many = blocks / LiveLand.SQUARE;
+      int[] out = new int[many * many];
+      Arrays.fill(out, LiveLand.NO_BIOME);
+      for (int dz = 0; dz < many * LiveLand.SQUARE; dz++) {
+         for (int dx = 0; dx < many * LiveLand.SQUARE; dx++) {
+            int at = (this.rim + dz * this.px + this.px / 2) * this.side + this.rim + dx * this.px + this.px / 2;
+            if (this.colour[at] == 0 && this.wet[at] == 0) {
+               continue;
+            }
+
+            int along = (dz * this.px + this.px / 2) * 64 + 32 + ((this.tall[at] - SEA * 16) * this.rise >> 4);
+            int row = Math.max(0, Math.min(this.land.deep - 1, z - this.land.z + Math.floorDiv(along, 64 * this.px)));
+            int c = row * this.land.wide + x - this.land.x + dx;
+            int to = dz / LiveLand.SQUARE * many + dx / LiveLand.SQUARE;
+            int biome = this.land.biome[c];
+            if (biome >= 0 && (LiveLand.biome(out[to]) < 0 || (dz & 3) == 2 && (dx & 3) == 2)) {
+               out[to] = out[to] & ~LiveLand.NO_BIOME | biome;
+            }
+
+            if (this.land.height[c] == this.land.ground[c] && Surface.fireflies(this.land.light[c])) {
+               out[to] |= LiveLand.FIREFLIES;
+            }
+
+            if ((this.land.top[c] & Surface.LAVA) != 0 && this.wet[at] == 0) {
+               out[to] |= 1 << 16 + (dz & 3) * 4 + (dx & 3);
+            }
+         }
+      }
+
+      return out;
+   }
+
+   int flow(int c) {
       Land l = this.land;
       int own = Surface.level(l.light[c]);
       if (own == 0) {

@@ -166,13 +166,26 @@ class ProfileOptionsTest {
    @Test
    void settingsOptionsAppliedBackChangeNothing() {
       Settings.exploreRange(12);
-      Settings.borderMessage("keep out");
+      Settings.borderOpsCross(true);
       Map<String, String> before = Settings.options();
       Settings.apply(before);
       assertEquals(before, Settings.options());
-      assertEquals("keep out", Settings.borderMessage());
+      assertTrue(Settings.borderOpsCross());
       Path file = Path.of(System.getProperty("chunkatlas.home")).resolve("settings.properties");
       assertTrue(Files.isRegularFile(file));
+   }
+
+   @Test
+   void whatBordersNoLongerHaveIsPassedOver() {
+      Settings.borderMobsOutside(true);
+      Settings.apply(Map.of(
+         "s.border.message", "keep out", "s.border.message_in", "1", "s.border.sound", "2", "s.border.effect", "3", "s.border.particles", "true", "s.border.edge_range", "2",
+         "s.border.mobs_outside", "false"
+      ));
+      assertFalse(Settings.borderMobsOutside());
+      for (String gone : new String[]{"message", "message_in", "sound", "effect", "particles", "edge_range"}) {
+         assertFalse(Settings.options().containsKey("s.border." + gone), gone);
+      }
    }
 
    @Test

@@ -1,0 +1,11 @@
+{
+  "name": "Big clouds",
+  "parent": "clouds",
+  "pixel": 8,
+  "width": 48,
+  "fray-width": 48,
+  "shadow": [
+    { "x": 0, "z": 8, "colour": "#AEBDD6", "strength": 1 },
+    { "x": 16, "z": 32, "colour": "#0A1428", "strength": 0.35 }
+  ]
+}

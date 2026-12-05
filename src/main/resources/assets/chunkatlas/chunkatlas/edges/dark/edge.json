@@ -1,0 +1,12 @@
+{
+  "name": "Dark",
+  "beyond": "dark.png",
+  "width": 48,
+  "fray": "fray.png",
+  "fray-width": 20,
+  "bands": [
+    { "colour": "#0C0E14", "strength": 0.8 },
+    { "colour": "#0C0E14", "strength": 0.55 },
+    { "colour": "#0C0E14", "strength": 0.28 }
+  ]
+}

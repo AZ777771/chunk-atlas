@@ -20,8 +20,8 @@ public final class MapInk {
    static final int REGIONS_EDIT = 0x52FFFFFF;
    static final int ASKED = 0x1AFFFFFF;
    static final int POINTED = 0xB0FFFFFF;
+   static final int FILE = 0x99FFFFFF;
    static final int MEASURE = 0xFFFFD84A;
-   static final int BORDER = 0xFFFF5555;
    public static final int INK = 0xFF000000;
    static final int PORTAL_SHADOW = 0x73000000;
    static final int MOB_EDGE = 0xF0101010;

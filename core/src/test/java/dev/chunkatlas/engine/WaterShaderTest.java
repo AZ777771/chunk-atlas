@@ -103,7 +103,7 @@ class WaterShaderTest {
          double inside = 0.0;
          double across = 0.0;
          for (int i = 0; i < N; i++) {
-            inside += (far(here[i * N + 500], here[i * N + 501]) + far(south[500 * N + i], south[501 * N + i])) / N;
+            inside += (far(here[i * N + 501], here[i * N + 502]) + far(south[501 * N + i], south[502 * N + i])) / N;
             across += (far(here[i * N + N - 1], east[i * N]) + far(south[(N - 1) * N + i], farther[i])) / N;
          }
 

@@ -56,8 +56,7 @@ class NoLiteralLooksTest {
    private static final Map<String, String> SIZES_ALLOWED = Map.of(
       "Glass: 4", "the marks on a slider's line, only drawn when the theme has no picture of it",
       "RulePanel: 6", "the panel's own narrower knob, only drawn when the theme has no picture of one",
-      "RulePanel: 10", "the same knob",
-      "TasksPanel: 22", "the width of two digits, between two buttons of the theme's size"
+      "RulePanel: 10", "the same knob"
    );
 
    @Test
@@ -77,7 +76,7 @@ class NoLiteralLooksTest {
    void knowsASizeFromAPlace() {
       assertEquals(List.of("20"), sizes("Glass.button(g, font, hits, x - 8, f(y, 2), w, 20, t, KIND, mx, my, go);"));
       assertEquals(List.of("16"), sizes("Glass.icon(g, \"undo\", ax - 4, y + (h - 16) / 2, 16, c);"));
-      assertEquals(List.of("22", "15"), sizes("UiPieces.COUNT_BOX.draw(g, vx, sy, 22, 15);"));
+      assertEquals(List.of("22", "15"), sizes("UiPieces.FIELD.draw(g, vx, sy, 22, 15);"));
       assertEquals(List.of(), sizes("UiPieces.UNDERLINE.draw(g, vx, sy, w, 2); Glass.button(g, font, hits, 30, 40, w, Glass.BUTTON_H, t, KIND, mx, my, go);"));
    }
 

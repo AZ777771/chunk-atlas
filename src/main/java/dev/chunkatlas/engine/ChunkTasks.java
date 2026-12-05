@@ -160,34 +160,7 @@ public final class ChunkTasks {
       return this.book.tasks.size() >= TaskBook.MAX_TASKS ? "chunkatlas.tasks.too_many" : null;
    }
 
-   public enum WorldBorderUse {
-      IGNORE,
-      FIT,
-      SET;
-
-      public static WorldBorderUse of(int n) {
-         WorldBorderUse[] all = values();
-         return all[Math.max(0, Math.min(all.length - 1, n))];
-      }
-   }
-
-   public TaskBook.Task add(
-      String dimension, Area area, WorldBorderUse border, double borderSize, int speed, boolean finishPartial, boolean loadExisting, String starter
-   ) {
-      ServerLevel level = this.level(dimension);
-      if (level == null) {
-         return null;
-      }
-
-      WorldBorder wb = level.getWorldBorder();
-      if (border == WorldBorderUse.FIT) {
-         double half = wb.getSize() / 2.0;
-         area = new Area(area.shape(), wb.getCenterX(), wb.getCenterZ(), half, half);
-      } else if (border == WorldBorderUse.SET && borderSize >= 1.0) {
-         wb.setCenter(area.cx(), area.cz());
-         wb.setSize(Math.min(Area.MAX_RADIUS * 2.0, borderSize));
-      }
-
+   public TaskBook.Task add(String dimension, Area area, int speed, boolean finishPartial, boolean loadExisting, String starter) {
       long n = area.chunkCount();
       if (this.refusal(dimension, (int)Math.min(Integer.MAX_VALUE, n)) != null) {
          return null;

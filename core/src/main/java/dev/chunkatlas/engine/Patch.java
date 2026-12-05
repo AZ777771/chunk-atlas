@@ -31,7 +31,7 @@ final class Patch {
       if (this.now == this.had) {
          this.now = new LandPictures.Picture(
             this.had.argb().clone(), this.had.seen() == null ? null : this.had.seen().copy(), this.had.motion() == null ? null : this.had.motion().clone(),
-            this.had.live() == null ? null : this.had.live().with(this.had.live().pixels.clone(), this.had.live().air.clone())
+            this.had.live() == null ? null : this.had.live().with(this.had.live().pixels.clone(), this.had.live().air.clone(), this.had.live().squares.clone())
          );
       }
 
@@ -53,9 +53,12 @@ final class Patch {
          this.copy(part.live().pixels, this.now.live().pixels, at, n);
          int squares = this.blocks / LiveLand.SQUARE;
          int many = n / LiveLand.SQUARE;
-         for (int row = 0; row < many && part.live().air.length > 0; row++) {
+         for (int row = 0; row < many; row++) {
             int to = ((z - this.z) / LiveLand.SQUARE + row) * squares + (x - this.x) / LiveLand.SQUARE;
-            System.arraycopy(part.live().air, row * many * 2, this.now.live().air, to * 2, many * 2);
+            System.arraycopy(part.live().squares, row * many, this.now.live().squares, to, many);
+            if (part.live().air.length > 0) {
+               System.arraycopy(part.live().air, row * many * 2, this.now.live().air, to * 2, many * 2);
+            }
          }
       }
    }

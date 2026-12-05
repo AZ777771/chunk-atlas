@@ -74,6 +74,7 @@ public final class Keys {
    public static final Key FADE = colour("fade", "Glass.FADE", 0xC0000000);
    public static final Key TAG = colour("tag", "Glass.TAG", 0x99000000);
    public static final Key TAG_WORLD = colour("tag-world", "Glass.TAG_WORLD", 0x90000000);
+   public static final Key WORLD_BORDER = colour("world-border", "Glass.WORLD_BORDER", 0xFF20A0FF);
    public static final Key HOVER_EDGE = colour("hover-edge", "Glass.HOVER_EDGE", 0xC0FFFFFF);
    public static final Key FAINT = colour("faint", "Glass.FAINT", 0x1AFFFFFF);
    public static final Key GHOST = colour("ghost", "Glass.GHOST", 0x10FFFFFF);

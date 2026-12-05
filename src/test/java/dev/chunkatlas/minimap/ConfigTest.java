@@ -97,9 +97,11 @@ class ConfigTest {
    }
 
    @Test
-   void namesAreOnForPlayersOnlyByDefaultAndTheMasterSwitchGatesThem() {
+   void namesAreOffByDefaultAndTheMasterSwitchGatesThem() {
       Config c = Config.fromText("{}");
       assertTrue(c.radarNames);
+      assertFalse(c.radarNamed(RadarRules.Kind.PLAYERS));
+      c.radar(RadarRules.Kind.PLAYERS, new RadarRules.Group("players", true, 0xFFFFFF, true, RadarRules.Mark.FACES));
       assertTrue(c.radarNamed(RadarRules.Kind.PLAYERS));
       assertFalse(c.radarNamed(RadarRules.Kind.HOSTILE));
       c.radarNames = false;
@@ -186,5 +188,37 @@ class ConfigTest {
       assertEquals(0, old.radarHeight);
       assertFalse(old.radarFade);
       assertEquals(16, Config.fromText("{}").radarHeight);
+   }
+
+   @Test
+   void playerNamesAreOffByDefault() {
+      assertFalse(new Config().radar(RadarRules.Kind.PLAYERS).names());
+      assertFalse(Config.fromText("{\"version\":3}").radar(RadarRules.Kind.PLAYERS).names());
+   }
+
+   @Test
+   void filesFromBeforeHaveThePlayerNamesSwitchedOffOnce() {
+      String named = "\"radarGroups\":[{\"id\":\"players\",\"on\":true,\"colour\":16777215,\"names\":true}]";
+      Config old = Config.fromText("{\"version\":2," + named + "}");
+      assertFalse(old.radar(RadarRules.Kind.PLAYERS).names());
+      assertEquals(3, old.version);
+      assertFalse(Config.fromText("{" + named + "}").radar(RadarRules.Kind.PLAYERS).names());
+      old.radar(RadarRules.Kind.PLAYERS, new RadarRules.Group("players", true, 0xFFFFFF, true, RadarRules.Mark.FACES));
+      assertTrue(Config.fromText(old.toText()).radar(RadarRules.Kind.PLAYERS).names());
+   }
+
+   @Test
+   void aLaterChoiceOfNamesIsKept() {
+      String named = "\"radarGroups\":[{\"id\":\"players\",\"on\":true,\"colour\":16777215,\"names\":true}]";
+      assertTrue(Config.fromText("{\"version\":3," + named + "}").radar(RadarRules.Kind.PLAYERS).names());
+   }
+
+   @Test
+   void theLiveMapIsOnInFilesFromBeforeIt() {
+      for (Config c : new Config[]{new Config(), Config.fromText("{\"version\": 3, \"zoom\": 1}")}) {
+         assertEquals(new dev.chunkatlas.gui.MinimapLight.On(true, true, true, true, true), c.liveMap());
+      }
+
+      assertEquals(new dev.chunkatlas.gui.MinimapLight.On(false, true, false, true, true), Config.fromText("{\"version\": 3, \"live\": false, \"liveClouds\": false}").liveMap());
    }
 }

@@ -43,6 +43,7 @@
   "fade": "#C0BB2DE5",
   "tag": "#FFE52D78",
   "tag-world": "#C0E5792D",
+  "world-border": "#FFE52D7B",
   "hover-edge": "#C0BAE52D",
   "faint": "#FF2DE538",
   "ghost": "#C02DE5CF",
@@ -1395,21 +1396,6 @@
     3
    ],
    "tile": false,
-   "text": "#FFF0E0A0"
-  },
-  "count-box": {
-   "texture": "count-box.png",
-   "size": [
-    12,
-    12
-   ],
-   "cut": [
-    3,
-    3,
-    3,
-    3
-   ],
-   "tile": true,
    "text": "#FFF0E0A0"
   },
   "key-cap": {

@@ -1,19 +1,35 @@
 package dev.chunkatlas.engine;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 public final class LiveLand {
-   static final int VERSION = 5;
+   static final int VERSION = 8;
    public static final int AROUND = 64;
    public static final int LOW = -128;
    static final int LEAF = 16;
    static final int WALL = 32;
    static final int GLOW = 64;
    static final int SUNNY = 128;
+   static final int EAST_WALL = WALL | SUNNY;
    static final int FALLS = 16;
+   static final int RUNS = 1 << 15;
+   private static final int OUT = 40;
    static final int FOAM = 128;
    private static final int FINE = 2;
    private static final int STEP = 16;
+
+   static final int CROWN = 0x8000;
+
+   public static final int NO_BIOME = 0x7FFF;
+   static final int FIREFLIES = 0x8000;
 
    static final int SQUARE = 4;
    private static final int SQUARES = 128;
@@ -23,17 +39,60 @@ public final class LiveLand {
    public final int wide;
    public final int from;
    public final int[] air;
+   public final int[] squares;
    public final boolean painted;
    private final int[] lights;
+   private final boolean crowns;
 
-   LiveLand(int[] pixels, int[] heights, int wide, int from, int[] air, int[] lights) {
+   LiveLand(int[] pixels, int[] heights, int wide, int from, int[] air, int[] squares, int[] lights) {
+      this(pixels, heights, wide, from, air, squares, lights, false);
+   }
+
+   private LiveLand(int[] pixels, int[] heights, int wide, int from, int[] air, int[] squares, int[] lights, boolean crowns) {
+      this.crowns = crowns;
       this.pixels = pixels;
       this.heights = heights;
       this.wide = wide;
       this.from = from;
       this.air = air;
+      this.squares = squares;
       this.lights = lights;
       this.painted = lights.length > 0;
+   }
+
+   LiveLand chunk(int size, int blocks, int x, int z) {
+      return new LiveLand(cut(this.pixels, size, 1, blocks, x, z), new int[0], 0, 0, cut(this.air, (int)Math.round(Math.sqrt(this.air.length / 2.0)), 2, blocks, x, z),
+         cut(this.squares, (int)Math.round(Math.sqrt(this.squares.length)), 1, blocks, x, z), this.lights);
+   }
+
+   static int[] cut(int[] from, int side, int each, int blocks, int x, int z) {
+      int n = side * 16 / blocks;
+      int[] out = new int[n * n * each];
+      for (int row = 0; row < n; row++) {
+         System.arraycopy(from, ((z * side / blocks + row) * side + x * side / blocks) * each, out, row * n * each, n * each);
+      }
+
+      return out;
+   }
+
+   int[] columns(int blocks, int x, int z) {
+      if (this.heights.length == 0) {
+         return this.heights;
+      }
+
+      int across = this.painted ? this.wide : this.wide * 2;
+      int n = across * 16 / (blocks + 2 * AROUND);
+      int[] out = new int[n * n];
+      for (int i = 0; i < out.length; i++) {
+         int row = (z - this.from) * n / 16 + i / n;
+         int at = (x + AROUND) * n / 16 + i % n;
+         if (row >= 0 && row < this.rows()) {
+            int h = this.heights[row * this.wide + (this.painted ? at : at >> 1)];
+            out[i] = this.painted ? h : h >>> (at & 1) * 16 & (this.crowns ? CROWN - 1 : 0xFFFF);
+         }
+      }
+
+      return out;
    }
 
    public static int squares(int side) {
@@ -57,6 +116,10 @@ public final class LiveLand {
       return out;
    }
 
+   public static int biome(int square) {
+      return (square & NO_BIOME) == NO_BIOME ? -1 : square & NO_BIOME;
+   }
+
    public int among(int pixel) {
       return this.painted && !wet(pixel) ? pixel & ~(WALL << 24) : pixel;
    }
@@ -78,12 +141,21 @@ public final class LiveLand {
       return this.heights.length / this.wide;
    }
 
+   public int highest() {
+      int most = 0;
+      for (int h : this.heights) {
+         most = Math.max(most, this.painted ? h & 0xFFFF : this.crowns ? Math.max(h & CROWN - 1, h >>> 16 & CROWN - 1) : Math.max(h & 0xFFFF, h >>> 16));
+      }
+
+      return (most >> 4) + 1 + LOW;
+   }
+
    long bytes() {
-      return (this.pixels.length + this.heights.length + this.air.length) * 4L;
+      return (this.pixels.length + this.heights.length + this.air.length + this.squares.length) * 4L;
    }
 
    static int flow(int water) {
-      return water >> 11 & 15;
+      return (water & RUNS) != 0 ? water >> 11 & 15 : 0;
    }
 
    static final int EAST = 1;
@@ -97,14 +169,48 @@ public final class LiveLand {
       return Math.max(1, Math.min(0xFFFF, tall - LOW * 16)) | kind << 24;
    }
 
-   static int water(int height, int near, int deep, int light, boolean falls) {
-      return Math.max(1, Math.min(511, height - LOW)) | near << 9 | Math.max(1, Math.min(255, deep)) << 16 | (light | (falls ? FALLS : 0)) << 24;
+   static int water(int height, int near, int deep, int light, boolean falls, int shore, int flow) {
+      return Math.max(1, Math.min(511, height - LOW)) | near << 9 | (flow > 0 ? RUNS | flow << 11 : far(shore)) | Math.max(1, Math.min(255, deep)) << 16
+         | (light | (falls ? FALLS : 0)) << 24;
+   }
+
+   private static int far(int shore) {
+      int s = Math.min(127, shore);
+      return (s & 15) << 11 | s >> 4 << 29;
+   }
+
+   double shore(int p) {
+      if (!this.painted) {
+         return (p & RUNS) != 0 ? -1.0 : (p >> 11 & 15 | p >>> 29 << 4) / (double)Daylight.STEP;
+      }
+
+      int near = p >> 9 & 63;
+      return near < OUT ? near / 4.0 : OUT / 4.0 + ((near - OUT) * 16 + (p >> 15 & 1 | p >>> 29 << 1)) / 16.0;
    }
 
    static int painted(int height, int shore, int deep, int open, int light, boolean falls) {
       int wide = Math.min(15, open);
-      return Math.max(1, Math.min(511, height - LOW)) | Math.min(63, shore * 4 / Daylight.STEP) << 9 | (wide & 1) << 15 | Math.max(1, Math.min(127, deep)) << 16
+      int near = shore * 4 / Daylight.STEP;
+      if (near >= OUT) {
+         int more = Math.min((64 - OUT) * 16 - 1, (shore * 16 - OUT * 4 * Daylight.STEP) / Daylight.STEP);
+         near = OUT + (more >> 4);
+         wide = more & 15;
+      }
+
+      return Math.max(1, Math.min(511, height - LOW)) | near << 9 | (wide & 1) << 15 | Math.max(1, Math.min(127, deep)) << 16
          | (light | (falls ? FALLS : 0) | wide >> 1 << 5) << 24;
+   }
+
+   static double high(int p) {
+      return wet(p) ? (p & 511) + LOW : (p & 0xFFFF) / 16.0 + LOW;
+   }
+
+   static boolean side(int p) {
+      return !wet(p) && (p >> 24 & WALL) != 0;
+   }
+
+   static boolean eastSide(int p) {
+      return side(p) && (p >> 24 & EAST_WALL) == EAST_WALL;
    }
 
    private static boolean wet(int p) {
@@ -135,11 +241,11 @@ public final class LiveLand {
       return Math.floorDiv(along + ((high + (LOW - Painter.SEA) * 16) * rise >> 4), 64 * px);
    }
 
-   static LiveLand of(int[] pixels, int[] air, Land l, int x, int z, int blocks, int px, Style style) {
+   static LiveLand of(int[] pixels, int[] air, int[] squares, Land l, int x, int z, int blocks, int px, Style style) {
       if (!style.casts()) {
-         return new LiveLand(pixels, new int[0], blocks + 2 * AROUND, 0, air, lights(style));
+         return new LiveLand(pixels, new int[0], blocks + 2 * AROUND, 0, air, squares, lights(style));
       } else if (style.isOwnBare()) {
-         return hanging(pixels, air, l, x, z, blocks, rows(pixels, z, blocks, px, style, l.z, l.deep), lights(style));
+         return hanging(pixels, air, squares, l, x, z, blocks, rows(pixels, z, blocks, px, style, l.z, l.deep), lights(style));
       }
 
       int[] rows = rows(pixels, z, blocks, px, style, l.z, l.deep);
@@ -148,25 +254,30 @@ public final class LiveLand {
       int across = blocks + 2 * AROUND;
       int wide = across / 2;
       int[] heights = new int[wide * (to - from)];
+      boolean crowns = style.get(Style.PATH_LIGHT) > 0.0;
       for (int row = Math.max(0, l.z - z - from); row < Math.min(to - from, l.z + l.deep - z - from); row++) {
          int at = (z + from + row - l.z) * l.wide + x - AROUND - l.x;
          for (int k = 0; k < across; k++) {
             int h = l.height[at + k];
             if (h != Land.NOTHING) {
-               heights[row * wide + (k >> 1)] |= (h - LOW) * 16 << (k & 1) * 16;
+               heights[row * wide + (k >> 1)] |= (crowns ? column(h, (l.top[at + k] & Surface.LEAVES) != 0) : (h - LOW) * 16) << (k & 1) * 16;
             }
          }
       }
 
-      return new LiveLand(pixels, heights, wide, from, air, new int[0]);
+      return new LiveLand(pixels, heights, wide, from, air, squares, new int[0], crowns);
+   }
+
+   private static int column(int high, boolean leaves) {
+      return Math.min(CROWN - 1, (high - LOW) * 16) | (leaves ? CROWN : 0);
    }
 
    private static int[] lights(Style bare) {
       return bare.isOwnBare() ? LiveNumbers.lights(bare.own()) : new int[0];
    }
 
-   private static LiveLand hanging(int[] pixels, int[] air, Land l, int x, int z, int blocks, int[] rows, int[] lights) {
-      LiveLand out = new LiveLand(pixels, new int[(blocks + 2 * AROUND) * (rows[1] - rows[0])], blocks + 2 * AROUND, rows[0], air, lights);
+   private static LiveLand hanging(int[] pixels, int[] air, int[] squares, Land l, int x, int z, int blocks, int[] rows, int[] lights) {
+      LiveLand out = new LiveLand(pixels, new int[(blocks + 2 * AROUND) * (rows[1] - rows[0])], blocks + 2 * AROUND, rows[0], air, squares, lights);
       int chunks = l.wide >> 4;
       for (int cz = Math.max(0, z + rows[0] - l.z >> 4); cz < Math.min(l.deep, z + rows[1] - l.z) >> 4; cz++) {
          for (int cx = x - AROUND - l.x >> 4; cx < x + blocks + AROUND - l.x + 15 >> 4; cx++) {
@@ -196,8 +307,8 @@ public final class LiveLand {
       }
    }
 
-   LiveLand with(int[] pixels, int[] air) {
-      return new LiveLand(pixels, this.heights, this.wide, this.from, air, this.lights);
+   LiveLand with(int[] pixels, int[] air, int[] squares) {
+      return new LiveLand(pixels, this.heights, this.wide, this.from, air, squares, this.lights, this.crowns);
    }
 
    LiveLand with(int[] pixels, int from, int to) {
@@ -208,7 +319,7 @@ public final class LiveLand {
          System.arraycopy(this.heights, (first - this.from) * this.wide, out, (first - from) * this.wide, (last - first) * this.wide);
       }
 
-      return new LiveLand(pixels, out, this.wide, from, this.air, this.lights);
+      return new LiveLand(pixels, out, this.wide, from, this.air, this.squares, this.lights, this.crowns);
    }
 
    void put(Surface s, Sides.Chunk c, int dx, int dz) {
@@ -221,7 +332,7 @@ public final class LiveLand {
          int at = dx + AROUND + (i & 15);
          if (at >= 0 && at < this.wide * 2) {
             int to = (dz - this.from + (i >> 4)) * this.wide + (at >> 1);
-            int h = s == null || !s.drawn(i) ? 0 : (Land.height(s, i) - LOW) * 16;
+            int h = s == null || !s.drawn(i) ? 0 : this.crowns ? column(Land.height(s, i), (s.top[i] & Surface.LEAVES) != 0) : (Land.height(s, i) - LOW) * 16;
             this.heights[to] = this.heights[to] & ~(0xFFFF << (at & 1) * 16) | h << (at & 1) * 16;
          }
       }
@@ -248,7 +359,8 @@ public final class LiveLand {
       }
 
       boolean keep = this.heights.length == 0 || this.painted && this.wide * 512 <= FINE * n * (512 + 2 * AROUND);
-      return new LiveLand(out, keep ? this.heights : this.lower(), keep ? this.wide : this.wide / 2, this.from, this.air.length > n * n * 2 ? this.fewer() : this.air, this.lights);
+      return new LiveLand(out, keep ? this.heights : this.lower(), keep ? this.wide : this.wide / 2, this.from, this.air.length > n * n * 2 ? this.fewer() : this.air,
+         this.squares.length > n * n ? new int[0] : this.squares, this.lights, this.crowns);
    }
 
    private int[] fewer() {
@@ -278,6 +390,8 @@ public final class LiveLand {
       int light = 0;
       int near = 0;
       int wide = 0;
+      int out = 0;
+      int still = 0;
       int foam = 0;
       int sunny = 0;
       int[] marks = new int[3];
@@ -301,7 +415,15 @@ public final class LiveLand {
          deep += p >> 16 & (this.painted ? FOAM - 1 : 255);
          foam += this.painted && water ? p >> 23 & 1 : 0;
          near = Math.max(near, water ? p >> 9 & (this.painted ? 63 : 3) : 0);
-         wide = Math.max(wide, p >> 15 & 1 | p >>> 29 << 1);
+         int open = p >> 15 & 1 | p >>> 29 << 1;
+         wide = Math.max(wide, open);
+         if (this.painted) {
+            out = Math.max(out, (p >> 9 & 63) << 4 | open);
+         } else if (water && (p & RUNS) == 0) {
+            out += p >> 11 & 15 | p >>> 29 << 4;
+            still++;
+         }
+
          light = Math.max(light, p >> 24 & 15);
          sunny += p >>> 31;
          for (int m = 0; m < 3; m++) {
@@ -314,7 +436,7 @@ public final class LiveLand {
          kind |= marks[m] * 2 > many ? 16 << m : 0;
       }
 
-      kind |= !water && sunny * 2 >= many ? SUNNY : 0;
+      kind |= !water && sunny * 2 >= many && (this.painted || (kind & WALL) != 0) ? SUNNY : 0;
       if (this.painted && !water) {
          kind &= ~WALL;
       }
@@ -323,10 +445,11 @@ public final class LiveLand {
       argb[to] = 0xFF000000 | Math.min(255, r / (all * (on & 1023))) << 16 | Math.min(255, g / (all * (on >> 10 & 1023))) << 8 | Math.min(255, b / (all * (on >> 20)));
 
       if (water && this.painted) {
+         wide = near >= OUT ? out & 15 : wide;
          return high / many | near << 9 | (wide & 1) << 15 | (deep / many | (foam * 2 > many ? FOAM : 0)) << 16 | (kind & 31 | wide >> 1 << 5) << 24;
       }
 
-      return water ? high / many | near << 9 | deep / many << 16 | kind << 24 : high / many | kind << 24;
+      return water ? high / many | near << 9 | (still == 0 ? RUNS : far(out / still)) | deep / many << 16 | (kind & (FALLS | 15)) << 24 : high / many | kind << 24;
    }
 
    private int lightOn(int p) {
@@ -346,13 +469,16 @@ public final class LiveLand {
          for (int x = 0; x < across / 2; x++) {
             int sum = 0;
             int many = 0;
+            int leaves = 0;
             for (int k = 0; k < 4; k++) {
                int h = this.heights[(z * 2 + (k >> 1)) * this.wide + x] >>> (k & 1) * 16 & 0xFFFF;
+               leaves += this.crowns ? h >> 15 : 0;
+               h = this.crowns ? h & CROWN - 1 : h;
                sum += h;
                many += h != 0 ? 1 : 0;
             }
 
-            out[z * w + (x >> 1)] |= many == 0 ? 0 : sum / many << (x & 1) * 16;
+            out[z * w + (x >> 1)] |= many == 0 ? 0 : (sum / many | (this.crowns && leaves * 2 >= many ? CROWN : 0)) << (x & 1) * 16;
          }
       }
 
@@ -385,7 +511,9 @@ public final class LiveLand {
    }
 
    byte[] write() {
-      byte[] out = new byte[HEAD + (this.pixels.length + this.heights.length + this.air.length) * 4];
+      ByteArrayOutputStream names = new ByteArrayOutputStream();
+      int[] squares = this.named(names);
+      byte[] out = new byte[HEAD + (this.pixels.length + this.heights.length + this.air.length + squares.length) * 4 + names.size()];
       put(out, 0, this.from);
       put(out, 4, this.wide);
       put(out, 8, this.air.length);
@@ -393,13 +521,80 @@ public final class LiveLand {
          put(out, 12 + i * 4, this.lights[i]);
       }
 
+      if (this.crowns) {
+         put(out, 16, 1);
+      }
+
+      put(out, 28, squares.length);
+      put(out, 32, names.size());
+
       split(this.pixels, out, HEAD);
       split(this.heights, out, HEAD + this.pixels.length * 4);
       split(this.air, out, HEAD + (this.pixels.length + this.heights.length) * 4);
+      split(squares, out, HEAD + (this.pixels.length + this.heights.length + this.air.length) * 4);
+      System.arraycopy(names.toByteArray(), 0, out, out.length - names.size(), names.size());
       return out;
    }
 
-   private static final int HEAD = 28;
+   private int[] named(ByteArrayOutputStream names) {
+      List<Integer> found = new ArrayList<>();
+      int[] out = new int[this.squares.length];
+      int before = -1;
+      int at = 0;
+      for (int i = 0; i < out.length; i++) {
+         int b = this.squares[i] & NO_BIOME;
+         if (b != before) {
+            before = b;
+            at = b == NO_BIOME ? NO_BIOME : found.indexOf(b);
+            if (at < 0) {
+               at = found.size();
+               found.add(b);
+            }
+         }
+
+         out[i] = this.squares[i] & ~NO_BIOME | at;
+      }
+
+      try (DataOutputStream to = new DataOutputStream(names)) {
+         for (int b : found) {
+            String name = BiomeIndex.name(b);
+            to.writeUTF(name == null ? "" : name);
+         }
+
+         while (to.size() % 4 != 0) {
+            to.writeByte(0);
+         }
+      } catch (IOException e) {
+         throw new UncheckedIOException(e);
+      }
+
+      return out;
+   }
+
+   private static int[] numbered(int[] squares, byte[] b, int from, int many) {
+      List<Integer> found = new ArrayList<>();
+      try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(b, from, many))) {
+         while (in.available() > 3) {
+            String name = in.readUTF();
+            found.add(name.isEmpty() ? NO_BIOME : BiomeIndex.of(name) & NO_BIOME);
+         }
+      } catch (IOException e) {
+         return null;
+      }
+
+      for (int i = 0; i < squares.length; i++) {
+         int at = squares[i] & NO_BIOME;
+         if (at != NO_BIOME && at >= found.size()) {
+            return null;
+         }
+
+         squares[i] = squares[i] & ~NO_BIOME | (at == NO_BIOME ? NO_BIOME : found.get(at));
+      }
+
+      return squares;
+   }
+
+   private static final int HEAD = 36;
 
    static LiveLand read(byte[] b, int many) {
       if (b.length % 4 != 0 || b.length < HEAD) {
@@ -408,9 +603,16 @@ public final class LiveLand {
 
       int wide = take(b, 4);
       int air = take(b, 8);
-      int heights = (b.length - HEAD) / 4 - many - air;
-      return wide <= 0 || air < 0 || heights < 0 || heights % wide != 0 ? null
-         : new LiveLand(join(b, HEAD, many), join(b, HEAD + many * 4, heights), wide, take(b, 0), join(b, HEAD + (many + heights) * 4, air), take(b, 12) == 0 ? new int[0] : new int[]{take(b, 12), take(b, 16), take(b, 20), take(b, 24)});
+      int squares = take(b, 28);
+      int names = take(b, 32);
+      int heights = (b.length - HEAD - names) / 4 - many - air - squares;
+      if (wide <= 0 || air < 0 || squares < 0 || names < 0 || heights < 0 || heights % wide != 0) {
+         return null;
+      }
+
+      int[] land = numbered(join(b, HEAD + (many + heights + air) * 4, squares), b, b.length - names, names);
+      return land == null ? null : new LiveLand(join(b, HEAD, many), join(b, HEAD + many * 4, heights), wide, take(b, 0), join(b, HEAD + (many + heights) * 4, air), land,
+         take(b, 12) == 0 ? new int[0] : new int[]{take(b, 12), take(b, 16), take(b, 20), take(b, 24)}, take(b, 12) == 0 && take(b, 16) == 1);
    }
 
    private static void put(byte[] b, int at, int v) {
@@ -445,7 +647,7 @@ public final class LiveLand {
    @Override
    public boolean equals(Object o) {
       return o instanceof LiveLand l && this.from == l.from && this.wide == l.wide && Arrays.equals(this.pixels, l.pixels) && Arrays.equals(this.heights, l.heights)
-         && Arrays.equals(this.air, l.air) && Arrays.equals(this.lights, l.lights);
+         && Arrays.equals(this.air, l.air) && Arrays.equals(this.squares, l.squares) && Arrays.equals(this.lights, l.lights);
    }
 
    @Override

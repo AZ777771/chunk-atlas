@@ -18,6 +18,7 @@ import dev.chunkatlas.engine.RadarRules;
 import dev.chunkatlas.engine.RecentSeeds;
 import dev.chunkatlas.engine.SeedMapSettings;
 import dev.chunkatlas.engine.Style;
+import dev.chunkatlas.engine.TaskBook;
 import dev.chunkatlas.minimap.Config;
 import dev.chunkatlas.minimap.Minimap;
 import dev.chunkatlas.minimap.gui.PositionScreen;
@@ -30,6 +31,7 @@ import dev.chunkatlas.port.Gfx;
 import dev.chunkatlas.port.Input;
 import dev.chunkatlas.port.Keys;
 import dev.chunkatlas.port.Texts;
+import dev.chunkatlas.theme.Edge;
 import dev.chunkatlas.theme.Choice;
 import dev.chunkatlas.theme.Drawn;
 import dev.chunkatlas.theme.ThemeFiles;
@@ -54,14 +56,15 @@ import net.minecraft.network.chat.Component;
 
 public final class SettingsScreen extends AtlasScreen {
    public static final int GENERAL = 0;
-   public static final int MAP = 1;
-   public static final int MINIMAP = 2;
-   public static final int WAYPOINTS = 3;
-   public static final int SEED = 4;
-   public static final int EDITOR = 5;
-   public static final int BACKUPS = 6;
-   public static final int KEYS = 7;
-   private static final String[] TABS = {"general", "map", "minimap", "waypoints", "seed", "editor", "backups", "keys"};
+   public static final int LOOK = 1;
+   public static final int MAP = 2;
+   public static final int MINIMAP = 3;
+   public static final int WAYPOINTS = 4;
+   public static final int SEED = 5;
+   public static final int EDITOR = 6;
+   public static final int BACKUPS = 7;
+   public static final int KEYS = 8;
+   private static final String[] TABS = {"general", "look", "map", "minimap", "waypoints", "seed", "editor", "backups", "keys"};
    public static final int TAB_COUNT = TABS.length;
    private static final int[] CACHE_MB = {128, 256, 384, 512, 768, 1024, 2048, Settings.NO_LIMIT};
    private static final int[] WORKERS = {0, 1, 2, 3, 4, 6, 8, 12, 16};
@@ -71,6 +74,8 @@ public final class SettingsScreen extends AtlasScreen {
    private static final String[] FADES = {"off", "1s", "5s", "15s", "30s", "1m", "5m", "never"};
    private static final int PANEL_W = 400;
    private static final int PANEL_H = 262;
+   private static final int SIDE_W = 354;
+   private static final int SIDE_MAP = 200;
    private static final int CARD_W = 136;
    private static final int CARD_GAP = 8;
    private static final int TABS_W = 78;
@@ -87,8 +92,9 @@ public final class SettingsScreen extends AtlasScreen {
 
    private final Minecraft mc = Minecraft.getInstance();
    private final Screen parent;
-   private final MapScreen map;
-   private final List<Ui.Hit> hits = new ArrayList<>();
+   final MapScreen map;
+   private LookTab look;
+   final List<Ui.Hit> hits = new ArrayList<>();
    private final List<Ui.Hit> menuHits = new ArrayList<>();
    private final List<Ui.Hit> confirmHits = new ArrayList<>();
    private final List<SettingsScreen.Slider> sliders = new ArrayList<>();
@@ -99,17 +105,19 @@ public final class SettingsScreen extends AtlasScreen {
    private SettingsScreen.Slider dragging;
    private boolean scrollDrag;
    private List<Ui.Item> menu;
+   private List<Ui.Item> menuScrolled;
+   private int menuFirst;
+   private boolean menuLast;
    private int menuX;
    private int menuY;
    private EditBox seedBox;
-   private EditBox borderBox;
    private EditBox teleportBox;
    private EditBox filterBox;
    private Suggest suggest;
    private EditBox searchBox;
    private EditBox profileBox;
    private boolean naming;
-   private ColourPicker picker;
+   ColourPicker picker;
    private BlockCard blocks;
    private SettingsScreen.Confirm confirm;
    private int older = 1;
@@ -123,23 +131,23 @@ public final class SettingsScreen extends AtlasScreen {
    private final int[] resultAt = new int[TABS.length];
    private int running;
 
-   private Gfx g;
-   private int mouseX;
-   private int mouseY;
-   private float partial;
-   private boolean covered;
-   private String tip;
+   Gfx g;
+   int mouseX;
+   int mouseY;
+   float partial;
+   boolean covered;
+   String tip;
    private String hint;
-   private int y;
-   private boolean first;
+   int y;
+   boolean first;
    private int px;
    private int py;
    private int pw;
    private int ph;
-   private int cx0;
-   private int cx1;
-   private int cy0;
-   private int cy1;
+   int cx0;
+   int cx1;
+   int cy0;
+   int cy1;
 
    public SettingsScreen(Screen parent) {
       this(parent, parent instanceof MapScreen ? MAP : GENERAL);
@@ -177,14 +185,6 @@ public final class SettingsScreen extends AtlasScreen {
       this.seedBox.setResponder(s -> this.seedTyped = true);
       this.seedBox.visible = false;
       this.addWidget(this.seedBox);
-      String message = this.borderBox == null ? Settings.borderMessage() : this.borderBox.getValue();
-      this.borderBox = new TextBox(this.font, 0, 0, 90, 16, Component.translatable("chunkatlas.settings.border_message"));
-      this.borderBox.setMaxLength(80);
-      this.borderBox.setValue(message == null ? "" : message);
-      this.borderBox.setHint(Component.literal(Ui.t("chunkatlas.border.message.default")));
-      this.borderBox.setResponder(Settings::borderMessage);
-      this.borderBox.visible = false;
-      this.addWidget(this.borderBox);
       String command = this.teleportBox == null ? Config.get().teleportCommand : this.teleportBox.getValue();
       this.teleportBox = new TextBox(this.font, 0, 0, 150, 16, Component.translatable("chunkatlas_minimap.settings.teleport_command"));
       this.teleportBox.setMaxLength(160);
@@ -238,6 +238,12 @@ public final class SettingsScreen extends AtlasScreen {
       this.addWidget(this.blocks.box());
       this.picker = new ColourPicker(this.font);
       this.addWidget(this.picker.box());
+      boolean begun = this.look != null;
+      this.look = begun ? this.look : new LookTab(this, this.font);
+      this.addWidget(this.look.init());
+      if (!begun && this.tab == LOOK) {
+         this.look.open();
+      }
    }
 
    private boolean onServer() {
@@ -255,6 +261,53 @@ public final class SettingsScreen extends AtlasScreen {
       this.show(i);
    }
 
+   void tourPage(int n) {
+      this.scroll[this.slot()] = n * (this.cy1 - this.cy0 - 20);
+   }
+
+   LookTab tourLook() {
+      return this.look;
+   }
+
+   boolean tourDrawn() {
+      return this.contentH[this.slot()] > 0;
+   }
+
+   void tourSlide(String row, double k, boolean twice) {
+      int[] at = this.look.tourSpot(row);
+      if (at == null) {
+         org.slf4j.LoggerFactory.getLogger("Chunk Atlas").warn("tour: no row {}", row);
+         return;
+      }
+
+      double x = at[0] + k * (at[1] - at[0]);
+      this.tourClick(x, at[2], false);
+      if (twice) {
+         this.tourLetGo();
+         this.tourClick(x, at[2], true);
+         this.tourLetGo();
+      }
+   }
+
+   private void tourClick(double x, double y, boolean twice) {
+      boolean deaf = MapScreen.tourDeaf;
+      MapScreen.tourDeaf = false;
+      this.onClick(x, y, InputConstants.MOUSE_BUTTON_LEFT, twice);
+      MapScreen.tourDeaf = deaf;
+   }
+
+   void tourLetGo() {
+      this.onRelease(0.0, 0.0, InputConstants.MOUSE_BUTTON_LEFT);
+   }
+
+   void tourChip(String row) {
+      int[] at = this.look.tourSpot(row);
+      if (at != null) {
+         this.tourClick(this.cx1 - 4, at[2], false);
+         this.tourLetGo();
+      }
+   }
+
    void tourScrollToEnd() {
       this.scroll[this.slot()] = Integer.MAX_VALUE / 2;
    }
@@ -265,7 +318,7 @@ public final class SettingsScreen extends AtlasScreen {
 
    void tourOpenChoice() {
       for (Ui.Hit h : new ArrayList<>(this.hits)) {
-         if (h.x1() == this.cx1 && h.y0() > this.cy0 && h.y1() - h.y0() == 16) {
+         if (h.x1() == this.cx1 && h.y0() > this.cy0 && h.y1() - h.y0() >= 16) {
             h.action().run();
             if (this.menu != null) {
                return;
@@ -334,7 +387,12 @@ public final class SettingsScreen extends AtlasScreen {
    }
 
    private void show(int i) {
+      this.look.close();
       this.tab = this.hidden(i) ? 0 : Clamp.clamp(i, 0, TABS.length - 1);
+      if (this.tab == LOOK) {
+         this.look.open();
+      }
+
       this.listening = null;
       this.menu = null;
       this.confirm = null;
@@ -346,12 +404,20 @@ public final class SettingsScreen extends AtlasScreen {
    }
 
    @Override
+   public void tick() {
+      if (this.tab == LOOK && this.map != null) {
+         this.map.tick();
+      }
+   }
+
+   @Override
    public void onClose() {
       Game.open(this.mc, this.parent);
    }
 
    @Override
    public void removed() {
+      this.look.close();
       this.blocks.free();
       Minimap.HUD.hideForScreen(false);
       Config.get().save();
@@ -376,7 +442,7 @@ public final class SettingsScreen extends AtlasScreen {
       }
    }
 
-   private void changed() {
+   void changed() {
       if (this.map != null) {
          this.map.settingsChanged();
       }
@@ -441,12 +507,16 @@ public final class SettingsScreen extends AtlasScreen {
       }
    }
 
-   private boolean searching() {
+   boolean searching() {
       return !this.query.isEmpty();
    }
 
-   private boolean indexing() {
+   boolean indexing() {
       return this.collect != null || this.searching();
+   }
+
+   void rowsChanged() {
+      this.index = null;
    }
 
    private boolean matches(String label) {
@@ -478,7 +548,7 @@ public final class SettingsScreen extends AtlasScreen {
       return hot;
    }
 
-   private boolean gate(String label) {
+   boolean gate(String label) {
       if (this.collect != null) {
          this.collect.add(new SettingsScreen.Found(this.running, label));
          return false;
@@ -504,6 +574,7 @@ public final class SettingsScreen extends AtlasScreen {
    private void runTab(int t) {
       switch (t) {
          case GENERAL -> this.generalTab();
+         case LOOK -> this.look.rows();
          case MAP -> this.mapTab();
          case MINIMAP -> this.minimapTab();
          case WAYPOINTS -> this.waypointsTab();
@@ -518,6 +589,7 @@ public final class SettingsScreen extends AtlasScreen {
    protected void draw(Gfx g, int mouseX, int mouseY, float partial) {
       if (this.map != null) {
          this.map.drawUnder(g, partial);
+         g.layer();
       }
 
       this.g = g;
@@ -529,10 +601,10 @@ public final class SettingsScreen extends AtlasScreen {
       this.hits.clear();
       this.sliders.clear();
       this.seedBox.visible = false;
-      this.borderBox.visible = false;
       this.teleportBox.visible = false;
       this.filterBox.visible = false;
       this.profileBox.visible = false;
+      this.look.begin();
       this.readQuery();
       boolean card = this.tab == MINIMAP && !this.searching() && this.width >= 300;
       int group = Math.min(this.width - 2 * Glass.MARGIN - 8, PANEL_W + (card ? CARD_GAP + CARD_W : 0));
@@ -540,11 +612,22 @@ public final class SettingsScreen extends AtlasScreen {
       this.ph = Math.min(this.height - 2 * Glass.MARGIN - 8, PANEL_H);
       this.px = (this.width - group) / 2;
       this.py = (this.height - this.ph) / 2;
+      boolean side = this.tab == LOOK && this.map != null;
+      if (side) {
+         this.pw = Math.min(this.width - 2 * Glass.MARGIN, Math.max(SIDE_W, Math.min(PANEL_W, this.width - SIDE_MAP)));
+         this.ph = this.height - 2 * Glass.MARGIN;
+         this.px = this.width - Glass.MARGIN - this.pw;
+         this.py = Glass.MARGIN;
+      }
+
       this.cx0 = this.px + TABS_W + 10;
       this.cx1 = this.px + this.pw - 14;
       this.cy0 = this.py + HEADER_H;
       this.cy1 = this.py + this.ph - FOOTER_H - (this.stacked() ? STACK_H : 0);
-      UiPieces.BEHIND_SETTINGS.draw(g, 0, 0, this.width, this.height);
+      if (!side) {
+         UiPieces.BEHIND_SETTINGS.draw(g, 0, 0, this.width, this.height);
+      }
+
       Glass.card(g, this.px, this.py, this.pw, this.ph);
       Glass.parts(g, this.px, this.py, this.pw, this.ph, this.cy0 - 1, this.cy1);
       Glass.title(g, this.font, Ui.t("chunkatlas.settings.open"), this.px, this.pw, this.px + 8, this.searchX() - 4, this.py + 9);
@@ -556,6 +639,10 @@ public final class SettingsScreen extends AtlasScreen {
       }
 
       this.drawTabs();
+      if (this.tab == LOOK && !this.searching()) {
+         this.cy0 = this.look.top(this.cy0);
+      }
+
       this.drawContent();
       this.drawSearch();
       this.drawFooter();
@@ -570,7 +657,17 @@ public final class SettingsScreen extends AtlasScreen {
          int mx = Math.max(0, Math.min(this.width - mw, this.menuX));
          int my = this.menuY + mh > this.height ? Math.max(0, this.menuY - mh - 18) : this.menuY;
          g.layer();
-         Glass.menu(g, this.font, this.menuHits, this.menu, mx, my, mouseX, mouseY);
+         if (this.menu != this.menuScrolled) {
+            this.menuScrolled = this.menu;
+            this.menuFirst = 0;
+         }
+
+         if (mh <= this.height) {
+            Glass.menu(g, this.font, this.menuHits, this.menu, mx, my, mouseX, mouseY);
+         } else {
+            int shown = Glass.menuPart(g, this.font, this.menuHits, this.menu, this.menuFirst, Math.max(0, mx - 6), 0, this.height, mouseX, mouseY);
+            this.menuLast = shown == this.menu.size() - this.menuFirst;
+         }
       } else if (this.confirm != null) {
          this.drawConfirm();
       } else if (this.tip != null) {
@@ -707,7 +804,7 @@ public final class SettingsScreen extends AtlasScreen {
 
    private boolean stacked() {
       String all = Ui.t("chunkatlas.settings.reset_all");
-      if (this.tab == BACKUPS && !this.searching() || this.listening != null && !this.searching() || this.searching() && !this.matches(all)) {
+      if ((this.tab == BACKUPS || this.tab == LOOK) && !this.searching() || this.listening != null && !this.searching() || this.searching() && !this.matches(all)) {
          return false;
       }
 
@@ -739,6 +836,11 @@ public final class SettingsScreen extends AtlasScreen {
       }
 
       if (this.tab == BACKUPS) {
+         return;
+      }
+
+      if (this.tab == LOOK) {
+         this.look.footer(this.cx0, by);
          return;
       }
 
@@ -782,6 +884,10 @@ public final class SettingsScreen extends AtlasScreen {
    }
 
    private record Confirm(String title, String detail, String yes, Runnable action) {
+   }
+
+   void ask(String title, String detail, String yes, Runnable action) {
+      this.confirm = new SettingsScreen.Confirm(title, detail, yes, action);
    }
 
    private void askOne(ChunkEdits.Backup b) {
@@ -872,18 +978,18 @@ public final class SettingsScreen extends AtlasScreen {
       return Math.max(Glass.ROW_BUTTON_H, Glass.SETTING_H);
    }
 
-   private void rowEnd(int h) {
+   void rowEnd(int h) {
       this.y += h;
       if (UiPieces.ROW_LINE.shows() && this.y > this.cy0 && this.y < this.cy1 + 2) {
          UiPieces.ROW_LINE.draw(this.g, this.px + TABS_W + 1, this.y - 1, this.pw - TABS_W - 1 - Glass.PANEL_EDGE_W, 2);
       }
    }
 
-   private boolean visible(int h) {
+   boolean visible(int h) {
       return this.y + h > this.cy0 && this.y < this.cy1;
    }
 
-   private boolean hover(int h) {
+   boolean hover(int h) {
       return !this.covered
          && this.mouseX >= this.cx0 - 4
          && this.mouseX < this.cx1 + 6
@@ -891,7 +997,7 @@ public final class SettingsScreen extends AtlasScreen {
          && this.mouseY < Math.min(this.y + h, this.cy1);
    }
 
-   private void add(Ui.Hit hit) {
+   void add(Ui.Hit hit) {
       int y0 = Math.max(hit.y0(), this.cy0);
       int y1 = Math.min(hit.y1(), this.cy1);
       if (y1 > y0) {
@@ -899,13 +1005,13 @@ public final class SettingsScreen extends AtlasScreen {
       }
    }
 
-   private void add(List<Ui.Hit> made) {
+   void add(List<Ui.Hit> made) {
       for (Ui.Hit h : made) {
          this.add(h);
       }
    }
 
-   private void tip(String key, boolean hover) {
+   void tip(String key, boolean hover) {
       if (hover && this.hint != null) {
          this.tip = this.hint;
       } else if (hover) {
@@ -921,7 +1027,17 @@ public final class SettingsScreen extends AtlasScreen {
       this.label(Ui.t(key), h, usable, room);
    }
 
-   private void label(String text, int h, boolean usable, int room) {
+   void list(List<Ui.Item> items, int right, int top) {
+      this.menu = items;
+      this.menuX = right - Glass.menuWidth(this.font, items);
+      this.menuY = top;
+   }
+
+   void slider(int x, int w, int h, int steps, IntConsumer pick) {
+      this.sliders.add(new SettingsScreen.Slider(x, Math.max(this.y, this.cy0), Math.min(this.y + h, this.cy1), w, steps, pick));
+   }
+
+   void label(String text, int h, boolean usable, int room) {
       int ty = this.y + (h - 8) / 2;
       int colour = usable ? Ui.WHITE : Glass.OFF;
       String shown = this.font.plainSubstrByWidth(text, Math.max(12, room));
@@ -1170,6 +1286,45 @@ public final class SettingsScreen extends AtlasScreen {
          this.g.fill(bx, by, bx + w, by + 18, 0xFF000000 | rgb);
          this.g.outline(bx, by, w, 18, over ? Ui.WHITE : Glass.OUTLINE);
          this.add(new Ui.Hit(bx, by, bx + w, by + 18, () -> this.picker.open(rgb, bx, by, w, 18, this.width, this.height, c -> this.savedColour(() -> pick.accept(c)))));
+         this.tip(key, hover);
+      }
+
+      this.rowEnd(h);
+   }
+
+   private void colourOr(String key, int rgb, String none, java.util.function.IntSupplier first, IntConsumer pick) {
+      if (!this.gate(Ui.t(key) + " " + none)) {
+         return;
+      }
+
+      int h = row(ROW + 4);
+      if (this.visible(h)) {
+         boolean own = rgb >= 0;
+         int w = own ? this.font.width(none) + 16 : this.controlW(this.font.width(none) + 16);
+         int chip = own ? 40 : 0;
+         int by = this.y + (h - buttonH()) / 2;
+         boolean hover = this.hover(h);
+         this.name(key, h, true, this.cx1 - w - chip - 6 - this.cx0);
+         List<Ui.Hit> made = new ArrayList<>();
+         IntConsumer saved = c -> this.savedColour(() -> pick.accept(c));
+         int bx = this.cx1 - w - (own ? chip + 4 : 0);
+         Glass.button(this.g, this.font, made, bx, by, w, buttonH(), none, ButtonKind.NORMAL, this.covered ? -100 : this.mouseX, this.mouseY, () -> {
+            if (own) {
+               pick.accept(-1);
+            } else {
+               this.picker.open(first.getAsInt(), bx, by, w, buttonH(), this.width, this.height, saved);
+            }
+         });
+         this.add(made);
+         if (own) {
+            int cx = this.cx1 - chip;
+            int cy = this.y + (h - 18) / 2;
+            boolean over = hover && Glass.over(this.mouseX, this.mouseY, cx, cy, chip, 18);
+            this.g.fill(cx, cy, cx + chip, cy + 18, 0xFF000000 | rgb);
+            this.g.outline(cx, cy, chip, 18, over ? Ui.WHITE : Glass.OUTLINE);
+            this.add(new Ui.Hit(cx, cy, cx + chip, cy + 18, () -> this.picker.open(rgb, cx, cy, chip, 18, this.width, this.height, saved)));
+         }
+
          this.tip(key, hover);
       }
 
@@ -1435,10 +1590,6 @@ public final class SettingsScreen extends AtlasScreen {
       this.rowEnd(h);
    }
 
-   private void textBox(String key, EditBox box, boolean usable) {
-      this.textBox(key, box, usable, this.controlW(90));
-   }
-
    private void textBox(String key, EditBox box, boolean usable, int w) {
       if (!this.gate(Ui.t(key))) {
          return;
@@ -1616,8 +1767,6 @@ public final class SettingsScreen extends AtlasScreen {
       }
 
       this.teleportBox.setValue(Config.get().teleportCommand);
-      String message = Settings.borderMessage();
-      this.borderBox.setValue(message == null ? "" : message);
       this.changed();
    }
 
@@ -1711,9 +1860,13 @@ public final class SettingsScreen extends AtlasScreen {
          Settings.motion(!Settings.motion());
          this.changed();
       });
-      boolean hours = MapStyles.now().get(Style.LIVE_LIGHT) > 0.0;
+      boolean hours = MapStyles.now().get(Style.LIVE_LIGHT) > 0.0 || !detailed;
       this.choice("chunkatlas.settings.live", this.words("chunkatlas.settings.live", "off", "low", "high"), Settings.liveLight(), true, i -> {
          Settings.liveLight(i);
+         this.changed();
+      });
+      this.choice("chunkatlas.settings.quality", this.words("chunkatlas.settings.quality", "low", "high", "ultra"), Settings.quality(), MapStyles.live().get(Style.PATH_LIGHT) > 0.0, i -> {
+         Settings.quality(i);
          this.changed();
       });
       int time = 0;
@@ -1730,6 +1883,28 @@ public final class SettingsScreen extends AtlasScreen {
          Settings.clouds(!Settings.clouds());
          this.changed();
       });
+      this.check("chunkatlas.settings.cloud_shadows", Settings.cloudShadows(), () -> {
+         Settings.cloudShadows(!Settings.cloudShadows());
+         this.changed();
+      });
+      this.check("chunkatlas.settings.waves", Settings.waves(), () -> {
+         Settings.waves(!Settings.waves());
+         this.changed();
+      });
+      this.check("chunkatlas.settings.shore_lines", Settings.shoreLines(), () -> {
+         Settings.shoreLines(!Settings.shoreLines());
+         this.changed();
+      });
+      this.check("chunkatlas.settings.shimmer", Settings.shimmer(), () -> {
+         Settings.shimmer(!Settings.shimmer());
+         this.changed();
+      });
+      for (String what : new String[]{"rain", "thunder", "flashes", "fog", "lava", "particles", "fireflies"}) {
+         this.check("chunkatlas.settings.moves." + what, Settings.motion() && Settings.moves(what), Settings.motion() ? () -> {
+            Settings.moves(what, !Settings.moves(what));
+            this.changed();
+         } : null);
+      }
 
       Config c = Config.get();
       this.heading("chunkatlas.settings.group.underground");
@@ -1805,6 +1980,18 @@ public final class SettingsScreen extends AtlasScreen {
       this.heading("chunkatlas.settings.group.explored");
       this.choice("chunkatlas.settings.unexplored", this.words("chunkatlas.settings.unexplored", "shown", "greyed", "hidden"), Settings.unexplored(), true, i -> {
          Settings.unexplored(i);
+         this.changed();
+      });
+      this.named("chunkatlas.settings.map_edge", UiThemes.edges(), 1, Settings.mapEdge(), Ui.t("chunkatlas.settings.map_edge.look"), true, id -> {
+         Settings.mapEdge(id == null ? "" : id);
+         this.changed();
+      });
+      this.colourOr("chunkatlas.settings.edge_colour", Settings.edgeColour(), Ui.t("chunkatlas.settings.edge_colour.made"), () -> {
+         Edge edge = UiThemes.edge(Settings.mapEdge(), MapStyles.live().edge());
+         return edge == null || edge.beyond.strength() == 0.0 ? MapScreen.NOT_MADE & 0xFFFFFF : edge.ground();
+      }, Settings::edgeColour);
+      this.choice("chunkatlas.settings.edge_in_edit", this.words("chunkatlas.settings.edge_in_edit", "none", "same"), Settings.edgeInEdit() ? 1 : 0, true, i -> {
+         Settings.edgeInEdit(i == 1);
          this.changed();
       });
       int range = StepSlider.nearest(Settings.EXPLORE_RANGES, Settings.exploreRange());
@@ -1885,6 +2072,14 @@ public final class SettingsScreen extends AtlasScreen {
       this.check(k + "centre_lines", c.centreLines, on ? () -> this.saved(() -> c.centreLines = !c.centreLines) : null);
       this.check(k + "smooth_scaling", c.smoothScaling, on ? () -> this.saved(() -> c.smoothScaling = !c.smoothScaling) : null);
 
+      boolean live = on && Settings.liveLight() > 0;
+      this.liveRow("live", c.live, live, () -> c.live = !c.live);
+      live &= c.live;
+      this.liveRow("live_waves", c.liveWaves, live, () -> c.liveWaves = !c.liveWaves);
+      this.liveRow("live_clouds", c.liveClouds, live, () -> c.liveClouds = !c.liveClouds);
+      this.liveRow("live_weather", c.liveWeather, live, () -> c.liveWeather = !c.liveWeather);
+      this.liveRow("live_flicker", c.liveFlicker, live, () -> c.liveFlicker = !c.liveFlicker);
+
       this.heading("chunkatlas.settings.group.marker");
       this.choice(k + "marker_size", enumWords(k + "marker_size", Config.MarkerSize.values()), c.markerSize.ordinal(), true, i -> this.saved(() -> c.markerSize = Config.MarkerSize.values()[i]));
       this.colour(k + "marker_colour", c.markerColour, rgb -> c.markerColour = rgb);
@@ -1937,6 +2132,10 @@ public final class SettingsScreen extends AtlasScreen {
       this.choice(k + "enlarge_view", enumWords(k + "enlarge_view", Config.EnlargeView.values()), c.enlargeView.ordinal(), on, i -> this.saved(() -> c.enlargeView = Config.EnlargeView.values()[i]));
       this.choice(k + "enlarge_zoom", enumWords(k + "enlarge_zoom", Config.EnlargeZoom.values()), c.enlargeZoom.ordinal(), on, i -> this.saved(() -> c.enlargeZoom = Config.EnlargeZoom.values()[i]));
       this.check(k + "enlarge_keep_rotation", c.enlargeKeepRotation, on ? () -> this.saved(() -> c.enlargeKeepRotation = !c.enlargeKeepRotation) : null);
+   }
+
+   private void liveRow(String key, boolean on, boolean usable, Runnable flip) {
+      this.check("chunkatlas_minimap.settings." + key, on, usable ? () -> this.saved(flip) : null);
    }
 
    private void waypointsTab() {
@@ -2126,6 +2325,10 @@ public final class SettingsScreen extends AtlasScreen {
       this.check("chunkatlas.settings.backups", Settings.backups(), usable ? () -> Settings.backups(!Settings.backups()) : null);
       this.check("chunkatlas.settings.keep_structures", Settings.keepStructures(), usable ? () -> Settings.keepStructures(!Settings.keepStructures()) : null);
       this.heading("chunkatlas.settings.group.tasks");
+      int atOnce = dev.chunkatlas.TaskClient.atOnce();
+      this.slider(
+         "chunkatlas.settings.tasks_at_once", Integer.toString(atOnce), TaskBook.MAX_AT_ONCE, atOnce - 1, dev.chunkatlas.TaskClient.usable(), i -> dev.chunkatlas.TaskClient.atOnce(i + 1)
+      );
       String[] rejoin = {Ui.t("chunkatlas.settings.tasks_rejoin.continue"), Ui.t("chunkatlas.settings.tasks_rejoin.pause")};
       this.choice("chunkatlas.settings.tasks_rejoin", rejoin, Settings.tasksRejoin(), true, Settings::tasksRejoin);
       this.check("chunkatlas.settings.tasks_hud", Settings.tasksHud(), () -> Settings.tasksHud(!Settings.tasksHud()));
@@ -2153,21 +2356,6 @@ public final class SettingsScreen extends AtlasScreen {
       this.check("chunkatlas.settings.border_in_world", Settings.borderInWorld(), () -> Settings.borderInWorld(!Settings.borderInWorld()));
       this.check("chunkatlas.settings.border_ops_cross", Settings.borderOpsCross(), single ? () -> Settings.borderOpsCross(!Settings.borderOpsCross()) : null);
       this.check("chunkatlas.settings.border_mobs_outside", Settings.borderMobsOutside(), single ? () -> Settings.borderMobsOutside(!Settings.borderMobsOutside()) : null);
-      this.check("chunkatlas.settings.border_particles", Settings.borderParticles(), single ? () -> Settings.borderParticles(!Settings.borderParticles()) : null);
-      this.dropdown("chunkatlas.settings.border_edge_range", new String[]{"8 m", "16 m", "32 m"}, Settings.borderEdgeRange(), single, Settings::borderEdgeRange);
-      this.textBox("chunkatlas.settings.border_message", this.borderBox, single);
-      String[] channels = {Ui.t("chunkatlas.settings.border_message_in.action_bar"), Ui.t("chunkatlas.settings.border_message_in.chat")};
-      this.choice("chunkatlas.settings.border_message_in", channels, Settings.borderMessageIn(), single, Settings::borderMessageIn);
-      String[] sounds = {
-         Ui.t("chunkatlas.settings.border_sound.none"), Ui.t("chunkatlas.settings.border_sound.enderman"), Ui.t("chunkatlas.settings.border_sound.note_block"),
-         Ui.t("chunkatlas.settings.border_sound.bell")
-      };
-      this.dropdown("chunkatlas.settings.border_sound", sounds, Math.min(sounds.length - 1, Settings.borderSound()), single, Settings::borderSound);
-      String[] effects = {
-         Ui.t("chunkatlas.settings.border_effect.none"), Ui.t("chunkatlas.settings.border_effect.portal"), Ui.t("chunkatlas.settings.border_effect.smoke"),
-         Ui.t("chunkatlas.settings.border_effect.witch")
-      };
-      this.dropdown("chunkatlas.settings.border_effect", effects, Math.min(effects.length - 1, Settings.borderEffect()), single, Settings::borderEffect);
    }
 
    private static final DateTimeFormatter DAY_TIME = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.getDefault());
@@ -2585,9 +2773,10 @@ public final class SettingsScreen extends AtlasScreen {
          }
          case MAP -> {
             Settings.reset(
-               "look.style", "look.leans", "look.clear_water", "look.shading", "look.plants", "look.biome_colours", "look.height_tint", "look.night", "look.motion", "look.live", "look.time", "look.clouds", "underground_caves",
+               "look.style", "look.leans", "look.clear_water", "look.shading", "look.plants", "look.biome_colours", "look.height_tint", "look.night", "look.motion", "look.live", "look.time", "look.clouds", "look.cloud_shadows", "look.waves", "look.shore_lines", "look.shimmer",
+               "look.moves.rain", "look.moves.thunder", "look.moves.flashes", "look.moves.fog", "look.moves.lava", "look.moves.particles", "look.moves.fireflies", "underground_caves",
                "coordinates", "players", "map.mobs", "players.all", "protected", "grid", "map.grid", "map.scale_bar", Settings.OLD_SCALE_BAR, "map.zoom_buttons", "map.closest_zoom",
-               "map.minimap_match", "map.view", "map.pan_speed", "map.open_animation", "map.pause", "smooth_zoom", "footsteps", "footsteps.fade", "map.unexplored", "map.explore_range", "map.remember_explored",
+               "map.minimap_match", "map.view", "map.pan_speed", "map.open_animation", "map.pause", "smooth_zoom", "footsteps", "footsteps.fade", "map.unexplored", "map.edge", "map.edge_colour", "map.edge_in_edit", "map.explore_range", "map.remember_explored",
                "cache_mb", "workers"
             );
             Settings.applyLimits();
@@ -2632,9 +2821,8 @@ public final class SettingsScreen extends AtlasScreen {
          }
          case EDITOR -> {
             Settings.reset(
-               "edit_mode", "edit_without_cheats", "backups", "keep_structures", "tasks.rejoin", "tasks.hud", "tasks.hud.corner", "border.in_world", "border.particles",
-               "border.message", "border.sound", "border.effect", "tasks.hud.width", "tasks.pause.players", "tasks.pause.slow", "tasks.pause.memory", "border.ops_cross",
-               "border.message_in", "border.edge_range", "border.mobs_outside"
+               "edit_mode", "edit_without_cheats", "backups", "keep_structures", "tasks.rejoin", "tasks.hud", "tasks.hud.corner", "tasks.hud.width",
+               "tasks.pause.players", "tasks.pause.slow", "tasks.pause.memory", "border.in_world", "border.ops_cross", "border.mobs_outside"
             );
             Settings.applyLimits();
          }
@@ -2675,7 +2863,6 @@ public final class SettingsScreen extends AtlasScreen {
             Minimap.CACHE.clear();
          }
          case WAYPOINTS -> this.teleportBox.setValue(next.teleportCommand);
-         case EDITOR -> this.borderBox.setValue("");
          default -> {
          }
       }
@@ -2759,13 +2946,17 @@ public final class SettingsScreen extends AtlasScreen {
          return true;
       }
 
+      if (!this.look.boxAt(x, y) && this.look.click(x, y, mouseButton, doubleClick)) {
+         return true;
+      }
+
       if (!left) {
          return true;
       }
 
-      if (Glass.over((int)x, (int)y, this.searchBox.getX(), this.searchBox.getY(), this.searchBox.getWidth(), this.searchBox.getHeight())
+      if (this.look.boxAt(x, y)
+         || Glass.over((int)x, (int)y, this.searchBox.getX(), this.searchBox.getY(), this.searchBox.getWidth(), this.searchBox.getHeight())
          || this.seedBox.visible && Glass.over((int)x, (int)y, this.seedBox.getX(), this.seedBox.getY(), this.seedBox.getWidth(), this.seedBox.getHeight())
-         || this.borderBox.visible && Glass.over((int)x, (int)y, this.borderBox.getX(), this.borderBox.getY(), this.borderBox.getWidth(), this.borderBox.getHeight())
          || this.teleportBox.visible && Glass.over((int)x, (int)y, this.teleportBox.getX(), this.teleportBox.getY(), this.teleportBox.getWidth(), this.teleportBox.getHeight())
          || this.filterBox.visible && Glass.over((int)x, (int)y, this.filterBox.getX(), this.filterBox.getY(), this.filterBox.getWidth(), this.filterBox.getHeight())
          || this.profileBox.visible && Glass.over((int)x, (int)y, this.profileBox.getX(), this.profileBox.getY(), this.profileBox.getWidth(), this.profileBox.getHeight())) {
@@ -2858,10 +3049,12 @@ public final class SettingsScreen extends AtlasScreen {
             Config.get().save();
          }
 
+         this.look.release();
          return true;
       }
 
       if (this.dragging != null || this.scrollDrag) {
+         this.look.release();
          this.dragging = null;
          this.scrollDrag = false;
          return true;
@@ -2878,6 +3071,11 @@ public final class SettingsScreen extends AtlasScreen {
             this.closeBlocks();
          }
 
+         return true;
+      }
+
+      if (this.menu != null && scrollY != 0.0 && Glass.menuHeight(this.menu) > this.height) {
+         this.menuFirst = scrollY > 0.0 ? Math.max(0, this.menuFirst - 1) : this.menuLast ? this.menuFirst : this.menuFirst + 1;
          return true;
       }
 
@@ -2982,6 +3180,10 @@ public final class SettingsScreen extends AtlasScreen {
             this.submitProfileName();
             return true;
          }
+      }
+
+      if (this.look.key(keyCode)) {
+         return true;
       }
 
       if (Keys.escape(keyCode) && !this.searchBox.getValue().isEmpty()) {

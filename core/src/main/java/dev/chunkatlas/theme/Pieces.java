@@ -88,7 +88,6 @@ public final class Pieces {
    public static final String FIELD = piece("field", "fill", "@field", "edge", "@field-edge", "text", "@text", "shadow", true, "pad", 3);
    public static final String EDIT_BOX = piece("edit-box", "sprite", "minecraft:widget/text_field", "fill", "#FF000000", "edge", "#FFA0A0A0", "text", "#FFE0E0E0", "shadow", true, "pad", 4);
    public static final String EDIT_BOX_FOCUS = piece("edit-box-focus", "sprite", "minecraft:widget/text_field_highlighted", "fill", "#FF000000", "edge", "#FFFFFFFF", "text", "#FFE0E0E0", "shadow", true, "pad", 4);
-   public static final String COUNT_BOX = piece("count-box", "fill", "@field", "edge", "@box-edge", "text", "@text", "shadow", true, "pad", 3);
    public static final String KEY_CAP = piece("key-cap", "fill", "@tint", "edge", "#00000000", "text", "@text", "shadow", true, "pad", 5);
    public static final String SLIDER_TRACK = piece("slider-track", "fill", "#33FFFFFF", "edge", "#00000000", "text", "@text", "shadow", true, "pad", 0);
    public static final String SLIDER_TRACK_OFF = piece("slider-track-off", "fill", "@faint", "edge", "#00000000", "text", "@text", "shadow", true, "pad", 0);

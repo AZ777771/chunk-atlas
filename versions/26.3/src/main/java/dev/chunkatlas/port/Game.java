@@ -71,18 +71,12 @@ public final class Game {
       return level.getOverworldClockTime();
    }
 
-   public static boolean night(Level level) {
-      return level.isDarkOutside();
+   public static long flashTime(ClientLevel level) {
+      return level.getDefaultClockTime();
    }
 
-   public static Vec3 eye(Minecraft mc, Matrix4f viewProjection) {
-      Camera camera = mc.gameRenderer.mainCamera();
-      if (!camera.isInitialized()) {
-         return null;
-      }
-
-      camera.getViewRotationProjectionMatrix(viewProjection);
-      return camera.position();
+   public static boolean night(Level level) {
+      return level.isDarkOutside();
    }
 
    public static Vec3 worldToClip(Minecraft mc, float partial, Matrix4f clip) {
@@ -128,6 +122,10 @@ public final class Game {
 
    public static void resizeGui(Minecraft mc) {
       mc.resizeGui();
+   }
+
+   public static long millis() {
+      return Util.getMillis();
    }
 
    public static void unthrottled(Minecraft mc) {

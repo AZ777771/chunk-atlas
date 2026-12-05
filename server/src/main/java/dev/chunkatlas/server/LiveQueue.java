@@ -281,7 +281,7 @@ final class LiveQueue {
                int cx = ServerEdit.spotX(s);
                int cz = ServerEdit.spotZ(s);
                Optional<CompoundTag> chunk = LiveEdits.readChunk(level, cx, cz).join();
-               Optional<CompoundTag> ents = LiveEdits.readEntities(level, cx, cz).exceptionally(e -> Optional.empty()).join();
+               Optional<CompoundTag> ents = LiveEdits.readEntities(level, cx, cz).join();
                if (chunk.isEmpty() || mobsOnly && ents.isEmpty()) {
                   continue;
                }
@@ -369,7 +369,7 @@ final class LiveQueue {
             int cz = ServerEdit.spotZ(s);
             Optional<CompoundTag> chunk = LiveEdits.readChunk(level, cx, cz).join();
             if (chunk.isPresent()) {
-               Optional<CompoundTag> ents = LiveEdits.readEntities(level, cx, cz).exceptionally(e -> Optional.empty()).join();
+               Optional<CompoundTag> ents = LiveEdits.readEntities(level, cx, cz).join();
                old.add(new ClipArchive.Entry(cx, cz, ClipArchive.deflate(Transfers.bytes(chunk.get())), ents.isPresent() ? ClipArchive.deflate(Transfers.bytes(ents.get())) : null));
             }
          }

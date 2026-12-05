@@ -118,6 +118,17 @@ public final class WorldMap implements AutoCloseable {
       return new WorldMap(world, home, colours, layout, markers, real);
    }
 
+   public static WorldMap open(OutsideFiles files, Path home, BlockColours colours) {
+      LevelMarkers.Markers m = files.world() ? LevelMarkers.read(files.folder()) : LevelMarkers.Markers.NONE;
+      if (m.dataVersion() <= 0) {
+         m = new LevelMarkers.Markers(m.spawn(), m.player(), files.version(), m.versionName(), m.players(), m.commands());
+      }
+
+      GameVersions.learn(m.versionName(), m.dataVersion());
+      files.layout().dimensions().forEach(d -> colours.air(d.id()));
+      return new WorldMap(files.folder(), home, colours, files.layout(), m, files.folder());
+   }
+
    public Path world() {
       return this.world;
    }
@@ -180,6 +191,7 @@ public final class WorldMap implements AutoCloseable {
    private volatile Style chosen = Style.classic().flat();
    private volatile boolean lit;
    private volatile WorldMap.Paint paint;
+   private volatile WorldMap.Paint other;
    private static final long REST_MS = 10_000L;
 
    public void paint(Style style) {
@@ -226,15 +238,19 @@ public final class WorldMap implements AutoCloseable {
       int cave = this.caveY;
       WorldMap.Paint p = this.paint;
       if (p == null || p.from() != from || p.lit() != lit || p.look() != look || p.cave() != cave) {
-         Style s = LandPictures.style(from, look);
-         s = cave != Integer.MIN_VALUE && s.get(Style.LEAN) > 0.0 ? s.flat() : s;
-         s = lit ? LandPictures.lit(s, look) : s.get(Style.LEAN) > 0.0 ? s.bare() : s;
-         String own = s.isOwnBare() ? "-l" + Long.toHexString(hash(s.own().writeStill())) : "";
-         p = new WorldMap.Paint(s, "-p" + LandPictures.VERSION + "-" + Long.toHexString(hash(s.writeStill())) + own, from, lit, look, cave);
+         p = this.paintOf(from, lit, look, cave);
          this.paint = p;
       }
 
       return p;
+   }
+
+   private WorldMap.Paint paintOf(Style from, boolean lit, int look, int cave) {
+      Style s = LandPictures.style(from, look);
+      s = cave != Integer.MIN_VALUE && s.get(Style.LEAN) > 0.0 ? s.flat() : s;
+      s = lit ? LandPictures.lit(s, look) : s.get(Style.LEAN) > 0.0 ? s.bare() : s;
+      String own = s.isOwnBare() ? "-l" + Long.toHexString(hash(s.own().writeStill())) : "";
+      return new WorldMap.Paint(s, "-p" + LandPictures.VERSION + "-" + Long.toHexString(hash(s.writeStill())) + own, from, lit, look, cave);
    }
 
    public Style painted() {
@@ -251,6 +267,11 @@ public final class WorldMap implements AutoCloseable {
 
    public boolean hasSun(String dimension) {
       return this.pictures.hasSun(dimension);
+   }
+
+   public double cloudsAt(String dimension) {
+      LookColours air = dimension == null ? null : this.knownAir(dimension);
+      return air == null ? CloudSky.HEIGHT : air.clouds;
    }
 
    public Style in(Style style, String dimension) {
@@ -339,17 +360,17 @@ public final class WorldMap implements AutoCloseable {
    private final Map<String, Optional<LookColours>> seenAir = new ConcurrentHashMap<>();
 
    private LookColours air(String dimension, Style style) {
-      LookColours now = this.pictures.air(dimension, style);
-      if (!Painter.airy(style)) {
-         return now;
-      }
+      return dimension != null && Painter.airy(style) ? this.knownAir(dimension) : null;
+   }
 
+   private LookColours knownAir(String dimension) {
+      LookColours now = this.colours.air(dimension);
       Optional<LookColours> kept = this.seenAir.get(dimension);
       if (now != null && this.colours.airKnown(dimension)) {
          if (kept == null || kept.isEmpty() || kept.get() != now) {
             this.seenAir.put(dimension, Optional.of(now));
             LookColours before = kept != null ? kept.orElse(null) : this.airOnDisk(dimension);
-            if (before == null || before.id() != now.id()) {
+            if (before == null || before.id() != now.id() || Double.compare(before.clouds, now.clouds) != 0) {
                this.cache.store(dimension, 0, 0, AIR, now.write());
             }
          }
@@ -1526,7 +1547,21 @@ public final class WorldMap implements AutoCloseable {
    }
 
    public Tile tileNow(WorldMap.Index index, long region, int level) {
-      WorldMap.Paint paint = this.paintNow();
+      return this.tileNow(index, region, level, this.paintNow());
+   }
+
+   public Tile tileNow(WorldMap.Index index, long region, int level, Style style) {
+      Style from = style.still();
+      WorldMap.Paint p = this.other;
+      if (p == null || !p.from().equals(from) || p.lit() != this.lit || p.look() != this.style || p.cave() != this.caveY) {
+         p = this.paintOf(from, this.lit, this.style, this.caveY);
+         this.other = p;
+      }
+
+      return this.tileNow(index, region, level, p);
+   }
+
+   private Tile tileNow(WorldMap.Index index, long region, int level, WorldMap.Paint paint) {
       WorldLayout.RegionInfo info = index.regions().get(region);
       WorldMap.Job job = new WorldMap.Job(
          new WorldMap.Key(index.dimension().id(), region, Math.max(LandPictures.finer(paint.style()) ? -1 : 0, Math.min(4, level)), paint, false), index, info == null ? nothing(region) : info,

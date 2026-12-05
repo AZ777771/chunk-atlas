@@ -59,6 +59,11 @@ public final class LandPictures {
       return air == null || air.open;
    }
 
+   public double cloudsAt(String dimension) {
+      LookColours air = dimension == null ? null : this.colours.air(dimension);
+      return air == null ? CloudSky.HEIGHT : air.clouds;
+   }
+
    public Style in(Style style, String dimension) {
       return style.get(Style.GAME_LIGHT) > 0.0 && !this.hasSun(dimension) ? style.sunless() : style;
    }
@@ -137,6 +142,38 @@ public final class LandPictures {
       }
    }
 
+   public record IsoPicture(int[] argb, LiveLand live, int x, int z) {
+   }
+
+   public IsoPicture iso(Source source, int tu, int tv, int pixels, Style style, int look) {
+      int side = IsoView.SIDE;
+      int[] around = IsoView.around(tu * side, tv * side, side);
+      SoftReference<IsoBench> had = this.isoBenches.poll();
+      IsoBench kept = had == null ? null : had.get();
+      IsoBench b = kept == null ? new IsoBench() : kept;
+      try {
+         b.land.ground(this.colour("minecraft:dirt", 0x866043), this.colour("minecraft:stone", 0x7D7D7D), this.colour("minecraft:grass_block", 0x939393));
+         b.land.start(around);
+         if (!source.collect(around, b.land)) {
+            return null;
+         }
+
+         int[] out = new int[side * pixels * side * pixels];
+         b.painter.paint(b.land, tu * side, tv * side, side, pixels, style, TileRenderer.options(look, 1, this.colours), out);
+         return new IsoPicture(out, b.painter.live, b.painter.x, b.painter.z);
+      } finally {
+         b.painter.live = null;
+         this.isoBenches.push(new SoftReference<>(b));
+      }
+   }
+
+   private static final class IsoBench {
+      final IsoPainter painter = new IsoPainter();
+      final Land land = new Land();
+   }
+
+   private final java.util.concurrent.ConcurrentLinkedDeque<SoftReference<IsoBench>> isoBenches = new java.util.concurrent.ConcurrentLinkedDeque<>();
+
    private int colour(String block, int otherwise) {
       long look = this.colours.look(block);
       return look == 0L ? otherwise : Look.rgb(look);
@@ -162,6 +199,10 @@ public final class LandPictures {
    }
 
    void rest(int most) {
+      while (this.isoBenches.size() > most) {
+         this.isoBenches.pollLast();
+      }
+
       synchronized (this.benches) {
          while (this.benches.size() > most) {
             this.benches.removeLast();

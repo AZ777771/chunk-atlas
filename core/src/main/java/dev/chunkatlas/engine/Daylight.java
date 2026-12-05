@@ -603,9 +603,8 @@ final class Daylight {
       }
    }
 
-   private void shore(Land land, int from, int to) {
+   static void shore(Land land, int[] d, int from, int to) {
       int w = land.wide;
-      int[] d = this.shore;
       for (int z = from; z < to; z++) {
          int at = z * w;
          for (int x = 0; x < w; x++) {
@@ -637,7 +636,12 @@ final class Daylight {
             d[at + x] = right;
          }
       }
+   }
 
+   private void shore(Land land, int from, int to) {
+      int w = land.wide;
+      int[] d = this.shore;
+      shore(land, d, from, to);
       for (int z = from; z < to; z++) {
          int at = z * w;
          System.arraycopy(d, at, this.acrossSum, at, w);

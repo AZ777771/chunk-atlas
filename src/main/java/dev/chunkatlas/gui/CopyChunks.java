@@ -37,6 +37,15 @@ final class CopyChunks {
          Game.open(Minecraft.getInstance(), this.target.map());
          this.target.map().startPaste(from, selection, dimension);
       }
+
+      void copied(MapScreen source) {
+         source.dispose();
+         ChunkClips.Clip clip = ChunkClips.clipboardInfo(this.target.home());
+         Game.open(Minecraft.getInstance(), this.target.map());
+         if (clip != null) {
+            this.target.map().startPaste(clip, ChunkClips.chunks(clip.folder()), null);
+         }
+      }
    }
 
    static void start(CopyChunks.Target target) {

@@ -1,0 +1,16 @@
+{
+  "name": "Mist",
+  "beyond": "mist.png",
+  "width": 44,
+  "fray": "fray.png",
+  "fray-width": 20,
+  "bands": [
+    { "picture": "mist.png", "strength": 0.8 },
+    { "picture": "mist.png", "strength": 0.55 },
+    { "picture": "mist.png", "strength": 0.28 }
+  ],
+  "moves": [0.5, 0],
+  "night": true,
+  "air": true,
+  "rain": "#A0A8B4"
+}

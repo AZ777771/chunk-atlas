@@ -382,6 +382,23 @@ public final class MobMarks {
       private final MarkClusters groups = new MarkClusters();
       private int n;
       private int shown;
+      private final boolean fine;
+
+      public Batch() {
+         this(false);
+      }
+
+      Batch(boolean fine) {
+         this.fine = fine;
+      }
+
+      private void move(Gfx g, int i, int x, int y) {
+         if (this.fine) {
+            ScreenPixels.mark(g, this.xs[i], this.ys[i], x, y);
+         } else {
+            g.push();
+         }
+      }
 
       public void clear() {
          java.util.Arrays.fill(this.mobs, 0, this.n, null);
@@ -432,6 +449,7 @@ public final class MobMarks {
             RadarRules.Group group = cfg.radar(kind(this.mobs[i]));
             int side = this.side(i, cfg, size, face);
             int reach = side / 2 + 1;
+            this.move(g, i, x, y);
             MobMarks.draw(g, this.mobs[i], group.mark(), x, y, this.yaws[i], this.alphas[i], size, face, group.colour());
             int count = this.groups.count(c);
             if (count > 1) {
@@ -439,6 +457,8 @@ public final class MobMarks {
             } else if (label[c]) {
                MapMarkers.tagCentred(g, font, this.mobs[i].getName().getString(), x, y + side / 2 + 6, 0xFF000000 | group.colour());
             }
+
+            g.pop();
 
             if (Math.abs(mouseX - x) <= reach && Math.abs(mouseY - y) <= reach) {
                hover = c;

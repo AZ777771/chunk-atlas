@@ -19,24 +19,40 @@ class InfoLinesTest {
 
    @Test
    void defaultsShowOnlyCoordinatesInTodaysOrder() {
-      assertEquals(List.of("coords+", "biome-", "light-", "time-", "angle-", "chunk-", "dimension-", "weather-", "real_time-", "facing-"), ids(InfoLines.defaults()));
+      assertEquals(List.of("coords+", "biome-", "light-", "time-", "angle-", "chunk-", "dimension-", "weather-", "real_time-", "facing-", "speed-"), ids(InfoLines.defaults()));
    }
 
    @Test
    void oldFlagsBecomeTheSameLinesInTodaysOrder() {
       List<Entry> list = InfoLines.fromFlags(false, true, true, false, true);
-      assertEquals(List.of("coords-", "biome+", "light+", "time-", "angle+", "chunk-", "dimension-", "weather-", "real_time-", "facing-"), ids(list));
+      assertEquals(List.of("coords-", "biome+", "light+", "time-", "angle+", "chunk-", "dimension-", "weather-", "real_time-", "facing-", "speed-"), ids(list));
    }
 
    @Test
    void unknownIdsAreDroppedAndMissingOnesAppendedOff() {
       List<Entry> read = List.of(new Entry("weather", true), new Entry("bogus", true), new Entry("coords", true), new Entry("weather", false), new Entry(null, true));
-      assertEquals(List.of("weather+", "coords+", "biome-", "light-", "time-", "angle-", "chunk-", "dimension-", "real_time-", "facing-"), ids(InfoLines.checked(read)));
+      assertEquals(List.of("weather+", "coords+", "biome-", "light-", "time-", "angle-", "chunk-", "dimension-", "real_time-", "facing-", "speed-"), ids(InfoLines.checked(read)));
    }
 
    @Test
    void aMissingListGivesTheDefaults() {
       assertEquals(InfoLines.defaults(), InfoLines.checked(null));
+   }
+
+   @Test
+   void speedSettlesOnBlocksASecondAndLeavesOutTeleports() {
+      double v = 0.0;
+      for (int i = 0; i < 40; i++) {
+         v = InfoLines.speed(v, 4.317 / 20.0);
+      }
+
+      assertEquals(4.317, v, 0.01);
+      assertEquals(v, InfoLines.speed(v, 900.0));
+      for (int i = 0; i < 40; i++) {
+         v = InfoLines.speed(v, 0.0);
+      }
+
+      assertEquals(0.0, v);
    }
 
    @Test

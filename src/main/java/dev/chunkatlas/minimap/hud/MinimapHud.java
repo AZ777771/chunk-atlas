@@ -12,10 +12,12 @@ import dev.chunkatlas.engine.RadarRules;
 import dev.chunkatlas.engine.SmartZoom;
 import dev.chunkatlas.theme.BlockSide;
 import dev.chunkatlas.theme.Drawn;
+import dev.chunkatlas.gui.BorderLine;
 import dev.chunkatlas.gui.Glass;
 import dev.chunkatlas.gui.MapInk;
 import dev.chunkatlas.gui.MapMarkers;
 import dev.chunkatlas.gui.MobMarks;
+import dev.chunkatlas.gui.PlayerMarks;
 import dev.chunkatlas.gui.Ui;
 import dev.chunkatlas.gui.UiPieces;
 import dev.chunkatlas.minimap.Config;
@@ -283,6 +285,7 @@ public final class MinimapHud {
 
    public void extract(Gfx g, float partial) {
       dev.chunkatlas.Perf.frame();
+      dev.chunkatlas.gui.LiveMiniTour.frame();
       Minecraft mc = Minecraft.getInstance();
       Config cfg = Config.get();
       if (!cfg.enabled || this.hiddenForScreen || mc.player == null || mc.level == null || !this.shows(mc, cfg)) {
@@ -339,7 +342,9 @@ public final class MinimapHud {
 
       long t0 = System.nanoTime();
       this.terrain(g, mc, cfg, n, at, border, px, pz, rotate ? yaw : 180.0F, scale, circle, alpha | 0xFFFFFF);
-      dev.chunkatlas.Perf.hud(System.nanoTime() - t0);
+      long took = System.nanoTime() - t0;
+      dev.chunkatlas.Perf.hud(took);
+      dev.chunkatlas.gui.LiveMiniTour.drawn(took);
       Marks marks = new Marks(at.x() + box / 2.0F, at.y() + box / 2.0F, inner / 2.0F, circle, px, pz, rotate ? yaw : 180.0F, scale);
       g.scissor(at.x() + border, at.y() + border, at.x() + box - border, at.y() + box - border);
       if (cfg.centreLines) {
@@ -350,9 +355,16 @@ public final class MinimapHud {
          this.footsteps(g, marks);
       }
 
-      dev.chunkatlas.engine.BorderBook.Border edge = mc.level == null ? null : dev.chunkatlas.TaskClient.border(Ids.of(mc.level.dimension()));
-      if (edge != null) {
-         this.border(g, marks, edge.area());
+      if (mc.level != null) {
+         dev.chunkatlas.engine.Area games = BorderLine.games(mc.level);
+         if (games != null) {
+            border(g, marks, games);
+         }
+
+         dev.chunkatlas.engine.BorderBook.Border edge = dev.chunkatlas.TaskClient.border(Ids.of(mc.level.dimension()));
+         if (edge != null) {
+            border(g, marks, edge.area());
+         }
       }
 
       java.util.Arrays.fill(this.radarCounts, 0);
@@ -451,51 +463,17 @@ public final class MinimapHud {
       }
    }
 
-   private void border(Gfx g, Marks marks, dev.chunkatlas.engine.Area area) {
-      double[] p = area.outline();
-      int n = p.length / 2;
+   private static void border(Gfx g, Marks marks, dev.chunkatlas.engine.Area area) {
       double reach = marks.radius * 1.5 / marks.scale;
-      for (int i = 0; i < n; i++) {
-         double ax = p[2 * i];
-         double az = p[2 * i + 1];
-         double bx = p[2 * ((i + 1) % n)];
-         double bz = p[2 * ((i + 1) % n) + 1];
-         double dx = bx - ax;
-         double dz = bz - az;
-         double fx = ax - marks.px;
-         double fz = az - marks.pz;
-         double a = dx * dx + dz * dz;
-         double b = 2.0 * (fx * dx + fz * dz);
-         double c = fx * fx + fz * fz - reach * reach;
-         double disc = b * b - 4.0 * a * c;
-         if (a < 1.0E-9 || disc < 0.0) {
-            continue;
-         }
-
-         double root = Math.sqrt(disc);
-         double t0 = Math.max(0.0, (-b - root) / (2.0 * a));
-         double t1 = Math.min(1.0, (-b + root) / (2.0 * a));
-         if (t0 >= t1) {
-            continue;
-         }
-
-         double len = Math.sqrt(a) * (t1 - t0) * marks.scale;
-         int steps = Math.max(1, (int)Math.ceil(len));
-         for (int s = 0; s <= steps; s++) {
-            double t = t0 + (t1 - t0) * s / steps;
-            float[] at = marks.at(ax + dx * t, az + dz * t);
-            int x = (int)Math.floor(at[0]);
-            int y = (int)Math.floor(at[1]);
-            double ox = x + 0.5 - marks.cx;
-            double oy = y + 0.5 - marks.cy;
-            boolean in = marks.circle ? ox * ox + oy * oy <= (marks.radius - 1.0) * (marks.radius - 1.0)
-               : Math.abs(ox) <= marks.radius && Math.abs(oy) <= marks.radius;
-            if (in) {
-               g.fill(x + 1, y + 1, x + 2, y + 2, Glass.SHADOW);
-               g.fill(x, y, x + 1, y + 1, MapInk.EDGE);
-            }
-         }
-      }
+      double xx = marks.rx * marks.scale;
+      double xz = marks.rz * marks.scale;
+      double yx = -marks.fx * marks.scale;
+      double yz = -marks.fz * marks.scale;
+      double limit = (marks.radius - 1.0) * (marks.radius - 1.0);
+      BorderLine.draw(
+         g, area, new BorderLine.View(marks.cx - marks.px * xx - marks.pz * xz, marks.cy - marks.px * yx - marks.pz * yz, xx, xz, yx, yz), marks.px, marks.pz, reach, reach,
+         !marks.circle ? null : (x, y) -> (x + 0.5 - marks.cx) * (x + 0.5 - marks.cx) + (y + 0.5 - marks.cy) * (y + 0.5 - marks.cy) <= limit
+      );
    }
 
    private void terrain(Gfx g, Minecraft mc, Config cfg, int n, Layout at, int border, double px, double pz, float yaw, double scale, boolean circle, int argb) {
@@ -518,16 +496,17 @@ public final class MinimapHud {
       seed.frame();
       dev.chunkatlas.minimap.map.FarTiles far = this.cache.far();
       far.frame(mc);
-      dev.chunkatlas.StillLight.frame();
       Terrain.Look look = this.look;
       look.cache = this.cache;
       look.seed = seed;
       look.far = far;
-      look.seeded = seed.begin(c0x, c0z, c1x, c1z, this.cache.layer(), this.cache.look(), t / scale);
+      int seedLook = Gfx.lights() && this.cache.look() >= 0 ? this.cache.look() & ~dev.chunkatlas.engine.TileRenderer.NIGHT : this.cache.look();
+      look.seeded = seed.begin(c0x, c0z, c1x, c1z, this.cache.layer(), seedLook, t / scale);
       look.useFar = !this.cache.caves();
       look.slimes = this.slimes;
       look.slimesShown = cfg.slimeChunks && this.slimes.known(mc);
       look.light = cfg.lightOverlay;
+      look.on = cfg.liveMap();
       boolean chunkLinesFit = 16.0 * scale >= 12.0;
       look.grid = cfg.chunkGrid || look.slimesShown && chunkLinesFit;
       look.lightTint = MapInk.MINI_LIGHT | cfg.lightColour;
@@ -562,8 +541,8 @@ public final class MinimapHud {
       }
 
       far.keepFacts(look.heat != null);
-      if (look.useFar && (look.heat != null || reach / 16.0 > mc.options.getEffectiveRenderDistance() - 1)) {
-         far.want(c0x, c0z, c1x, c1z, Clamp.clamp(4 - Terrain.shiftFor(density), 0, 4), px, pz, look.heat != null);
+      if (look.useFar && (look.heat != null || this.cache.lacks(c0x, c0z, c1x, c1z))) {
+         far.want(c0x, c0z, c1x, c1z, this.terrain.level(density), px, pz, look.heat != null);
       }
 
       int options = (look.grid ? 1 : 0) | (look.slimesShown ? 2 : 0) | (look.light ? 4 : 0) | (look.useFar ? 8 : 0) | (look.seeded ? 16 : 0) | (this.cache.caves() ? 32 : 0);
@@ -901,10 +880,13 @@ public final class MinimapHud {
       }
    }
 
+   private final PlayerMarks.Batch heads = new PlayerMarks.Batch();
+
    private void players(Gfx g, Minecraft mc, Config cfg, Marks marks, float partial, Entity viewer) {
       RadarRules.Group group = cfg.radar(RadarRules.Kind.PLAYERS);
+      this.heads.clear();
       for (AbstractClientPlayer p : mc.level.players()) {
-         if (p == viewer || p == mc.player || !p.isAlive() || p.isInvisible() || p.isSpectator() || p.isCrouching() && !cfg.radarSneaking) {
+         if (p == viewer || p == mc.player || !p.isAlive() || p.isInvisible() || p.isSpectator() || p.isCrouching() && !cfg.radarSneaking || PlayerMarks.npc(mc, p.getUUID())) {
             continue;
          }
 
@@ -913,28 +895,19 @@ public final class MinimapHud {
          }
 
          this.radarCounts[RadarRules.Kind.PLAYERS.ordinal()]++;
-         int solid = RadarRules.alpha(p.getY() - viewer.getY(), cfg.radarFade);
-
          double ex = Mth.lerp(partial, p.xo, p.getX());
          double ez = Mth.lerp(partial, p.zo, p.getZ());
          float[] at = marks.place(ex, ez, true, PINNED);
-         int x = Math.round(at[0]);
-         int y = Math.round(at[1]);
-         if (at[2] != 0.0F) {
-            MapMarkers.face(g, x, y, Skin.of(p), FADED);
-            MapMarkers.edgeArrow(g, x, y, marks.outward(ex, ez));
-         } else {
-            if (group.mark() == RadarRules.Mark.FACES) {
-               MapMarkers.face(g, x, y, Skin.of(p), solid);
-            } else {
-               MobMarks.plain(g, group.mark(), x, y, p.getYHeadRot() - marks.yaw + 180.0F, solid, MobMarks.size(marks.scale, cfg.radarSize), group.colour());
-            }
-
-            if (cfg.radarNamed(RadarRules.Kind.PLAYERS)) {
-               MapMarkers.tagCentred(g, mc.font, p.getScoreboardName(), x, y + 11, 0xFF000000 | group.colour());
-            }
-         }
+         this.heads.add(p.getScoreboardName(), Skin.of(p), at[0], at[1], p.getYHeadRot() - marks.yaw + 180.0F, at[2] != 0.0F ? marks.outward(ex, ez) : Double.NaN,
+            RadarRules.alpha(p.getY() - viewer.getY(), cfg.radarFade), Math.hypot(p.getX() - viewer.getX(), p.getZ() - viewer.getZ()));
       }
+
+      int face = this.youFace(cfg, marks) / 2 + 2;
+      int cx = Math.round(marks.cx);
+      int cy = Math.round(marks.cy);
+      int r = Math.round(marks.radius);
+      this.heads.draw(g, mc.font, group, MobMarks.size(marks.scale, cfg.radarSize), cfg.radarNamed(RadarRules.Kind.PLAYERS), PlayerMarks.NAMES_MINIMAP,
+         marks.circle ? new int[]{cx, cy, r} : null, new int[]{cx - r, cy - r, cx + r, cy + r}, new int[]{cx - face, cy - face, 2 * face, 2 * face}, FADED, -100, -100);
    }
 
    private void bar(Gfx g, Font font, Config cfg, Layout at, float yaw) {
@@ -966,13 +939,18 @@ public final class MinimapHud {
       g.unscissor();
    }
 
-   private void you(Gfx g, Minecraft mc, Config cfg, Marks marks, Entity viewer, float yaw) {
-      Skin skin = viewer instanceof AbstractClientPlayer ? Skin.of(viewer) : Skin.you(mc);
+   private int youFace(Config cfg, Marks marks) {
       int face = Math.min(cfg.markerSize.face, Math.max(4, Math.round(marks.radius / 5.0F)));
       if (marks.scale < 1.0) {
-         face = Math.min(face, marks.scale < 0.5 ? 5 : 6);
+         face = Math.min(face, 6);
       }
 
+      return face & ~1;
+   }
+
+   private void you(Gfx g, Minecraft mc, Config cfg, Marks marks, Entity viewer, float yaw) {
+      Skin skin = viewer instanceof AbstractClientPlayer ? Skin.of(viewer) : Skin.you(mc);
+      int face = this.youFace(cfg, marks);
       MapMarkers.you(g, Math.round(marks.cx), Math.round(marks.cy), yaw, skin, face, cfg.markerColour);
    }
 
@@ -1013,6 +991,21 @@ public final class MinimapHud {
             g.pop();
          }
       }
+   }
+
+   private double speed;
+   private int speedTick = -1;
+
+   private double speed(Entity viewer) {
+      if (this.speedTick != viewer.tickCount) {
+         this.speedTick = viewer.tickCount;
+         double dx = viewer.getX() - viewer.xo;
+         double dy = viewer.getY() - viewer.yo;
+         double dz = viewer.getZ() - viewer.zo;
+         this.speed = InfoLines.speed(this.speed, Math.sqrt(dx * dx + dy * dy + dz * dz));
+      }
+
+      return this.speed;
    }
 
    private List<String> infoLines(Minecraft mc, Config cfg, Entity viewer) {
@@ -1056,6 +1049,7 @@ public final class MinimapHud {
                   LocalTime now = LocalTime.now();
                   lines.add(InfoLines.clock(now.getHour(), now.getMinute(), h24));
                }
+               case "speed" -> lines.add(I18n.get("chunkatlas_minimap.info.speed", String.format(Locale.ROOT, "%.1f", sample ? 4.3 : this.speed(viewer))));
                case "facing" -> {
                   float yaw = sample ? 0.0F : Mth.wrapDegrees(viewer.getYRot());
                   int way = Math.floorMod(Math.round(yaw / 90.0F), 4);

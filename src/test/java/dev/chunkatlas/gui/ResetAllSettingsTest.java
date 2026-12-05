@@ -144,9 +144,14 @@ class ResetAllSettingsTest {
    @Test
    void resetThisTabPutsTimeOfDayAndCloudsBack() {
       Settings.liveTime(60);
-      Settings.clouds(false);
+      Settings.clouds(true);
+      Settings.cloudShadows(true);
+      Settings.waves(false);
+      Settings.shoreLines(false);
+      Settings.shimmer(false);
       SettingsScreen.resetOptions(SettingsScreen.MAP, new Config());
       assertEquals(Settings.OWN_TIME, Settings.liveTime());
-      assertEquals(true, Settings.clouds());
+      assertEquals(false, Settings.clouds() || Settings.cloudShadows());
+      assertEquals(true, Settings.waves() && Settings.shoreLines() && Settings.shimmer());
    }
 }

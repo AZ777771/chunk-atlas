@@ -1,0 +1,18 @@
+{
+  "name": "Clouds",
+  "beyond": "clouds.png",
+  "pixel": 4,
+  "above": true,
+  "width": 30,
+  "fray": "fray.png",
+  "fray-width": 30,
+  "bands": [],
+  "shadow": [
+    { "x": 0, "z": 4, "colour": "#AEBDD6", "strength": 1 },
+    { "x": 12, "z": 20, "colour": "#0A1428", "strength": 0.35 }
+  ],
+  "moves": [1, 0],
+  "night": true,
+  "air": true,
+  "rain": "#8E97A8"
+}

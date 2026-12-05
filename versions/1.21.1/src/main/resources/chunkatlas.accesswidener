@@ -50,3 +50,6 @@ accessible	field	net/minecraft/client/renderer/RenderStateShard	ADDITIVE_TRANSPA
 accessible	field	net/minecraft/client/renderer/RenderStateShard	LIGHTNING_TRANSPARENCY	Lnet/minecraft/client/renderer/RenderStateShard$TransparencyStateShard;
 accessible	field	net/minecraft/client/renderer/RenderStateShard	GLINT_TRANSPARENCY	Lnet/minecraft/client/renderer/RenderStateShard$TransparencyStateShard;
 accessible	field	net/minecraft/world/entity/Entity	wasTouchingWater	Z
+
+# What floats in a biome, for the map's particles
+accessible	field	net/minecraft/world/level/biome/AmbientParticleSettings	probability	F

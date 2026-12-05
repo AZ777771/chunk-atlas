@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -188,6 +189,55 @@ class LiveLandTest {
       assertEquals(0, high(t.live, 1, 300, 420), "not known");
    }
 
+   private static final BlockColours BUSHES = new BlockColours() {
+      @Override
+      public int colour(String name) {
+         return PainterTest.COLOURS.colour(name);
+      }
+
+      @Override
+      public String id() {
+         return "bushes";
+      }
+
+      @Override
+      public long look(String name) {
+         long look = PainterTest.COLOURS.look(name);
+         return Look.is(look, Look.PLANT) ? look | Look.FIREFLIES : look;
+      }
+   };
+
+   @Test
+   void firefliesAreAtBushesUnderOpenSky() throws Exception {
+      Path world = this.world((x, y, z) -> {
+         boolean bush = z == 426 && (x == 402 || x == 426 || x == 450);
+         if (z == 420 && x >= 470 && x < 478 && y == 70) {
+            return 9 | x - 470 << 8;
+         }
+
+         return y < 70 ? 1 : y == 70 ? 2 : y == 71 && bush ? 31 : y == 74 && x >= 420 && x < 432 && z >= 420 && z < 432 ? 1
+            : y == 74 && x >= 444 && x < 456 && z >= 420 && z < 432 ? 18 : 0;
+      });
+      for (Style style : new Style[]{GOLDEN, GOLDEN.flat()}) {
+         for (int level = -1; level <= 1; level++) {
+            WorldMap m = WorldMap.open(world, this.dir.resolve("bushes"), BUSHES);
+            m.style(TileRenderer.SHADE_MEDIUM | TileRenderer.PLANTS);
+            m.paint(style, true);
+            int[] squares = ask(m, level).get(FOUR.get(0)).live.squares;
+            m.close();
+            int side = (int)Math.sqrt(squares.length);
+            List<String> at = new ArrayList<>();
+            for (int i = 0; i < squares.length; i++) {
+               if ((squares[i] & LiveLand.FIREFLIES) != 0) {
+                  at.add(i % side * (512 / side) + ", " + i / side * (512 / side));
+               }
+            }
+
+            assertEquals(List.of(style == GOLDEN ? "400, 420" : "400, 424"), at, "level " + level);
+         }
+      }
+   }
+
    @Test
    void waterRunsTheWayItsLevelFalls() throws Exception {
       WorldMap m = this.open(this.world((x, y, z) -> {
@@ -203,6 +253,56 @@ class LiveLandTest {
       assertEquals(0, LiveLand.flow(at(t, 420, 420 - 4)), "the spring is full");
       assertEquals(0, LiveLand.flow(at(t, 425, 455 - 4)));
       assertEquals(71 - LiveLand.LOW, at(t, 423, 420 - 4) & 511);
+   }
+
+   @Test
+   void theShoreIsAsFarOverTheEdgeOfARegion() throws Exception {
+      WorldMap m = this.open(this.world((x, y, z) -> {
+         boolean lake = z >= 392 && z < 448 ? x >= 504 && x < 560 : z >= 456 && z < 510 && x >= 460 && x < 521;
+         return y < 66 ? 1 : y > 70 ? 0 : lake ? 9 : 2;
+      }), GOLDEN);
+      for (Style style : List.of(GOLDEN.flat(), Style.shipped("vanilla").flat())) {
+         m.paint(style, true);
+         for (int level = -1; level <= 0; level++) {
+            Map<Long, Tile> tiles = ask(m, level);
+            for (int x = 504; x < 521; x++) {
+               LiveLand live = tiles.get(FOUR.get(x >> 9)).live;
+               int n = level < 0 ? 1024 : 512;
+               int px = n / 512;
+               double east = live.shore(live.pixels[420 * px * n + (x & 511) * px]);
+               assertEquals(Math.min(20.0, x - 504 + 0.5), east, 0.8, style.get(Style.LIVE_LIGHT) + " level " + level + " at " + x);
+               double west = live.shore(live.pixels[482 * px * n + (x & 511) * px]);
+               assertEquals(Math.min(20.0, 520 - x + 0.5), west, 0.8, style.get(Style.LIVE_LIGHT) + " level " + level + " before " + x);
+            }
+
+            LiveLand live = tiles.get(FOUR.get(1)).live;
+            int n = level < 0 ? 1024 : 512;
+            assertTrue(live.shore(live.pixels[420 * (n / 512) * n + 20 * (n / 512)]) > 19.4, "20 blocks and more");
+         }
+      }
+
+      m.close();
+   }
+
+   @Test
+   void waterKeepsHowFarTheShoreIs() {
+      for (int shore = 0; shore <= 20 * Daylight.STEP; shore++) {
+         LiveLand own = new LiveLand(new int[0], new int[0], 640, 0, new int[0], new int[0], new int[4]);
+         int painted = LiveLand.painted(63, shore, 12, 7, 3, false);
+         assertEquals(shore / (double)Daylight.STEP, own.shore(painted), 0.25);
+         LiveLand golden = new LiveLand(new int[0], new int[0], 640, 0, new int[0], new int[0], new int[0]);
+         int water = LiveLand.water(63, 1, 12, 3, false, shore, 0);
+         assertEquals(shore / (double)Daylight.STEP, golden.shore(water), 0.001);
+         assertEquals(0, LiveLand.flow(water));
+         for (int p : new int[]{painted, water}) {
+            assertEquals(63 - LiveLand.LOW, p & 511);
+            assertEquals(12, p >> 16 & 255);
+            assertEquals(3, p >> 24 & 15);
+         }
+      }
+
+      int runs = LiveLand.water(63, 1, 12, 3, false, 9, LiveLand.SOUTH);
+      assertEquals(LiveLand.SOUTH, LiveLand.flow(runs));
    }
 
    @Test
@@ -233,11 +333,11 @@ class LiveLandTest {
 
    @Test
    void smallerPicturesKeepWhatMostPixelsAre() {
-      int water = LiveLand.water(63, 1, 12, 3, false);
+      int water = LiveLand.water(63, 1, 12, 3, false, 5, 0);
       int grass = LiveLand.land(64 * 16, 5);
       int[] heights = new int[40];
       java.util.Arrays.fill(heights, 100 << 16 | 60);
-      LiveLand l = new LiveLand(new int[]{water, water, grass, grass, water, grass, grass, grass, 0, 0, 0, grass, 0, 0, 0, 0}, heights, 4, 0, new int[0], new int[0]);
+      LiveLand l = new LiveLand(new int[]{water, water, grass, grass, water, grass, grass, grass, 0, 0, 0, grass, 0, 0, 0, 0}, heights, 4, 0, new int[0], new int[0], new int[0]);
       int[] small = new int[4];
       int[] argb = {0xFF0000FF, 0xFF0000FF, 0xFF00FF00, 0xFF00FF00, 0xFF0000FF, 0xFF00FF00, 0xFF00FF00, 0xFF00FF00, 0, 0, 0, 0xFF00FF00, 0, 0, 0, 0};
       LiveLand half = l.half(argb, 4, small);
@@ -386,7 +486,7 @@ class LiveLandTest {
       int wall = LiveLand.land(64 * 16, LiveLand.WALL);
       int grass = LiveLand.land(64 * 16, 5);
       int water = LiveLand.painted(63, 16, 12, 5, 3, false);
-      LiveLand l = new LiveLand(new int[]{grass, wall, grass, grass, grass, water, grass, water, 0, 0, water, water, 0, 0, water, water}, new int[0], 640, 0, new int[0], lights);
+      LiveLand l = new LiveLand(new int[]{grass, wall, grass, grass, grass, water, grass, water, 0, 0, water, water, 0, 0, water, water}, new int[0], 640, 0, new int[0], new int[0], lights);
       int c = 0xFF404040;
       int[] argb = new int[16];
       java.util.Arrays.fill(argb, c);
@@ -404,10 +504,10 @@ class LiveLandTest {
       assertEquals(l, back);
       assertTrue(back.painted);
       int foam = water | LiveLand.FOAM << 16;
-      LiveLand shore = new LiveLand(new int[]{foam, foam, foam, water}, new int[0], 640, 0, new int[0], lights).half(new int[]{c, c, c, c}, 2, new int[1]);
+      LiveLand shore = new LiveLand(new int[]{foam, foam, foam, water}, new int[0], 640, 0, new int[0], new int[0], lights).half(new int[]{c, c, c, c}, 2, new int[1]);
       assertEquals(foam, shore.pixels[0]);
       int[] one = new int[1];
-      LiveLand steep = new LiveLand(new int[]{wall, wall, wall, grass}, new int[0], 640, 0, new int[0], lights).half(new int[]{c, c, c, c}, 2, one);
+      LiveLand steep = new LiveLand(new int[]{wall, wall, wall, grass}, new int[0], 640, 0, new int[0], new int[0], lights).half(new int[]{c, c, c, c}, 2, one);
       assertEquals(0, steep.pixels[0] >> 24 & LiveLand.WALL, "its light is in the colour now");
       assertEquals((512 * 3 + 1023) / 4 * 64 / 1023, one[0] >> 16 & 255, 1);
    }
@@ -431,7 +531,7 @@ class LiveLandTest {
          air[i] = i;
       }
 
-      LiveLand l = new LiveLand(new int[0], new int[0], 640, 0, air, new int[4]);
+      LiveLand l = new LiveLand(new int[0], new int[0], 640, 0, air, new int[0], new int[4]);
       int[] small = l.air(4);
       assertEquals(4 * 4 * 2, small.length);
       assertEquals((2 * 16 + 2) * 2, small[0]);
@@ -545,11 +645,12 @@ class LiveLandTest {
       double y = LiveNumbers.unpack(n[1]);
       double z = LiveNumbers.unpack(n[2]);
       assertEquals(1.0, x * x + y * y + z * z, 1.0E-3);
-      double[] w = {0.5, 5.25, 1.0, 0.5, 0.25, 1.0, 1.12, 0.26, 1.06, 0.2, 1.0, 0.0};
+      double[] w = {0.5, 5.25, 1.0, 0.5, 0.0, 1.0, 1.12, 0.26, 1.06, 0.2, 1.0, 0.0};
       for (int i = 0; i < 10; i++) {
          assertEquals(w[i], LiveNumbers.unpack(n[i * 4 + 3]), 1.0E-4, "fourth of " + i);
       }
 
+      assertEquals(GOLDEN.hours().at(18.0)[Hours.CLOUD_SHADOWS.at()] * 0.25, LiveNumbers.unpack(n[45]), 1.0E-4);
       assertEquals(GOLDEN.hours().at(18.0)[Hours.SKY.at()], LiveNumbers.unpack(n[47]), 1.0E-4);
       assertEquals(LiveNumbers.place(-1, 3), LiveNumbers.place(47, 51));
       assertEquals(LiveNumbers.place(-1, 3) & 255, LiveNumbers.place(15, 19) & 255);

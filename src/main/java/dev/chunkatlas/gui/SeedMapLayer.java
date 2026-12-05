@@ -200,7 +200,7 @@ final class SeedMapLayer {
    }
 
    boolean needsSeed() {
-      return Seeds.available() && this.seedEditable() && this.seedFor() == null;
+      return Seeds.available() && this.host.viewOnly == null && this.seedEditable() && this.seedFor() == null;
    }
 
    void askSeed() {
@@ -244,6 +244,10 @@ final class SeedMapLayer {
    private String reason() {
       if (!Seeds.available()) {
          return "chunkatlas.seed.unavailable.version";
+      }
+
+      if (this.host.viewOnly != null) {
+         return "chunkatlas.open.no_seed";
       }
 
       IntegratedServer server = this.mc.getSingleplayerServer();
@@ -1569,17 +1573,16 @@ final class SeedMapLayer {
          double halfH = (this.host.seedBottom() - this.host.seedTop()) / 2.0 / zoom;
          int cz0 = Math.floorDiv((int)Math.floor(this.host.seedCz() - halfH), 16);
          int cz1 = Math.floorDiv((int)Math.floor(this.host.seedCz() + halfH), 16);
+         int one = ScreenPixels.begin(g);
          for (int cz = cz0; cz <= cz1; cz++) {
             for (int cx = cx0; cx <= cx1; cx++) {
                if (world.slimeChunk(cx, cz)) {
-                  int x0 = (int)Math.floor(this.host.seedScreenX(cx * 16.0));
-                  int y0 = (int)Math.floor(this.host.seedScreenY(cz * 16.0));
-                  int x1 = (int)Math.floor(this.host.seedScreenX(cx * 16.0 + 16.0));
-                  int y1 = (int)Math.floor(this.host.seedScreenY(cz * 16.0 + 16.0));
-                  g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), MapInk.SLIME);
+                  this.slimeChunk(g, cx, cz, one);
                }
             }
          }
+
+         g.pop();
       }
 
       SeedSampler.Found over = null;
@@ -1622,14 +1625,18 @@ final class SeedMapLayer {
          int size = iconSize();
          int half = size / 2;
          for (SeedSampler.Found f : shown) {
-            int x = (int)Math.floor(this.host.seedScreenX(f.x()));
-            int y = (int)Math.floor(this.host.seedGroundY(f.x(), f.z()));
+            double sx = this.host.seedScreenX(f.x());
+            double sy = this.host.seedGroundY(f.x(), f.z());
+            int x = (int)Math.floor(sx);
+            int y = (int)Math.floor(sy);
             if (x < -size || x > this.host.width + size || y < this.host.seedTop() - size || y > this.host.seedBottom() + size || overlaps(placed, x, y, size)) {
                continue;
             }
 
             placed.put((long)Math.floorDiv(x, size) << 32 | Math.floorDiv(y, size) & 0xFFFFFFFFL, new int[]{x, y});
+            ScreenPixels.mark(g, sx, sy, x, y);
             icon(g, f.kind(), x - half, y - half, size);
+            g.pop();
             this.markersDrawn++;
             if (needsCheck(f)) {
                this.unchecked.add((long)Math.floorDiv(f.x(), 512) << 32 | Math.floorDiv(f.z(), 512) & 0xFFFFFFFFL);
@@ -1645,10 +1652,14 @@ final class SeedMapLayer {
 
       this.hovered = over;
       if (this.highlight != null && System.currentTimeMillis() < this.highlightUntil) {
-         int x = (int)Math.floor(this.host.seedScreenX(this.highlight.x()));
-         int y = (int)Math.floor(this.host.seedGroundY(this.highlight.x(), this.highlight.z()));
+         double sx = this.host.seedScreenX(this.highlight.x());
+         double sy = this.host.seedGroundY(this.highlight.x(), this.highlight.z());
+         int x = (int)Math.floor(sx);
+         int y = (int)Math.floor(sy);
          int pulse = 9 + (int)(System.currentTimeMillis() / 120L % 5L);
+         ScreenPixels.mark(g, sx, sy, x, y);
          g.outline(x - pulse, y - pulse, pulse * 2 + 1, pulse * 2 + 1, MapInk.FOUND);
+         g.pop();
       }
    }
 
@@ -1987,17 +1998,23 @@ final class SeedMapLayer {
       double halfH = (this.host.seedBottom() - this.host.seedTop()) / 2.0 / zoom;
       int cz0 = Math.floorDiv((int)Math.floor(this.host.seedCz() - halfH), 16);
       int cz1 = Math.floorDiv((int)Math.floor(this.host.seedCz() + halfH), 16);
+      int one = ScreenPixels.begin(g);
       for (int cz = cz0; cz <= cz1; cz++) {
          for (int cx = cx0; cx <= cx1; cx++) {
             if (net.minecraft.world.level.levelgen.WorldgenRandom.seedSlimeChunk(cx, cz, seed, 987234911L).nextInt(10) == 0) {
-               int x0 = (int)Math.floor(this.host.seedScreenX(cx * 16.0));
-               int y0 = (int)Math.floor(this.host.seedScreenY(cz * 16.0));
-               int x1 = (int)Math.floor(this.host.seedScreenX(cx * 16.0 + 16.0));
-               int y1 = (int)Math.floor(this.host.seedScreenY(cz * 16.0 + 16.0));
-               g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), MapInk.SLIME);
+               this.slimeChunk(g, cx, cz, one);
             }
          }
       }
+
+      g.pop();
+   }
+
+   private void slimeChunk(Gfx g, int cx, int cz, int one) {
+      ScreenPixels.outline(
+         g, ScreenPixels.at(this.host.seedScreenX(cx * 16.0)), ScreenPixels.at(this.host.seedScreenY(cz * 16.0)), ScreenPixels.at(this.host.seedScreenX(cx * 16.0 + 16.0)) + one,
+         ScreenPixels.at(this.host.seedScreenY(cz * 16.0 + 16.0)) + one, one, MapInk.SLIME
+      );
    }
 
    boolean slimeShown() {

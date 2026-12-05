@@ -147,7 +147,6 @@
     "field": { "texture": "field.png", "size": [16, 16], "cut": [2, 3, 2, 2], "text": "#FF1E1409", "shadow": false },
     "edit-box": { "like": "field" },
     "edit-box-focus": { "texture": "field-focus.png", "size": [16, 16], "cut": [2, 3, 2, 2], "text": "#FF1E1409", "shadow": false },
-    "count-box": { "like": "field" },
     "slider-track": { "texture": "track.png", "size": [16, 16], "cut": [2, 3, 2, 2] },
     "slider-track-off": { "like": "slider-track", "tint": "#80FFFFFF" },
     "slider-fill": { "texture": "track-on.png", "size": [16, 16], "cut": [2, 3, 2, 2] },

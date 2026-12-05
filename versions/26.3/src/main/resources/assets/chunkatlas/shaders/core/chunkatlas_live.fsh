@@ -24,6 +24,7 @@ layout(location = 11) flat in vec4 n9;
 layout(location = 12) flat in vec4 n10;
 layout(location = 13) flat in vec4 n11;
 layout(location = 14) flat in vec4 n12;
+layout(location = 15) flat in vec4 n13;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -33,9 +34,14 @@ float picture(int x, int z, int c);
 
 #include <chunkatlas:water.glsl>
 #include <chunkatlas:live.glsl>
+#include <chunkatlas:trace.glsl>
 
 void main() {
 #ifdef WHOLE
+    if (repeats()) {
+        fragColor = drawn(texCoord0, vertexColor);
+        return;
+    }
     int region = int(vertexColor.r * 255.0 + 0.5);
     fragColor = whole(ivec2(gl_FragCoord.xy), ivec2(region & 15, region >> 4));
 #else

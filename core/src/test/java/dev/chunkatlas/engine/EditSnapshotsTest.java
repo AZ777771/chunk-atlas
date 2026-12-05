@@ -53,11 +53,12 @@ class EditSnapshotsTest {
    }
 
    private static void copyIntoClipboard(Path home, String tag) throws Exception {
-      Path clipboard = ChunkClips.freshClipboard(home);
+      Path clipboard = ChunkClips.newClipboard(home);
       Map<Integer, byte[]> chunks = new LinkedHashMap<>();
       chunks.put(ChunkSelection.index(0, 0), chunk(0, 0, tag));
       chunks.put(ChunkSelection.index(1, 0), chunk(1, 0, tag));
       RegionWriter.write(clipboard.resolve("region").resolve("r.0.0.mca"), chunks, 1);
+      ChunkClips.useClipboard(home, clipboard);
    }
 
    private static ChunkEdits.Plan paste(Path from, Path world, ChunkSelection chunks) {

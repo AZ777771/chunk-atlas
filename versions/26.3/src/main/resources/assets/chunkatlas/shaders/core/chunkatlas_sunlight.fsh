@@ -28,5 +28,9 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     rowsFrom = float(int(vertexColor.r * 255.0 + 0.5) - 128) * 16.0;
-    fragColor = sunlight(ivec2(gl_FragCoord.xy));
+    ivec2 a = ivec2(gl_FragCoord.xy);
+    if (repeats()) {
+        enter(a);
+    }
+    fragColor = sunlight(a);
 }

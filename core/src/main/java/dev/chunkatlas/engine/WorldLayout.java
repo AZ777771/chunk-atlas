@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 public final class WorldLayout {
    private WorldLayout() {
@@ -75,7 +76,9 @@ public final class WorldLayout {
       Map<Long, WorldLayout.RegionInfo> out = new LinkedHashMap<>();
 
       for (WorldLayout.RegionInfo r : list(d.region())) {
-         out.put(key(r.rx(), r.rz()), r);
+         if (d.only() == null || d.only().contains(r.file().getFileName().toString())) {
+            out.put(key(r.rx(), r.rz()), r);
+         }
       }
 
       return out;
@@ -192,7 +195,10 @@ public final class WorldLayout {
       }
    }
 
-   public record Dimension(String id, String label, Path region, Optional<Path> entities, Optional<Path> poi, int regionFiles) {
+   public record Dimension(String id, String label, Path region, Optional<Path> entities, Optional<Path> poi, int regionFiles, Set<String> only) {
+      public Dimension(String id, String label, Path region, Optional<Path> entities, Optional<Path> poi, int regionFiles) {
+         this(id, label, region, entities, poi, regionFiles, null);
+      }
    }
 
    public enum Note {

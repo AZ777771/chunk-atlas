@@ -13,6 +13,7 @@ public final class Look {
    public static final long COVER = 1L << 38;
    public static final long LEAVES = 1L << 39;
    public static final long PLANT = 1L << 44;
+   public static final long FIREFLIES = 1L << 45;
    private static final long DRAWN = 1L << 47;
 
    private Look() {
@@ -60,6 +61,10 @@ public final class Look {
       };
    }
 
+   public static long fireflies(String name) {
+      return name.equals("minecraft:firefly_bush") ? FIREFLIES : 0L;
+   }
+
    public static long fromColour(String name, int argb) {
       if (argb >>> 24 == 0) {
          return 0L;
@@ -93,7 +98,7 @@ public final class Look {
       }
 
       if ((kinds & (COVER | WATER)) == COVER && plantName(name)) {
-         kinds |= PLANT;
+         kinds |= PLANT | fireflies(name);
       }
 
       return of(argb & 0xFFFFFF, (kinds & (COVER | CLEAR)) != 0L ? 128 : 255, tint, kinds, 0);

@@ -7,26 +7,61 @@ public final class Area {
    private static final int ROUND_POINTS = 128;
    private static final int SAMPLES = 64;
    private static final double STAR_INNER = 0.3819660112501051;
+   private static final String BOX = "box";
+   private static final double REGULAR = 1.0E-3;
 
    public enum Shape {
       SQUARE(0),
-      RECTANGLE(0),
       CIRCLE(0),
-      ELLIPSE(0),
       DIAMOND(4),
       TRIANGLE(3),
       PENTAGON(5),
       HEXAGON(6),
       STAR(5);
 
-      private final int corners;
+      private final double[] corners;
+      private final double halfWidth;
+      private final double halfLength;
+      private final double middle;
 
-      Shape(int corners) {
-         this.corners = corners;
+      Shape(int points) {
+         if (points == 0) {
+            this.corners = null;
+            this.halfWidth = 1.0;
+            this.halfLength = 1.0;
+            this.middle = 0.0;
+            return;
+         }
+
+         boolean star = this.name().equals("STAR");
+         int n = star ? points * 2 : points;
+         double[] p = new double[n * 2];
+         double wide = 0.0;
+         double north = 0.0;
+         double south = 0.0;
+         for (int i = 0; i < n; i++) {
+            double angle = -Math.PI / 2.0 + 2.0 * Math.PI * i / n;
+            double far = star && (i & 1) == 1 ? STAR_INNER : 1.0;
+            p[2 * i] = Math.cos(angle) * far;
+            p[2 * i + 1] = Math.sin(angle) * far;
+            wide = Math.max(wide, p[2 * i]);
+            north = Math.min(north, p[2 * i + 1]);
+            south = Math.max(south, p[2 * i + 1]);
+         }
+
+         this.halfWidth = wide;
+         this.halfLength = (south - north) / 2.0;
+         this.middle = -(south + north) / 2.0 / this.halfLength;
+         for (int i = 0; i < n; i++) {
+            p[2 * i] = whole(p[2 * i] / wide);
+            p[2 * i + 1] = whole(p[2 * i + 1] / this.halfLength + this.middle);
+         }
+
+         this.corners = p;
       }
 
-      public boolean twoRadii() {
-         return this == RECTANGLE || this == ELLIPSE;
+      private static double whole(double v) {
+         return Math.abs(v - Math.rint(v)) < 1.0E-9 ? Math.rint(v) + 0.0 : v;
       }
 
       public String id() {
@@ -34,6 +69,12 @@ public final class Area {
       }
 
       public static Shape of(String id) {
+         if ("rectangle".equalsIgnoreCase(id)) {
+            return SQUARE;
+         } else if ("ellipse".equalsIgnoreCase(id)) {
+            return CIRCLE;
+         }
+
          for (Shape s : values()) {
             if (s.id().equalsIgnoreCase(id == null ? "" : id.strip())) {
                return s;
@@ -55,6 +96,7 @@ public final class Area {
    private final double rx;
    private final double rz;
    private final double[] corners;
+   private volatile AreaEdge edge;
 
    public Area(Area.Shape shape, double cx, double cz, double rx, double rz) {
       if (shape == null) {
@@ -65,8 +107,8 @@ public final class Area {
       this.cx = cx;
       this.cz = cz;
       this.rx = clampRadius(rx);
-      this.rz = shape.twoRadii() ? clampRadius(rz) : this.rx;
-      this.corners = shape.corners > 0 ? this.makeCorners() : null;
+      this.rz = clampRadius(rz);
+      this.corners = shape.corners != null ? this.makeCorners() : null;
    }
 
    public Area.Shape shape() {
@@ -104,6 +146,10 @@ public final class Area {
       return this.write();
    }
 
+   private double middleZ() {
+      return this.cz + this.shape.middle * this.rz;
+   }
+
    private static double clampRadius(double r) {
       return Double.isNaN(r) ? 1.0 : Math.max(0.5, Math.min(MAX_RADIUS, r));
    }
@@ -120,21 +166,18 @@ public final class Area {
       double dx = x - this.cx;
       double dz = z - this.cz;
       return switch (this.shape) {
-         case SQUARE, RECTANGLE -> Math.abs(dx) <= this.rx && Math.abs(dz) <= this.rz;
-         case CIRCLE -> dx * dx + dz * dz <= this.rx * this.rx;
-         case ELLIPSE -> {
+         case SQUARE -> Math.abs(dx) <= this.rx && Math.abs(dz) <= this.rz;
+         case CIRCLE -> {
+            if (this.rx == this.rz) {
+               yield dx * dx + dz * dz <= this.rx * this.rx;
+            }
+
             double a = dx / this.rx;
             double b = dz / this.rz;
             yield a * a + b * b <= 1.0;
          }
-         case DIAMOND -> Math.abs(dx) + Math.abs(dz) <= this.rx;
-         default -> {
-            if (dx * dx + dz * dz > this.rx * this.rx) {
-               yield false;
-            }
-
-            yield inPolygon(this.corners(), x, z);
-         }
+         case DIAMOND -> Math.abs(dx) * this.rz + Math.abs(dz) * this.rx <= this.rx * this.rz;
+         default -> Math.abs(dx) <= this.rx && Math.abs(dz) <= this.rz && inPolygon(this.corners, x, z);
       };
    }
 
@@ -143,20 +186,12 @@ public final class Area {
    }
 
    public double[] bounds() {
-      if (this.shape.corners > 0) {
-         double[] p = this.corners();
-         double[] b = {Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
-         for (int i = 0; i < p.length; i += 2) {
-            b[0] = Math.min(b[0], p[i]);
-            b[1] = Math.min(b[1], p[i + 1]);
-            b[2] = Math.max(b[2], p[i]);
-            b[3] = Math.max(b[3], p[i + 1]);
-         }
-
-         return b;
-      }
-
       return new double[]{this.cx - this.rx, this.cz - this.rz, this.cx + this.rx, this.cz + this.rz};
+   }
+
+   public boolean holds(double x, double z, double size) {
+      double h = size / 2.0;
+      return Math.abs(x - this.cx) + h <= this.rx && Math.abs(z - this.cz) + h <= this.rz && (h < this.rx || h < this.rz);
    }
 
    public int[] chunkBounds() {
@@ -169,7 +204,7 @@ public final class Area {
    }
 
    public long chunkCount(long limit) {
-      if (this.shape == Shape.SQUARE || this.shape == Shape.RECTANGLE) {
+      if (this.shape == Shape.SQUARE) {
          return span(this.cx, this.rx) * span(this.cz, this.rz);
       }
 
@@ -346,24 +381,12 @@ public final class Area {
       return java.util.Arrays.copyOf(out, k);
    }
 
-   private double[] corners() {
-      return this.corners;
-   }
-
    private double[] makeCorners() {
-      if (this.shape == Shape.DIAMOND) {
-         return new double[]{this.cx, this.cz - this.rx, this.cx + this.rx, this.cz, this.cx, this.cz + this.rx, this.cx - this.rx, this.cz};
-      }
-
-      int n = this.shape.corners;
-      boolean star = this.shape == Shape.STAR;
-      int points = star ? n * 2 : n;
-      double[] out = new double[points * 2];
-      for (int i = 0; i < points; i++) {
-         double angle = -Math.PI / 2.0 + 2.0 * Math.PI * i / points;
-         double r = star && (i & 1) == 1 ? this.rx * STAR_INNER : this.rx;
-         out[2 * i] = this.cx + Math.cos(angle) * r;
-         out[2 * i + 1] = this.cz + Math.sin(angle) * r;
+      double[] p = this.shape.corners;
+      double[] out = new double[p.length];
+      for (int i = 0; i < p.length; i += 2) {
+         out[i] = this.cx + p[i] * this.rx;
+         out[i + 1] = this.cz + p[i + 1] * this.rz;
       }
 
       return out;
@@ -371,10 +394,10 @@ public final class Area {
 
    public double[] outline() {
       return switch (this.shape) {
-         case SQUARE, RECTANGLE -> new double[]{
+         case SQUARE -> new double[]{
             this.cx - this.rx, this.cz - this.rz, this.cx + this.rx, this.cz - this.rz, this.cx + this.rx, this.cz + this.rz, this.cx - this.rx, this.cz + this.rz
          };
-         case CIRCLE, ELLIPSE -> {
+         case CIRCLE -> {
             double[] out = new double[ROUND_POINTS * 2];
             for (int i = 0; i < ROUND_POINTS; i++) {
                double angle = -Math.PI / 2.0 + 2.0 * Math.PI * i / ROUND_POINTS;
@@ -388,13 +411,23 @@ public final class Area {
       };
    }
 
+   public AreaEdge edge() {
+      AreaEdge e = this.edge;
+      if (e == null) {
+         e = new AreaEdge(this);
+         this.edge = e;
+      }
+
+      return e;
+   }
+
    public double edgeDistance(double x, double z) {
       double[] p = this.nearestEdge(x, z);
       return Math.hypot(p[0] - x, p[1] - z);
    }
 
    public double[] nearestEdge(double x, double z) {
-      if (this.shape == Shape.CIRCLE) {
+      if (this.shape == Shape.CIRCLE && this.rx == this.rz) {
          double dx = x - this.cx;
          double dz = z - this.cz;
          double d = Math.hypot(dx, dz);
@@ -442,10 +475,10 @@ public final class Area {
 
    private double[] inward(double ex, double ez, double margin) {
       double dx = this.cx - ex;
-      double dz = this.cz - ez;
+      double dz = this.middleZ() - ez;
       double d = Math.hypot(dx, dz);
       if (d < 1.0E-9) {
-         return new double[]{this.cx, this.cz};
+         return new double[]{this.cx, this.middleZ()};
       }
 
       double ux = dx / d;
@@ -462,7 +495,7 @@ public final class Area {
    }
 
    public double[] wrap(double x, double z, double margin) {
-      if (this.shape == Shape.SQUARE || this.shape == Shape.RECTANGLE) {
+      if (this.shape == Shape.SQUARE) {
          double dx = x - this.cx;
          double dz = z - this.cz;
          double m = Math.min(margin, Math.min(this.rx, this.rz) * 0.5);
@@ -482,52 +515,75 @@ public final class Area {
       }
 
       double dx = x - this.cx;
-      double dz = z - this.cz;
+      double middle = this.middleZ();
+      double dz = z - middle;
       double d = Math.hypot(dx, dz);
       if (d < 1.0E-9) {
-         return new double[]{this.cx, this.cz};
+         return new double[]{this.cx, middle};
       }
 
       double ux = -dx / d;
       double uz = -dz / d;
       double lo = 0.0;
-      double hi = Math.max(this.rx, this.rz) * 1.01 + 1.0;
+      double hi = 2.0 * Math.max(this.rx, this.rz) + 1.0;
       for (int i = 0; i < 48; i++) {
          double m = (lo + hi) / 2.0;
-         if (this.contains(this.cx + ux * m, this.cz + uz * m)) {
+         if (this.contains(this.cx + ux * m, middle + uz * m)) {
             lo = m;
          } else {
             hi = m;
          }
       }
 
-      return this.inward(this.cx + ux * lo, this.cz + uz * lo, margin);
+      return this.inward(this.cx + ux * lo, middle + uz * lo, margin);
    }
 
    public String write() {
-      return this.shape.id() + " " + num(this.cx) + " " + num(this.cz) + " " + num(this.rx) + " " + num(this.rz);
+      if (this.shape.corners == null) {
+         String name = this.rx == this.rz ? this.shape.id() : this.shape == Shape.SQUARE ? "rectangle" : "ellipse";
+         return name + " " + num(this.cx) + " " + num(this.cz) + " " + num(this.rx) + " " + num(this.rz);
+      }
+
+      double r = this.rx / this.shape.halfWidth;
+      if (Math.abs(r * this.shape.halfLength - this.rz) <= REGULAR) {
+         String radius = num(neat(r));
+         return this.shape.id() + " " + num(this.cx) + " " + num(neat(this.middleZ())) + " " + radius + " " + radius;
+      }
+
+      return this.shape.id() + " " + BOX + " " + num(this.cx) + " " + num(this.cz) + " " + num(this.rx) + " " + num(this.rz);
    }
 
    public static Area read(String line) {
       String[] p = line == null ? new String[0] : line.strip().split("\\s+");
-      if (p.length < 4) {
+      boolean box = p.length > 1 && p[1].equals(BOX);
+      int at = box ? 2 : 1;
+      if (p.length < at + (box ? 4 : 3)) {
          return null;
       }
 
       Area.Shape shape = Shape.of(p[0]);
       try {
-         double cx = Double.parseDouble(p[1]);
-         double cz = Double.parseDouble(p[2]);
-         double rx = Double.parseDouble(p[3]);
-         double rz = p.length > 4 ? Double.parseDouble(p[4]) : rx;
+         double cx = Double.parseDouble(p[at]);
+         double cz = Double.parseDouble(p[at + 1]);
+         double rx = Double.parseDouble(p[at + 2]);
+         double rz = p.length > at + 3 ? Double.parseDouble(p[at + 3]) : rx;
          if (shape == null || !Double.isFinite(cx) || !Double.isFinite(cz) || Math.abs(cx) > MAX_RADIUS || Math.abs(cz) > MAX_RADIUS) {
             return null;
          }
 
-         return new Area(shape, cx, cz, rx, rz);
+         if (box || !shape.id().equalsIgnoreCase(p[0])) {
+            return new Area(shape, cx, cz, rx, rz);
+         }
+
+         double r = clampRadius(rx);
+         return new Area(shape, cx, cz - shape.middle * r * shape.halfLength, r * shape.halfWidth, r * shape.halfLength);
       } catch (NumberFormatException e) {
          return null;
       }
+   }
+
+   private static double neat(double v) {
+      return Math.rint(v * 1.0E6) / 1.0E6;
    }
 
    private static String num(double v) {

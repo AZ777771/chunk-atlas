@@ -2,6 +2,7 @@ package dev.chunkatlas.gui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 
+import dev.chunkatlas.UiThemes;
 import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Ids;
 import dev.chunkatlas.port.Loader;
@@ -37,6 +38,7 @@ public final class DevTour {
    private static Screen title;
    private static MapScreen map;
    private static SeedTour seedTour;
+   private static LiveMiniTour liveMini;
    private static boolean movedForMinimap;
    private static int hudShots;
    private static boolean seedCompared;
@@ -94,6 +96,10 @@ public final class DevTour {
          seedTour = new SeedTour(ASKED, DevTour::say);
       }
 
+      if (ASKED.containsKey("livemini")) {
+         liveMini = new LiveMiniTour(ASKED, UNDO, DevTour::say, name -> shot(Minecraft.getInstance(), name));
+      }
+
       say("asked for: " + ASKED.keySet());
       return true;
    }
@@ -103,7 +109,11 @@ public final class DevTour {
          mc.options.pauseOnLostFocus = false;
          mc.options.tutorialStep = net.minecraft.client.tutorial.TutorialSteps.NONE;
          try {
-            if (ASKED.containsKey("uisheets")) {
+            if (liveMini != null) {
+               if (liveMini.tick(mc)) {
+                  finish(mc);
+               }
+            } else if (ASKED.containsKey("uisheets")) {
                if (sheets == null) {
                   sheets = new UiSheets(mc, ASKED.get("uisheets").toString(), DevTour::say);
                }
@@ -137,8 +147,18 @@ public final class DevTour {
                waterTimes(mc);
             } else if (ASKED.containsKey("lighttour")) {
                lightTour(mc);
+            } else if (ASKED.containsKey("tracetour")) {
+               traceTour(mc);
             } else if (ASKED.containsKey("lighttimes")) {
                lightTimes(mc);
+            } else if (ASKED.containsKey("edgetour")) {
+               edgeTour(mc);
+            } else if (ASKED.containsKey("edgetimes")) {
+               edgeTimes(mc);
+            } else if (ASKED.containsKey("weathertour")) {
+               weatherTour(mc);
+            } else if (ASKED.containsKey("weathertimes")) {
+               weatherTimes(mc);
             } else if (ASKED.containsKey("lightexport")) {
                lightExport(mc);
             } else if (ASKED.containsKey("lightsettings")) {
@@ -223,6 +243,8 @@ public final class DevTour {
                profilesTour(mc);
             } else if (ASKED.containsKey("exporttour")) {
                exportTour(mc);
+            } else if (ASKED.containsKey("picturetour")) {
+               pictureTour(mc);
             } else if (ASKED.containsKey("settings2tour")) {
                settings2Tour(mc);
             } else if (ASKED.containsKey("settingstour")) {
@@ -245,6 +267,8 @@ public final class DevTour {
                mobTour(mc);
             } else if (ASKED.containsKey("radartour")) {
                radarTour(mc);
+            } else if (ASKED.containsKey("playerstour")) {
+               playersTour(mc);
             } else if (ASKED.containsKey("dimtptour")) {
                dimTeleportTour(mc);
             } else if (ASKED.containsKey("findselecttour")) {
@@ -275,6 +299,10 @@ public final class DevTour {
                tasksPanelTour(mc);
             } else if (ASKED.containsKey("taskoptionstour")) {
                taskOptionsTour(mc);
+            } else if (ASKED.containsKey("generatepaneltour") && !generateOver) {
+               generatePanelTour(mc);
+            } else if (ASKED.containsKey("walltour")) {
+               wallTour(mc);
             } else if (ASKED.containsKey("bordertour")) {
                borderTour(mc);
             } else if (ASKED.containsKey("livechunkstour")) {
@@ -317,6 +345,8 @@ public final class DevTour {
                looksTour(mc);
             } else if (ASKED.containsKey("mobfacestour")) {
                mobFacesTour(mc);
+            } else if (ASKED.containsKey("opentour")) {
+               openTour(mc);
             } else if (seedTour == null) {
                run(mc);
             } else if (seedTour.tick(mc)) {
@@ -1060,6 +1090,129 @@ public final class DevTour {
 
    private static SettingsScreen settings;
 
+   private static PictureScreen card;
+   private static final List<String> linkClicks = new ArrayList<>();
+   private static int pictureRound;
+
+   private static void pictureTour(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      Screen screen = Game.screen(mc);
+      switch (step) {
+         case 0 -> {
+            if (!Game.busy(mc) && screen instanceof TitleScreen && ++titleTicks >= 60) {
+               int area = dev.chunkatlas.Settings.pictureArea();
+               int scale = dev.chunkatlas.Settings.pictureScale();
+               UNDO.add(() -> {
+                  dev.chunkatlas.Settings.pictureArea(area);
+                  dev.chunkatlas.Settings.pictureScale(scale);
+                  MapScreen.tourLink = null;
+               });
+               dev.chunkatlas.Settings.pictureArea(1);
+               dev.chunkatlas.Settings.pictureScale(2);
+               MapScreen.tourLink = style -> linkClicks.add(dev.chunkatlas.port.Texts.openedFile(style));
+               Game.openWorld(mc, ASKED.get("ingame").toString(), () -> say("the world would not open"));
+               next(now);
+            }
+         }
+         case 1 -> {
+            if (mc.level != null && mc.player != null && Game.screen(mc) == null && since > 3000L) {
+               dev.chunkatlas.InGame.open(mc, null);
+               map = Game.screen(mc) instanceof MapScreen m ? m : null;
+               next(now);
+            } else if (since > 90000L) {
+               say("never got into the world");
+               finish(mc);
+            }
+         }
+         case 2 -> {
+            if (map != null && ready(since, 3000L, 60000L)) {
+               shot(mc, "map-2d");
+               next(now);
+            }
+         }
+         case 3 -> {
+            if (since > 1000L) {
+               map.tourOpenPicture();
+               next(now);
+            }
+         }
+         case 4 -> {
+            if (screen instanceof PictureScreen c && since > 1500L) {
+               card = c;
+               say("card starts as " + c.tourView());
+               if (pictureRound == 1) {
+                  c.tourPick(1);
+               }
+
+               next(now);
+            } else if (since > 20000L) {
+               say("the card never opened");
+               finish(mc);
+            }
+         }
+         case 5 -> {
+            if (since > 800L) {
+               shot(mc, pictureRound == 0 ? "card-2d" : "card-3d");
+               say("card: " + card.tourView() + ", size " + card.tourSize());
+               next(now);
+            }
+         }
+         case 6 -> {
+            if (since > 800L) {
+               card.tourGo();
+               next(now);
+            }
+         }
+         case 7 -> {
+            if (screen == map && since > 1000L && map.tourIdle() && map.tourBanner() != null && map.tourBanner().startsWith("Saved") || since > 120000L) {
+               say("banner: " + map.tourBanner());
+               next(now);
+            }
+         }
+         case 8 -> {
+            if (since > 600L) {
+               shot(mc, pictureRound == 0 ? "line-2d" : "line-3d");
+               linkClicks.clear();
+               say("click on the name: " + map.tourClickLink());
+               say("the game was asked to open: " + linkClicks);
+               pictureRound++;
+               next(now);
+            }
+         }
+         case 9 -> {
+            if (since > 800L) {
+               if (pictureRound == 1) {
+                  step = 3;
+                  at = now;
+               } else {
+                  dev.chunkatlas.Settings.mapLeans(true);
+                  next(now);
+               }
+            }
+         }
+         case 10 -> {
+            if (ready(since, 3000L, 60000L)) {
+               shot(mc, "map-3d");
+               next(now);
+            }
+         }
+         case 11 -> {
+            if (since > 800L) {
+               map.onClose();
+               next(now);
+            }
+         }
+         case 12 -> {
+            if (since > 1500L) {
+               shot(mc, "chat");
+               next(now);
+            }
+         }
+         default -> finish(mc);
+      }
+   }
+
    private static void exportTour(Minecraft mc) {
       long now = System.currentTimeMillis();
       long since = now - at;
@@ -1427,6 +1580,10 @@ public final class DevTour {
 
                airSpot = new int[]{x, z};
             });
+            if (ASKED.containsKey("aircommand")) {
+               frameCommand(mc, ASKED.get("aircommand").toString());
+            }
+
             next(now);
          }
          case 3 -> {
@@ -2357,6 +2514,7 @@ public final class DevTour {
             boolean clouds = dev.chunkatlas.Settings.clouds();
             UNDO.add(() -> {
                dev.chunkatlas.Settings.liveLight(live);
+               switches(true);
                dev.chunkatlas.Settings.clouds(clouds);
                dev.chunkatlas.Settings.reset("look.time");
                LiveLight.tourSecond = -1.0;
@@ -2528,6 +2686,10 @@ public final class DevTour {
       long now = System.currentTimeMillis();
       long since = now - at;
       List<String[]> looks = lightLooks();
+      if (step == 0 && ASKED.containsKey("weatheroff") && dev.chunkatlas.GameWeather.tourHour < 0.0) {
+         weatherUndo();
+      }
+
       if (!paintOpen(mc, now, since)) {
          return;
       }
@@ -2559,7 +2721,8 @@ public final class DevTour {
          String look = looks.size() == 1 ? "" : paintName(looks.get(paintAt / spots.length)) + "-";
          shot(mc, "live-" + look + spots[paintAt % spots.length].split(",")[0] + "-" + (moment < hours.length ? hours[moment] : hours[0] + "-later"));
          if (moment + 1 < one) {
-            liveHour(moment + 1 < hours.length ? hours[moment + 1] : hours[0], moment + 1 < hours.length || then != null ? 20.0 : 23.0);
+            liveHour(moment + 1 < hours.length ? hours[moment + 1] : hours[0], moment + 1 < hours.length || then != null ? 20.0
+               : 20.0 + (ASKED.containsKey("lightlater") ? Double.parseDouble(ASKED.get("lightlater").toString()) : 3.0));
             if (moment + 1 >= hours.length && then != null) {
                dev.chunkatlas.Settings.liveLight(Integer.parseInt(then));
             }
@@ -2569,6 +2732,274 @@ public final class DevTour {
             paintAt++;
             step = 2;
             at = now;
+         }
+      }
+   }
+
+   private static List<String> edges() {
+      return ASKED.containsKey("edgekinds") ? List.of(ASKED.get("edgekinds").toString().split(",")) : UiThemes.edges().stream().map(dev.chunkatlas.theme.ThemeFiles.Named::id).toList();
+   }
+
+   private static void edgeSet(String id) {
+      dev.chunkatlas.Settings.mapEdge(id.equals("look") ? "" : id);
+   }
+
+   private static void edgeUndo() {
+      if (ASKED.containsKey("edgecolour")) {
+         dev.chunkatlas.Settings.edgeColour(Integer.parseInt(ASKED.get("edgecolour").toString(), 16));
+      }
+
+      UNDO.add(() -> {
+         dev.chunkatlas.Settings.reset("map.edge", "map.edge_colour", "map.edge_in_edit");
+         MapEdge.tourTimes = 1;
+         MapEdge.tourRain = -1.0;
+      });
+   }
+
+   private static void edgeTour(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      if (step >= 900) {
+         edgeSettings(mc, now, since);
+         return;
+      }
+
+      List<String[]> looks = new ArrayList<>(lightLooks());
+      if (ASKED.containsKey("edgeviews")) {
+         looks.removeIf(l -> !ASKED.get("edgeviews").toString().contains(l[1]));
+      }
+
+      if (step == 0) {
+         edgeUndo();
+      }
+
+      if (!paintOpen(mc, now, since)) {
+         return;
+      }
+
+      String[] spots = ASKED.get("edgetour").toString().split(";");
+      List<String> edges = edges();
+      if (step == 2) {
+         if (paintAt >= looks.size() * spots.length) {
+            if (ASKED.containsKey("edgesettings")) {
+               settings = new SettingsScreen(map);
+               map.tourOver(settings);
+               settings.tourSearch("edge");
+               step = 900;
+               at = now;
+            } else {
+               finish(mc);
+            }
+
+            return;
+         }
+
+         waterGo(looks.get(paintAt / spots.length), spots[paintAt % spots.length]);
+         liveHour(ASKED.containsKey("lighthours") ? ASKED.get("lighthours").toString() : "12.5", 20.0);
+         MapEdge.tourRain = ASKED.containsKey("edgerain") ? Double.parseDouble(ASKED.get("edgerain").toString()) : -1.0;
+         if (ASKED.containsKey("edgeedit")) {
+            dev.chunkatlas.Settings.edgeInEdit(ASKED.get("edgeedit").toString().equals("same"));
+            map.tourEdit(true);
+         }
+
+         edgeSet(edges.get(0));
+         next(now);
+      } else if (step == 3 ? ready(since, 2500L, 120000L) : since > 500L && (map.tourEdge() || since > 10000L)) {
+         if (step == 3) {
+            next(now);
+            return;
+         }
+
+         int e = step - 4;
+         shot(mc, "edge-" + spots[paintAt % spots.length].split(",")[0] + "-" + paintName(looks.get(paintAt / spots.length)) + "-" + edges.get(e));
+         if (e + 1 < edges.size()) {
+            edgeSet(edges.get(e + 1));
+            next(now);
+         } else {
+            paintAt++;
+            step = 2;
+            at = now;
+         }
+      }
+   }
+
+   private static void edgeSettings(Minecraft mc, long now, long since) {
+      if (step == 900 && since > 1500L) {
+         shot(mc, "edge-settings");
+         settings.tourOpenChoice();
+         next(now);
+      } else if (step == 901 && since > 1000L) {
+         shot(mc, "edge-settings-list");
+         next(now);
+      } else if (step == 902 && since > 500L) {
+         finish(mc);
+      }
+   }
+
+   private static void edgeTimes(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      List<String[]> looks = new ArrayList<>(lightLooks());
+      looks.removeIf(l -> !l[1].equals("3"));
+      if (step == 0) {
+         edgeUndo();
+      }
+
+      if (!paintOpen(mc, now, since)) {
+         return;
+      }
+
+      unthrottle(mc);
+      String[] spots = ASKED.get("edgetimes").toString().split(";");
+      List<String> edges = edges();
+      int round = (step - 4) / 2;
+      if (step == 2) {
+         if (paintAt >= looks.size() * spots.length) {
+            finish(mc);
+            return;
+         }
+
+         waterGo(looks.get(paintAt / spots.length), spots[paintAt % spots.length]);
+         liveHour("12.5", 20.0);
+         edgeSet(edges.get(0));
+         next(now);
+      } else if (step == 3) {
+         if (ready(since, 2500L, 120000L)) {
+            next(now);
+         }
+      } else if ((step & 1) == 0) {
+         edgeSet(edges.get(round / 3));
+         MapEdge.tourTimes = new int[]{1, 30, 60}[round % 3];
+         if (since > 1500L && (map.tourEdge() || since > 10000L)) {
+            MapEdge.tourSpent = 0L;
+            framesStart();
+            next(now);
+         }
+      } else if (since > 3000L) {
+         double mean = 0.0;
+         for (int i = 0; i < frameCount; i++) {
+            mean += FRAMES[i] / frameCount;
+         }
+
+         String frames = framesStop();
+         say(String.format(java.util.Locale.ROOT, "edge: %s %s %s %dx: mean %.3f ms, %s, render thread %.4f ms a frame, %d regions", paintName(looks.get(paintAt / spots.length)),
+            spots[paintAt % spots.length].split(",")[0], edges.get(round / 3), MapEdge.tourTimes, mean, frames, MapEdge.tourSpent / 1.0E6 / Math.max(1, frameCount), map.tourTiles()[0]));
+         if (round + 1 == edges.size() * 3) {
+            MapEdge.tourTimes = 1;
+            paintAt++;
+            step = 2;
+            at = now;
+         } else {
+            next(now);
+         }
+      }
+   }
+
+   private static final String[] MOVES = {"rain", "thunder", "flashes", "fog", "lava", "particles", "fireflies"};
+
+   private static void weather(double hour, double rain, double thunder, long time) {
+      dev.chunkatlas.GameWeather.tour = new dev.chunkatlas.engine.Weather.Now(rain, thunder, time, rain);
+      dev.chunkatlas.GameWeather.tourHour = hour;
+   }
+
+   private static void weatherUndo() {
+      dev.chunkatlas.GameWeather.tourHour = 12.0;
+      UNDO.add(() -> {
+         dev.chunkatlas.GameWeather.tour = null;
+         dev.chunkatlas.GameWeather.tourHour = -1.0;
+         LiveLight.tourTimes = 1;
+         for (String m : MOVES) {
+            dev.chunkatlas.Settings.moves(m, true);
+         }
+      });
+      for (String m : MOVES) {
+         dev.chunkatlas.Settings.moves(m, !ASKED.containsKey("weatheroff"));
+      }
+   }
+
+   private static void weatherTour(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      List<String[]> looks = lightLooks();
+      if (step == 0 && dev.chunkatlas.GameWeather.tourHour < 0.0) {
+         weatherUndo();
+      }
+
+      if (!paintOpen(mc, now, since)) {
+         return;
+      }
+
+      String[] spots = ASKED.get("weathertour").toString().split(";");
+      if (step == 2) {
+         if (paintAt >= looks.size() * spots.length) {
+            finish(mc);
+            return;
+         }
+
+         String spot = spots[paintAt % spots.length];
+         String[] s = spot.split(",");
+         waterGo(looks.get(paintAt / spots.length), spot);
+         liveHour(s[4], Double.parseDouble(s[8]));
+         weather(Double.parseDouble(s[4]), Double.parseDouble(s[5]), Double.parseDouble(s[6]), Long.parseLong(s[7]));
+         next(now);
+      } else if (ready(since, 3000L, 120000L)) {
+         shot(mc, "weather-" + paintName(looks.get(paintAt / spots.length)) + "-" + spots[paintAt % spots.length].split(",")[0]);
+         paintAt++;
+         step = 2;
+         at = now;
+      }
+   }
+
+   private static void weatherTimes(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      List<String[]> looks = lightLooks();
+      if (step == 0 && dev.chunkatlas.GameWeather.tourHour < 0.0) {
+         weatherUndo();
+      }
+
+      if (!paintOpen(mc, now, since)) {
+         return;
+      }
+
+      unthrottle(mc);
+      String[] spots = ASKED.get("weathertimes").toString().split(";");
+      int round = (step - 3) / 2;
+      if (step == 2) {
+         if (paintAt >= looks.size() * spots.length) {
+            finish(mc);
+            return;
+         }
+
+         waterGo(looks.get(paintAt / spots.length), spots[paintAt % spots.length]);
+         liveHour("12.5", -1.0);
+         next(now);
+      } else if ((step & 1) == 1) {
+         int kind = round % 3;
+         weather(12.5, kind == 0 ? 0.0 : 1.0, kind == 2 ? 1.0 : 0.0, Long.parseLong(ASKED.get("weatherbolt").toString()));
+         LiveLight.tourTimes = new int[]{1, 30, 60}[round / 3 % 3];
+         if (ready(since, 2500L, 120000L)) {
+            LiveLight.tourSpent = 0L;
+            MapWeather.tourSpent = 0L;
+            framesStart();
+            next(now);
+         }
+      } else if (since > 4000L) {
+         double mean = 0.0;
+         for (int i = 0; i < frameCount; i++) {
+            mean += FRAMES[i] / frameCount;
+         }
+
+         int count = Math.max(1, frameCount);
+         String frames = framesStop();
+         say(String.format(java.util.Locale.ROOT, "weather: %s %s %s %dx: mean %.2f ms, %s, render thread %.4f ms a frame, %d regions", paintName(looks.get(paintAt / spots.length)),
+            spots[paintAt % spots.length].split(",")[0], new String[]{"fair", "rain", "lightning"}[round % 3], LiveLight.tourTimes, mean, frames, MapWeather.tourSpent / 1.0E6 / count, map.tourTiles()[0]));
+         if (round == 17) {
+            paintAt++;
+            step = 2;
+            at = now;
+         } else {
+            next(now);
          }
       }
    }
@@ -2626,6 +3057,131 @@ public final class DevTour {
       }
    }
 
+   private static boolean traced() {
+      return dev.chunkatlas.Settings.quality() == 0 || LightTrace.tourTries >= dev.chunkatlas.engine.LightTries.MOST;
+   }
+
+   private static void traceTour(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      if (!ASKED.containsKey("paintstyles")) {
+         ASKED.put("paintstyles", Path.of(ASKED.get("tracetour").toString().split(",")[0]));
+         int quality = dev.chunkatlas.Settings.quality();
+         UNDO.add(() -> dev.chunkatlas.Settings.quality(quality));
+      }
+
+      if (!paintOpen(mc, now, since)) {
+         return;
+      }
+
+      String[] all = ASKED.get("tracetour").toString().split(";");
+      double zoom = Double.parseDouble(ASKED.containsKey("tracezoom") ? ASKED.get("tracezoom").toString() : "2");
+      String[] spot = ASKED.get("paintat").toString().split(",");
+      int one = paintAt < all.length ? paintAt : 0;
+      String[] what = all[one].split(",");
+      if (step == 2) {
+         paintLook(what);
+         dev.chunkatlas.Settings.quality(Integer.parseInt(what[2]));
+         liveHour(what[3], 20.0);
+         map.tourZoomTo(what.length > 4 ? Double.parseDouble(what[4]) : zoom);
+         LightTrace.tourPixels = 0L;
+         next(now);
+      } else if (step == 3) {
+         if (ready(since, 1500L, 120000L) && (traced() || since > 100000L)) {
+            say("trace: " + all[one] + " done after " + since + " ms, " + LightTrace.tourPixels + " pixels tried, " + LightTrace.tourTries + " tries");
+            shot(mc, "trace-" + all[one].replace("my:", "my-").replace(',', '-'));
+            paintAt++;
+            if (paintAt < all.length) {
+               step = 2;
+               at = now;
+            } else {
+               next(now);
+            }
+         }
+      } else if (step == 4) {
+         if (since > 1000L) {
+            paintLook(what);
+            dev.chunkatlas.Settings.quality(Integer.parseInt(what[2]));
+            liveHour(what[3], 20.0);
+            Game.open(mc, title);
+            open(mc, "view");
+            next(now);
+         }
+      } else if (step == 5) {
+         map.centreOn(null, Double.parseDouble(spot[0]), Double.parseDouble(spot[1]), -1, -1);
+         map.tourZoomTo(zoom);
+         if (since > 500L) {
+            shot(mc, "trace-after-half-a-second");
+            say("trace: " + since + " ms after the map was opened, " + LightTrace.tourTries + " tries, " + map.tourState());
+            next(now);
+         }
+      } else if (step == 6) {
+         if (ready(since, 0L, 120000L)) {
+            say("trace: land all there after " + (since + 500L) + " ms, " + LightTrace.tourTries + " tries");
+            next(now);
+         }
+      } else if (step == 7) {
+         if (since > 500L) {
+            say("trace: half a second later " + LightTrace.tourTries + " tries");
+            shot(mc, "trace-half-a-second-after-the-land");
+            unthrottle(mc);
+            next(now);
+         }
+      } else {
+         int round = (step - 8) / 4;
+         int part = (step - 8) % 4;
+         if (step >= 32) {
+            LiveLight.tourTimes = 1;
+            finish(mc);
+         } else if (round >= 3) {
+            int more = step - 20;
+            if (more < 12 && (more & 1) == 0) {
+               dev.chunkatlas.Settings.quality(more / 4);
+               LiveLight.tourTimes = since > 200L && traced() ? 30 + (more >> 1 & 1) * 30 : 1;
+               if (LiveLight.tourTimes > 1 && since > 1500L) {
+                  framesStart();
+                  next(now);
+               }
+            } else if (more < 12 && since > 4000L) {
+               double mean = 0.0;
+               for (int i = 0; i < frameCount; i++) {
+                  mean += FRAMES[i] / frameCount;
+               }
+
+               say(String.format(java.util.Locale.ROOT, "trace: quality %d drawn %d times: mean %.2f ms, %s", more / 4, LiveLight.tourTimes, mean, framesStop()));
+               next(now);
+            }
+         } else if (part == 0) {
+            if (since < 100L) {
+               dev.chunkatlas.Settings.quality(0);
+               LiveLight.tourMoving = true;
+               map.tourZoomTo(1.0);
+            } else if (ready(since, 2500L, 120000L)) {
+               dev.chunkatlas.Settings.quality(round);
+               LightTrace.tourTries = 0;
+               LightTrace.tourPixels = 0L;
+               LightTrace.tourCard = 0L;
+               framesStart();
+               next(now);
+            }
+         } else if (part == 1 || part == 3) {
+            if (part == 1 ? since > 2000L && (traced() || since > 100000L) : since > 4000L) {
+               double mean = 0.0;
+               for (int i = 0; i < frameCount; i++) {
+                  mean += FRAMES[i] / frameCount;
+               }
+
+               say(String.format(java.util.Locale.ROOT, "trace: %s quality %d %s in %d ms: mean %.2f ms, %s, %d pixels tried, card %.0f ms where timed, %d tries, %d regions, %s", what[0], round,
+                  part == 1 ? "building" : "after", since, mean, framesStop(), LightTrace.tourPixels, LightTrace.tourCard / 1.0E6, LightTrace.tourTries, map.tourTiles()[0], map.tourHeld()));
+               next(now);
+            }
+         } else if (since > 1000L) {
+            framesStart();
+            next(now);
+         }
+      }
+   }
+
    private static void liveHour(String hour, double second) {
       dev.chunkatlas.Settings.liveTime((int)Math.round(Double.parseDouble(hour) * 10.0));
       LiveLight.tourSecond = second;
@@ -2652,7 +3208,7 @@ public final class DevTour {
          next(now);
       } else if (step == 3) {
          if (ready(since, 2500L, 120000L)) {
-            liveMuch(0);
+            timed(0);
             next(now);
          }
       } else if ((step & 1) == 0) {
@@ -2670,20 +3226,39 @@ public final class DevTour {
 
          String frames = framesStop();
          say(String.format(java.util.Locale.ROOT, "live: %s %s %s %dx: mean %.2f ms, %s, render thread %.4f ms a frame, sun worked out %d times, %d regions, %s", paintName(looks.get(paintAt / spots.length)), spots[paintAt % spots.length].split(",")[0],
-            new String[]{"bare", "off", "low", "high"}[LIVE_MUCH[round % 10]], LiveLight.tourTimes, mean, frames, LiveLight.tourSpent / 1.0E6 / Math.max(1, frameCount), LiveLight.tourSuns, map.tourTiles()[0], map.tourHeld()));
-         if (round == 19) {
-            liveMuch(0);
+            ASKED.containsKey("lightswitches") ? round % 2 == 0 ? "switches off" : "switches on" : new String[]{"bare", "off", "low", "high"}[LIVE_MUCH[round % 10]], LiveLight.tourTimes, mean, frames, LiveLight.tourSpent / 1.0E6 / Math.max(1, frameCount), LiveLight.tourSuns, map.tourTiles()[0], map.tourHeld()));
+         if (round == (ASKED.containsKey("lightswitches") ? 7 : 19)) {
+            timed(0);
+            LiveLight.tourTimes = 1;
             paintAt++;
             step = 2;
             at = now;
          } else {
-            liveMuch((round + 1) % 10);
+            timed((round + 1) % 10);
             next(now);
          }
       }
    }
 
    private static final int[] LIVE_MUCH = {0, 1, 2, 3, 1, 1, 2, 2, 3, 3};
+
+   private static void timed(int round) {
+      if (!ASKED.containsKey("lightswitches")) {
+         liveMuch(round);
+         return;
+      }
+
+      LiveLight.tourTimes = (round & 2) == 0 ? 30 : 60;
+      switches(round % 2 == 1);
+   }
+
+   private static void switches(boolean on) {
+      dev.chunkatlas.Settings.clouds(on);
+      dev.chunkatlas.Settings.cloudShadows(on);
+      dev.chunkatlas.Settings.waves(on);
+      dev.chunkatlas.Settings.shoreLines(on);
+      dev.chunkatlas.Settings.shimmer(on);
+   }
 
    private static void liveMuch(int round) {
       LiveLight.tourBare = round == 0;
@@ -4866,7 +5441,7 @@ public final class DevTour {
          }
          case 5 -> {
             if (since > 6000L) {
-               GenerateView view = map.tourGenerate();
+               GenerateView view = map.generateView();
                view.tourSelect(12, 12);
                dev.chunkatlas.engine.ChunkSelection sel = map.selectionIn(map.shownDimension());
                int[] mid = map.tourMiddleChunk();
@@ -4877,21 +5452,19 @@ public final class DevTour {
          case 6 -> {
             if (since > 1000L) {
                shot(mc, "generate-picked");
-               map.tourGenerate().open();
+               map.tasksPanel().open(true);
                next(now);
             }
          }
          case 7 -> {
-            if (Game.screen(mc) instanceof GenerateCard card && since > 1200L) {
-               shot(mc, "generate-card");
+            if (since > 1200L) {
+               shot(mc, "generate-panel");
                generateBox = map.selectionIn(map.shownDimension()).copy();
                generateStart = now;
-               card.tourGo(dev.chunkatlas.engine.ChunkGeneration.Speed.BALANCED);
+               dev.chunkatlas.Settings.generateSpeed(dev.chunkatlas.engine.ChunkGeneration.Speed.BALANCED.ordinal());
+               map.tasksPanel().tourGo();
                say("started at Balanced; game paused: " + mc.isPaused());
                next(now);
-            } else if (since > 10000L) {
-               say("no Generate card came up: " + (Game.screen(mc) == null ? "no screen" : Game.screen(mc).getClass().getSimpleName()));
-               finish(mc);
             }
          }
          case 8 -> {
@@ -4926,6 +5499,276 @@ public final class DevTour {
                say("region files: " + full[0] + " of " + full[1] + " picked chunks saved with status full");
                shot(mc, "generate-after");
                finish(mc);
+            }
+         }
+         default -> finish(mc);
+      }
+   }
+
+   private static dev.chunkatlas.engine.Area generateArea;
+   private static boolean generateOver;
+
+   private static void click(int[] p) {
+      MapScreen.tourDeaf = false;
+      map.onClick(p[0], p[1], com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, false);
+      map.onRelease(p[0], p[1], com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT);
+      MapScreen.tourDeaf = true;
+   }
+
+   private static void generatePanelTour(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      GeneratePanel panel = map == null ? null : map.tasksPanel();
+      switch (step) {
+         case 0 -> {
+            if (!Game.busy(mc) && Game.screen(mc) instanceof TitleScreen t && ++titleTicks >= 60) {
+               title = t;
+               dev.chunkatlas.Settings.generateBorder(false);
+               Game.openWorld(mc, ASKED.get("ingame").toString(), () -> say("the world would not open"));
+               next(now);
+            }
+         }
+         case 1 -> {
+            if (since % 5000L < 60L) {
+               frameCommand(mc, "save-all flush");
+            }
+
+            if (mc.level != null && mc.player != null && Game.screen(mc) == null && since > 20000L) {
+               frameCommand(mc, "gamemode creative @a");
+               InGame.open(mc, null);
+               map = Game.screen(mc) instanceof MapScreen m ? m : null;
+               next(now);
+            } else if (since > 120000L) {
+               say("never got into the world");
+               finish(mc);
+            }
+         }
+         case 2 -> {
+            if (map == null) {
+               finish(mc);
+            } else if (ready(since, 2000L, 30000L)) {
+               map.tourZoomTo(0.25);
+               next(now);
+            }
+         }
+         case 3 -> {
+            if (ready(since, 1500L, 20000L)) {
+               int[] b = map.tourButton("chunks");
+               click(new int[]{b[0] + b[2] / 2, b[1] + b[3] / 2});
+               next(now);
+            }
+         }
+         case 4 -> {
+            if (since > 800L) {
+               say("generatepanel: opens with " + panel.preview());
+               shot(mc, "empty-scale2");
+               mc.options.guiScale().set(4);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 5 -> {
+            if (since > 1200L) {
+               shot(mc, "empty-scale4");
+               mc.options.guiScale().set(2);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 6 -> {
+            if (since > 1200L) {
+               click(panel.tourAt("star"));
+               click(panel.tourAt("size"));
+               next(now);
+            }
+         }
+         case 7 -> {
+            if (since > 300L) {
+               MapScreen.tourDeaf = false;
+               "1000".chars().forEach(c -> map.onChar(c, 0));
+               MapScreen.tourDeaf = true;
+               click(panel.tourAt("border"));
+               next(now);
+            }
+         }
+         case 8 -> {
+            if (since > 800L) {
+               generateArea = panel.preview();
+               double[] b = generateArea.bounds();
+               say("generatepanel: typed " + generateArea + ", " + (b[2] - b[0]) + " x " + (b[3] - b[1]) + " blocks, " + generateArea.chunkCount() + " chunks");
+               shot(mc, "typed");
+               click(panel.tourAt("button"));
+               generateStart = now;
+               next(now);
+            }
+         }
+         case 9 -> {
+            if (since > 3000L) {
+               var set = dev.chunkatlas.TaskClient.border(Ids.of(mc.level.dimension()));
+               say("generatepanel: border " + (set == null ? "none" : set.area() + "") + "; game paused: " + mc.isPaused() + "; tasks:" + tasksLine());
+               shot(mc, "running-scale2");
+               mc.options.guiScale().set(4);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 10 -> {
+            if (since > 1200L) {
+               shot(mc, "running-scale4");
+               mc.options.guiScale().set(2);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 11 -> {
+            boolean over = dev.chunkatlas.TaskClient.tasks().stream().noneMatch(t -> t.state().active());
+            if (over || since > 600000L) {
+               say("generatepanel: task over: " + over + " after " + (now - generateStart) + " ms");
+               frameCommand(mc, "save-all flush");
+               next(now);
+            }
+         }
+         case 12 -> {
+            if (since > 6000L) {
+               int[] full = GenerateView.tourFull(map.tourRegionFolder(), generateArea.chunks());
+               say("generatepanel: " + full[0] + " of " + full[1] + " chunks of the star are in the region files with status full");
+               shot(mc, "done");
+               MapScreen.tourKeepRunning = true;
+               double[] b = generateArea.bounds();
+               frameCommand(mc, String.format(java.util.Locale.ROOT, "tp @p %.1f 120 %.1f", b[0] - 2000.0, b[3] + 2000.0));
+               next(now);
+            }
+         }
+         case 13 -> {
+            if (since > 3000L) {
+               say("generatepanel: sent outside the star, the player is at " + (int)mc.player.getX() + ", " + (int)mc.player.getY() + ", " + (int)mc.player.getZ()
+                  + ", alive: " + mc.player.isAlive() + ", inside it: "
+                  + generateArea.contains(mc.player.getX(), mc.player.getZ()));
+               click(panel.tourAt("more"));
+               next(now);
+            }
+         }
+         case 14 -> {
+            if (since > 1000L) {
+               shot(mc, "more-scale2");
+               mc.options.guiScale().set(4);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 15 -> {
+            if (since > 1200L) {
+               shot(mc, "more-scale4");
+               mc.options.guiScale().set(2);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 16 -> {
+            if (since > 1200L) {
+               click(panel.tourAt("more"));
+               double[] mid = map.tourScreen(generateArea.cx(), generateArea.cz());
+               map.tourDrag(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, false, mid[0], mid[1], mid[0] + 50.0, mid[1] - 30.0);
+               say("generatepanel: dragged 50, -30 pixels: " + panel.preview());
+               double[] b = panel.preview().bounds();
+               double[] corner = map.tourScreen(b[2], b[3]);
+               map.tourDrag(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, false, corner[0], corner[1], corner[0] - 60.0, corner[1] - 20.0);
+               say("generatepanel: its corner dragged -60, -20 pixels: " + panel.preview());
+               next(now);
+            }
+         }
+         case 17 -> {
+            if (since > 800L) {
+               shot(mc, "dragged");
+               double[] c = {generateArea.cx(), generateArea.cz()};
+               frameCommand(mc, "worldborder center " + c[0] + " " + c[1]);
+               frameCommand(mc, "worldborder set 300");
+               next(now);
+            }
+         }
+         case 18 -> {
+            if (since > 1500L) {
+               say("generatepanel: the game's border is " + (long)mc.level.getWorldBorder().getSize() + " wide");
+               panel.tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, (int)generateArea.cx(), (int)generateArea.cz(), 800);
+               panel.tourTick(false, true, false, false, false, false);
+               next(now);
+            }
+         }
+         case 19 -> {
+            if (since > 800L) {
+               shot(mc, "border-only");
+               click(panel.tourAt("button"));
+               next(now);
+            }
+         }
+         case 20 -> {
+            if (since > 2500L) {
+               var set = dev.chunkatlas.TaskClient.border(Ids.of(mc.level.dimension()));
+               say("generatepanel: after Set border the game's is " + (long)mc.level.getWorldBorder().getSize() + " wide, ours " + (set == null ? "none" : set.area() + ""));
+               panel.close();
+               map.tourEdit(true);
+               next(now);
+            }
+         }
+         case 21 -> {
+            if (since > 1500L) {
+               map.generateView().tourSelect(40, 24);
+               next(now);
+            }
+         }
+         case 22 -> {
+            if (since > 1500L) {
+               int[] b = map.tourButton("generate");
+               say("generatepanel: Generate in the bottom bar: " + (b != null));
+               panel.open(true);
+               next(now);
+            }
+         }
+         case 23 -> {
+            if (since > 1000L) {
+               shot(mc, "selection-scale2");
+               mc.options.guiScale().set(4);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 24 -> {
+            if (since > 1200L) {
+               shot(mc, "selection-scale4");
+               mc.options.guiScale().set(2);
+               Game.resizeGui(mc);
+               next(now);
+            }
+         }
+         case 25 -> {
+            if (since > 1000L) {
+               click(panel.tourAt("button"));
+               next(now);
+            }
+         }
+         case 26 -> {
+            boolean over = dev.chunkatlas.TaskClient.tasks().stream().noneMatch(t -> t.state().active());
+            if (since > 3000L && (over || since > 120000L)) {
+               say("generatepanel: the selection: " + dev.chunkatlas.Generating.progress());
+               shot(mc, "selection-done");
+               Game.open(mc, null);
+               frameCommand(mc, String.format(java.util.Locale.ROOT, "tp @p %.1f 110 %.1f -60 10", generateArea.cx() + 385.0, generateArea.cz()));
+               next(now);
+            }
+         }
+         case 27 -> {
+            frameHold(mc);
+            if (since > 8000L) {
+               shot(mc, "wall");
+               if (ASKED.containsKey("walltour")) {
+                  generateOver = true;
+                  dev.chunkatlas.TaskClient.border(Ids.of(mc.level.dimension()), null);
+                  frameCommand(mc, "spreadplayers " + generateArea.cx() + " " + generateArea.cz() + " 0 1 false @a");
+                  step = 1;
+                  at = now;
+               } else {
+                  finish(mc);
+               }
             }
          }
          default -> finish(mc);
@@ -4976,15 +5819,15 @@ public final class DevTour {
          }
          case 1 -> {
             if (ready(since, 1500L, 40000L)) {
-               map.tasksPanel().open(0);
+               map.tasksPanel().open(false);
                next(now);
             }
          }
          case 2 -> {
             if (since > 1000L) {
-               TasksPanel panel = map.tasksPanel();
-               panel.tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, 3000, 3000, 96, 0, 0);
-               panel.tourStart();
+               GeneratePanel panel = map.tasksPanel();
+               panel.tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, 3000, 3000, 192);
+               panel.tourGo();
                say("asked for a circle r 96 at 3000, 3000 from the world list");
                next(now);
             }
@@ -5027,15 +5870,15 @@ public final class DevTour {
          }
          case 7 -> {
             if (ready(since, 1500L, 40000L)) {
-               map.tasksPanel().open(0);
+               map.tasksPanel().open(false);
                next(now);
             }
          }
          case 8 -> {
             if (since > 1000L) {
-               TasksPanel panel = map.tasksPanel();
-               panel.tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, -3000, 3000, 96, 0, 0);
-               panel.tourStart();
+               GeneratePanel panel = map.tasksPanel();
+               panel.tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, -3000, 3000, 192);
+               panel.tourGo();
                say("asked for a second circle, to be left before the map opens");
                next(now);
             }
@@ -5088,9 +5931,11 @@ public final class DevTour {
          case 1 -> {
             if (ready(since, 1500L, 40000L)) {
                int[][] sizes = {{427, 240}, {640, 360}, {854, 480}};
-               TasksPanel panel = map.tasksPanel();
+               GeneratePanel panel = map.tasksPanel();
                for (int[] size : sizes) {
-                  say("taskspanel " + size[0] + "x" + size[1] + ": overflow " + panel.tourOverflow(size[0], size[1]));
+                  panel.tourTick(true, true, true, false, false, false);
+                  int[] fit = panel.tourFit(size[1]);
+                  say("taskspanel " + size[0] + "x" + size[1] + ": " + fit[0] + " of " + fit[1] + " high, " + fit[2] + " scrolled, overflow " + Math.max(0, fit[0] - fit[1]));
                }
 
                next(now);
@@ -5129,7 +5974,7 @@ public final class DevTour {
             if (map == null) {
                finish(mc);
             } else if (ready(since, 2000L, 30000L)) {
-               map.tasksPanel().tourOptions(true, true, true);
+               map.tasksPanel().tourTick(true, false, true, true, true, false);
                mc.options.guiScale().set(2);
                Game.resizeGui(mc);
                next(now);
@@ -5157,10 +6002,10 @@ public final class DevTour {
             if (since > 1500L) {
                int px = (int)Math.floor(mc.player.getX());
                int pz = (int)Math.floor(mc.player.getZ());
-               TasksPanel panel = map.tasksPanel();
-               panel.tourOptions(false, false, true);
-               panel.tourSet(dev.chunkatlas.engine.Area.Shape.SQUARE, px, pz, 64, 0, 0);
-               panel.tourStart();
+               GeneratePanel panel = map.tasksPanel();
+               panel.tourTick(true, false, false, false, true, false);
+               panel.tourSet(dev.chunkatlas.engine.Area.Shape.SQUARE, px, pz, 128);
+               panel.tourGo();
                taskOptionsDone = 0;
                taskOptionsTotal = 0;
                next(now);
@@ -5240,7 +6085,7 @@ public final class DevTour {
             if (map == null) {
                finish(mc);
             } else if (ready(since, 2000L, 30000L)) {
-               map.tasksPanel().open(0);
+               map.tasksPanel().open(false);
                dev.chunkatlas.TaskClient.atOnce(2);
                next(now);
             }
@@ -5249,11 +6094,11 @@ public final class DevTour {
             if (since > 1000L) {
                int px = (int)Math.floor(mc.player.getX());
                int pz = (int)Math.floor(mc.player.getZ());
-               TasksPanel panel = map.tasksPanel();
-               panel.tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, px, pz, 400, 0, 0);
-               panel.tourStart();
-               panel.tourSet(dev.chunkatlas.engine.Area.Shape.SQUARE, px + 700, pz, 200, 0, 0);
-               panel.tourStart();
+               GeneratePanel panel = map.tasksPanel();
+               panel.tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, px, pz, 800);
+               panel.tourGo();
+               panel.tourSet(dev.chunkatlas.engine.Area.Shape.SQUARE, px + 700, pz, 400);
+               panel.tourGo();
                say("asked for a circle r 400 and a square r 200 round " + px + ", " + pz + "; at once: " + dev.chunkatlas.TaskClient.atOnce());
                next(now);
             }
@@ -5287,7 +6132,7 @@ public final class DevTour {
             if (since > 2000L) {
                shot(mc, "tasks-map-close");
                dev.chunkatlas.TaskClient.pause(taskTourIds[0], true);
-               map.tasksPanel().open(0);
+               map.tasksPanel().open(false);
                next(now);
             }
          }
@@ -5340,7 +6185,7 @@ public final class DevTour {
                InGame.open(mc, null);
                map = Game.screen(mc) instanceof MapScreen m ? m : null;
                if (map != null) {
-                  map.tasksPanel().open(0);
+                  map.tasksPanel().open(false);
                }
 
                next(now);
@@ -5543,9 +6388,9 @@ public final class DevTour {
                finish(mc);
             } else if (ready(since, 2000L, 30000L)) {
                landX += (Integer)LAND_TASKS[landTask][2];
-               TasksPanel panel = map.tasksPanel();
-               panel.tourSet((dev.chunkatlas.engine.Area.Shape)LAND_TASKS[landTask][0], landX, landZ, (Integer)LAND_TASKS[landTask][1], 0, 0);
-               panel.tourStart();
+               GeneratePanel panel = map.tasksPanel();
+               panel.tourSet((dev.chunkatlas.engine.Area.Shape)LAND_TASKS[landTask][0], landX, landZ, 2 * (Integer)LAND_TASKS[landTask][1]);
+               panel.tourGo();
                panel.close();
                next(now);
             }
@@ -5687,7 +6532,9 @@ public final class DevTour {
                finish(mc);
             } else if (ready(since, 2000L, 30000L)) {
                tourSpot = new double[]{Math.floor(sp.getX()) + 0.5, Math.floor(sp.getZ()) + 0.5};
-               map.tasksPanel().tourBorder(dev.chunkatlas.engine.Area.Shape.CIRCLE, (int)Math.floor(tourSpot[0]), (int)Math.floor(tourSpot[1]), 48, false);
+               map.tasksPanel().tourTick(false, true, false, false, false, false);
+               map.tasksPanel().tourSet(dev.chunkatlas.engine.Area.Shape.CIRCLE, (int)Math.floor(tourSpot[0]), (int)Math.floor(tourSpot[1]), 96);
+               map.tasksPanel().tourGo();
                next(now);
             }
          }
@@ -5765,6 +6612,159 @@ public final class DevTour {
          }
          default -> finish(mc);
       }
+   }
+
+   private static final String[] WALLS = {
+      "square-game,64,-,0,22,3,0,-90,-5", "square-ours,0,SQUARE,32,22,3,0,-90,-5", "corner-game,64,-,0,18,3,18,-45,-5", "corner-ours,0,SQUARE,32,18,3,18,-45,-5",
+      "diamond-across,0,DIAMOND,46,14,3,14,-45,-5", "diamond-along,0,DIAMOND,46,21,3,21,45,-5", "diamond-outside,0,DIAMOND,46,40,12,40,135,15",
+      "circle,0,CIRCLE,40,30,3,0,-60,-5", "star-corner,0,STAR,60,0,3,-40,180,-5", "star-above,0,STAR,60,0,60,30,180,50", "both,100,DIAMOND,46,14,3,14,-45,-5"
+   };
+   private static int wallAt;
+   private static double wallY;
+
+   private static void wallTour(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      var server = mc.getSingleplayerServer();
+      String dim = mc.level == null ? null : Ids.of(mc.level.dimension());
+      dev.chunkatlas.minimap.Config cfg = dev.chunkatlas.minimap.Config.get();
+      switch (step) {
+         case 0 -> {
+            if (!Game.busy(mc) && Game.screen(mc) instanceof TitleScreen t && ++titleTicks >= 60) {
+               title = t;
+               Game.openWorld(mc, ASKED.get("ingame").toString(), () -> say("the world would not open"));
+               next(now);
+            }
+         }
+         case 1 -> {
+            if (mc.level != null && mc.player != null && Game.screen(mc) == null && since > 8000L) {
+               for (String c : new String[]{"gamemode creative @a", "gamerule doDaylightCycle false", "gamerule advance_time false", "time set 6000", "weather clear"}) {
+                  frameCommand(mc, c);
+               }
+
+               tourSpot = new double[]{2.0 * Math.floor(mc.player.getX() / 2.0), 2.0 * Math.floor(mc.player.getZ() / 2.0)};
+               wallY = mc.player.getY();
+               dev.chunkatlas.Settings.borderOpsCross(true);
+               Game.unthrottled(mc);
+               step = ASKED.containsKey("walltimes") ? 10 : 2;
+               at = now;
+            } else if (since > 120000L) {
+               say("never got into the world");
+               finish(mc);
+            }
+         }
+         case 2 -> {
+            if (wallAt == WALLS.length) {
+               step = 10;
+               at = now;
+            } else {
+               wallSet(mc, dim, WALLS[wallAt].split(","));
+               next(now);
+            }
+         }
+         case 3 -> {
+            frameHold(mc);
+            long moment = Game.millis() % 3000L;
+            if (since > 4000L && moment >= 1000L && moment < 1060L) {
+               shot(mc, "wall-" + WALLS[wallAt].split(",")[0]);
+               say("at " + moment + " ms of its 3000, " + mc.player.getX() + " " + mc.player.getY() + " " + mc.player.getZ());
+               wallAt++;
+               step = 2;
+               at = now;
+            }
+         }
+         case 10, 12, 14, 16 -> {
+            wallSet(mc, dim, (step % 4 == 2 ? "none,0,-,0,14,3,14,-45,-5" : "wall,0,DIAMOND,46,14,3,14,-45,-5").split(","));
+            next(now);
+         }
+         case 11, 13, 15, 17 -> {
+            frameHold(mc);
+            if (since > 5000L && since < 5200L) {
+               dev.chunkatlas.Perf.start();
+            } else if (since > 15000L) {
+               dev.chunkatlas.Perf.stop();
+               for (String line : dev.chunkatlas.Perf.report(step % 4 == 3 ? "no-border" : "wall")) {
+                  say(line);
+               }
+
+               if (step == 17 && ASKED.containsKey("walltimes")) {
+                  finish(mc);
+               } else {
+                  next(now);
+               }
+            }
+         }
+         case 18 -> {
+            cfg.enabled = true;
+            mapZooms = new double[]{0.5, 2.0};
+            wallAt = 0;
+            frameCommand(mc, "worldborder center " + tourSpot[0] + " " + tourSpot[1]);
+            frameCommand(mc, "worldborder set 160");
+            next(now);
+         }
+         case 19 -> {
+            boolean square = wallAt % 4 < 2;
+            dev.chunkatlas.TaskClient.border(dim, new dev.chunkatlas.engine.BorderBook.Border(
+               dev.chunkatlas.engine.Area.of(square ? dev.chunkatlas.engine.Area.Shape.SQUARE : dev.chunkatlas.engine.Area.Shape.DIAMOND, tourSpot[0], tourSpot[1], square ? 60 : 72), false));
+            cfg.zoom = wallAt % 2 == 0 ? 1 : 3;
+            frameCommand(mc, String.format(java.util.Locale.ROOT, "tp @p %.1f %.1f %.1f %d 20", tourSpot[0] + 40.0, wallY + 3.0, tourSpot[1] + 10.0, wallAt % 2 == 0 ? 180 : 150));
+            next(now);
+         }
+         case 20 -> {
+            frameHold(mc);
+            if (since > 4000L) {
+               shot(mc, "minimap-" + (wallAt % 4 < 2 ? "square-" : "diamond-") + (wallAt % 2 == 0 ? "1-2" : "2-1"));
+               MapScreen.tourKeepRunning = true;
+               InGame.open(mc, null);
+               map = Game.screen(mc) instanceof MapScreen m ? m : null;
+               next(now);
+            }
+         }
+         case 21 -> {
+            if (map == null) {
+               finish(mc);
+            } else if (since > 1000L) {
+               map.tourGoToPlayer();
+               map.tourZoomTo(mapZooms[wallAt % 2]);
+               next(now);
+            }
+         }
+         case 22 -> {
+            if (ready(since, 2500L, 30000L)) {
+               shot(mc, "map-" + (wallAt % 4 < 2 ? "square-" : "diamond-") + (wallAt % 2 == 0 ? "1-2" : "2-1"));
+               Game.open(mc, null);
+               map = null;
+               step = ++wallAt < 4 ? 19 : 23;
+               at = now;
+            }
+         }
+         case 23 -> {
+            settings = new SettingsScreen(null);
+            Game.open(mc, settings);
+            settings.tourSearch(Ui.t("chunkatlas.settings.group.borders"));
+            next(now);
+         }
+         case 24 -> {
+            if (since > 1500L) {
+               shot(mc, "settings");
+               frameCommand(mc, "worldborder set 59999968");
+               finish(mc);
+            }
+         }
+         default -> finish(mc);
+      }
+   }
+
+   private static double[] mapZooms;
+
+   private static void wallSet(Minecraft mc, String dim, String[] w) {
+      int games = Integer.parseInt(w[1]);
+      frameCommand(mc, "worldborder center " + tourSpot[0] + " " + tourSpot[1]);
+      frameCommand(mc, "worldborder set " + (games == 0 ? 59999968 : games));
+      dev.chunkatlas.TaskClient.border(dim, w[2].equals("-") ? null : new dev.chunkatlas.engine.BorderBook.Border(
+         dev.chunkatlas.engine.Area.of(dev.chunkatlas.engine.Area.Shape.valueOf(w[2]), tourSpot[0], tourSpot[1], Integer.parseInt(w[3])), false));
+      mc.getSingleplayerServer().execute(() -> frameCommand(mc, String.format(
+         java.util.Locale.ROOT, "tp @p %.1f %.1f %.1f %s %s", tourSpot[0] + Integer.parseInt(w[4]), wallY + Integer.parseInt(w[5]), tourSpot[1] + Integer.parseInt(w[6]), w[7], w[8])));
    }
 
    private static void liveChunksTour(Minecraft mc) {
@@ -6044,9 +7044,9 @@ public final class DevTour {
                dev.chunkatlas.Settings.tasksRejoin(0);
                map.seedCentre(holesX, holesZ);
                map.tourZoom(0.2);
-               TasksPanel panel = map.tasksPanel();
-               panel.tourSet(dev.chunkatlas.engine.Area.Shape.STAR, holesX, holesZ, 1200, 0, 0);
-               panel.tourStart();
+               GeneratePanel panel = map.tasksPanel();
+               panel.tourSet(dev.chunkatlas.engine.Area.Shape.STAR, holesX, holesZ, 2400);
+               panel.tourGo();
                panel.close();
                say("star r 1200 asked for round " + holesX + ", " + holesZ);
                next(now);
@@ -6107,9 +7107,9 @@ public final class DevTour {
    }
 
    private static void panelEvict(Minecraft mc) {
-      TasksPanel panel = map.tasksPanel();
-      panel.tourSet(dev.chunkatlas.engine.Area.Shape.STAR, holesX + 3000, holesZ, 2000, 0, 0);
-      panel.tourStart();
+      GeneratePanel panel = map.tasksPanel();
+      panel.tourSet(dev.chunkatlas.engine.Area.Shape.STAR, holesX + 3000, holesZ, 4000);
+      panel.tourGo();
       panel.close();
       map.seedCentre(mc.player.getX(), mc.player.getZ());
       map.tourZoom(1.0);
@@ -7537,7 +8537,9 @@ public final class DevTour {
                seedWasCave = c.cave;
                seedWasDistance = mc.options.renderDistance().get();
                mc.options.renderDistance().set(6);
-               java.nio.file.Path regions = mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("region");
+               java.nio.file.Path root = mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+               java.nio.file.Path newer = root.resolve("dimensions/minecraft/overworld/region");
+               java.nio.file.Path regions = Files.isDirectory(newer) ? newer : root.resolve("region");
                int rz = mc.player.getBlockZ() >> 9;
                int east = Integer.MIN_VALUE;
                try (java.util.stream.Stream<Path> files = Files.list(regions)) {
@@ -7992,6 +8994,138 @@ public final class DevTour {
    private static java.util.List<dev.chunkatlas.engine.RadarRules.Group> radarWas;
    private static int radarZoom;
    private static int radarScale;
+
+   private static int playersView;
+   private static java.util.List<dev.chunkatlas.engine.RadarRules.Group> playersWas;
+   private static dev.chunkatlas.minimap.Config.Shape playersShape;
+   private static int playersZoom;
+
+   private static void fakePlayer(Minecraft mc, int i, String name, double x, double y, double z, boolean npc) {
+      long high = 0x1234_0000_0000_0000L + ((long)i << 32);
+      java.util.UUID id = new java.util.UUID((high & ~0xF000L) | (npc ? 0x2000L : 0x4000L), 0x8000_0000_0000_0000L + i);
+      net.minecraft.client.player.RemotePlayer p = new net.minecraft.client.player.RemotePlayer(mc.level, new com.mojang.authlib.GameProfile(id, name));
+      p.setPos(x, y, z);
+      p.setOldPosAndRot();
+      try {
+         for (java.lang.reflect.Method m : net.minecraft.client.multiplayer.ClientLevel.class.getMethods()) {
+            Class<?>[] t = m.getParameterTypes();
+            if (m.getName().equals("addEntity") && t.length == 1 && t[0].isAssignableFrom(p.getClass())) {
+               m.invoke(mc.level, p);
+               return;
+            }
+
+            if (m.getName().equals("addPlayer") && t.length == 2 && t[0] == int.class) {
+               m.invoke(mc.level, -1000 - i, p);
+               return;
+            }
+         }
+
+         for (java.lang.reflect.Method m : net.minecraft.client.multiplayer.ClientLevel.class.getMethods()) {
+            Class<?>[] t = m.getParameterTypes();
+            if (m.getName().equals("addEntity") && t.length == 2 && t[0] == int.class) {
+               m.invoke(mc.level, -1000 - i, p);
+               return;
+            }
+         }
+      } catch (ReflectiveOperationException e) {
+         say("could not add a player: " + e);
+      }
+   }
+
+   private static void playersTour(Minecraft mc) {
+      long now = System.currentTimeMillis();
+      long since = now - at;
+      dev.chunkatlas.minimap.Config cfg = dev.chunkatlas.minimap.Config.get();
+      switch (step) {
+         case 0 -> {
+            if (!Game.busy(mc) && Game.screen(mc) instanceof TitleScreen t && ++titleTicks >= 60) {
+               title = t;
+               if (ASKED.containsKey("join")) {
+                  Game.connect(mc, t, "Chunk Atlas test", "localhost:25599");
+               } else {
+                  Game.openWorld(mc, ASKED.get("ingame").toString(), () -> say("the world would not open"));
+               }
+
+               next(now);
+            }
+         }
+         case 1 -> {
+            if (mc.level != null && mc.player != null && Game.screen(mc) == null && since > (ASKED.containsKey("join") ? 25000L : 6000L)) {
+               String[] words = {"Alder", "Birch", "Cedar", "Dune", "Ember", "Fjord", "Gale", "Heath", "Iris", "Juniper", "Kelp", "Lark", "Moss", "Nettle", "Oak",
+                  "Pebble", "Quill", "Reed", "Sage", "Thistle", "Umber", "Vale", "Willow", "Yarrow", "Zinnia", "Basalt", "Coral", "Drift", "Flint", "Glen"};
+               for (int i = 0; i < (ASKED.containsKey("join") ? 0 : 30); i++) {
+                  double a = Math.PI * 2.0 * i / 30.0 * 3.0;
+                  double r = 4.0 + 16.0 * (i % 10) / 9.0;
+                  double x = mc.player.getX() + Math.cos(a) * r + (i % 5 == 4 ? 1.0 : 0.0);
+                  double z = mc.player.getZ() + Math.sin(a) * r;
+                  fakePlayer(mc, i, words[i] + (i % 7 == 0 ? "_Long_Name_" + i : ""), x, mc.player.getY(), z, i % 4 == 3);
+               }
+
+               playersWas = cfg.radarGroups;
+               playersShape = cfg.shape;
+               playersZoom = cfg.zoom;
+               UNDO.add(() -> {
+                  cfg.radarGroups = playersWas;
+                  cfg.shape = playersShape;
+                  cfg.zoom = playersZoom;
+               });
+               cfg.enabled = true;
+               cfg.radar = true;
+               cfg.zoom = 5;
+               playersView = 0;
+               next(now);
+            } else if (since > 90000L) {
+               say("never got into the world");
+               finish(mc);
+            }
+         }
+         case 2 -> {
+            if (since > 3500L) {
+               say("players: " + dev.chunkatlas.minimap.Minimap.HUD.radarCounts() + ", level holds " + mc.level.players().size());
+               next(now);
+            }
+         }
+         case 3 -> {
+            if (since > 2000L && Game.screen(mc) == null) {
+               boolean names = playersView % 2 == 0;
+               boolean round = playersView >= 2;
+               cfg.shape = round ? dev.chunkatlas.minimap.Config.Shape.CIRCLE : dev.chunkatlas.minimap.Config.Shape.SQUARE;
+               cfg.radarGroups = dev.chunkatlas.engine.RadarRules.withNames(dev.chunkatlas.engine.RadarRules.defaults(), names);
+               if (since > 3000L) {
+                  shot(mc, "players-minimap-" + (round ? "round" : "square") + (names ? "-names" : "-heads"));
+                  playersView++;
+                  if (playersView == 4) {
+                     cfg.shape = playersShape;
+                     dev.chunkatlas.InGame.open(mc, null);
+                     map = Game.screen(mc) instanceof MapScreen m ? m : null;
+                     say("map open: " + (map != null));
+                     playersView = 0;
+                     step = 4;
+                  }
+
+                  at = now;
+               }
+            }
+         }
+         case 4 -> {
+            if (map == null) {
+               finish(mc);
+            } else if (since > 3500L) {
+               boolean names = playersView == 0;
+               cfg.radarGroups = dev.chunkatlas.engine.RadarRules.withNames(dev.chunkatlas.engine.RadarRules.defaults(), names);
+               if (since > 5000L || playersView > 0 && since > 1500L) {
+                  shot(mc, "players-map-" + (names ? "names" : "heads"));
+                  playersView++;
+                  at = now;
+                  if (playersView == 2) {
+                     finish(mc);
+                  }
+               }
+            }
+         }
+         default -> finish(mc);
+      }
+   }
 
    private static void radarTour(Minecraft mc) {
       long now = System.currentTimeMillis();
@@ -10374,6 +11508,23 @@ public final class DevTour {
       }
    }
 
+   static void open(Minecraft mc) {
+      press(mc, "key.chunkatlas.open");
+   }
+
+   static void countFrames() {
+      framesStart();
+   }
+
+   static String countedFrames() {
+      double mean = 0.0;
+      for (int i = 0; i < frameCount; i++) {
+         mean += FRAMES[i] / frameCount;
+      }
+
+      return String.format(java.util.Locale.ROOT, "mean %.3f ms, %s", mean, framesStop());
+   }
+
    private static void framesStart() {
       frameCount = 0;
       frameLast = 0L;
@@ -11056,6 +12207,20 @@ public final class DevTour {
          Game.open(mc, mobFaces);
       } else if (now - at > 120000L) {
          say("mobfaces: no world");
+         finish(mc);
+      }
+   }
+
+   private static OpenTour openTour;
+
+   private static void openTour(Minecraft mc) {
+      if (openTour == null) {
+         dev.chunkatlas.theme.Choice was = dev.chunkatlas.UiThemes.choice();
+         UNDO.add(() -> dev.chunkatlas.UiThemes.choose(was));
+         openTour = new OpenTour(mc, ASKED, DevTour::say, name -> shot(mc, name));
+      }
+
+      if (openTour.tick()) {
          finish(mc);
       }
    }

@@ -36,5 +36,8 @@
   "glow": 1.5,
   "shade-colour": "#4A5C98",
   "motion-water": 1,
-  "motion-water-speed": 1
+  "motion-water-speed": 1,
+  "live-waves": 0.38,
+  "shore-lines": 0.8,
+  "live-shimmer": 1
 }

@@ -48,7 +48,7 @@ final class SpawnLayer {
          .withTip(Ui.t(why == null ? "chunkatlas.map.layers.spawnable.tip" : why));
    }
 
-   private boolean on() {
+   boolean on() {
       return Settings.spawnable() && this.unavailable() == null && Ids.of(this.mc.level.dimension()).equals(this.map.seedDimension());
    }
 

@@ -788,7 +788,7 @@ class PicturesKeptTest {
    }
 
    private static LookColours air(int fog) {
-      return new LookColours(new LookColours.Dimension(fog, 0xD05020, 0x10E010, LookColours.NONE, LookColours.NONE, 0.0, true, false, -64, 63), Map.of());
+      return new LookColours(new LookColours.Dimension(fog, 0xD05020, 0x10E010, LookColours.NONE, LookColours.NONE, 0.0, true, false, -64, 63, CloudSky.HEIGHT), Map.of());
    }
 
    @Test

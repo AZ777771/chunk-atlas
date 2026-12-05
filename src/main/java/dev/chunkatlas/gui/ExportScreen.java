@@ -38,6 +38,7 @@ final class ExportScreen extends AtlasScreen {
    private final List<Ui.Hit> hits = new ArrayList<>();
    private EditBox name;
    private boolean newWorld;
+   private String noWorld;
    private volatile long bytes = -1L;
 
    ExportScreen(Screen parent, int chunks, String startName, Done done) {
@@ -57,6 +58,11 @@ final class ExportScreen extends AtlasScreen {
       this.startName = startName;
       this.done = done;
       this.measure();
+   }
+
+   ExportScreen noWorld(String why) {
+      this.noWorld = why;
+      return this;
    }
 
    private void measure() {
@@ -230,7 +236,8 @@ final class ExportScreen extends AtlasScreen {
       g.text(this.font, Ui.t("chunkatlas.export.save_as"), tx, y, Glass.NOTE);
       y += 10;
       String[] labels = {Ui.t("chunkatlas.export.to.clip"), Ui.t("chunkatlas.export.to.world")};
-      Glass.segments(g, this.font, this.hits, tx, y, labels, this.newWorld ? 1 : 0, new boolean[]{true, true}, i -> this.newWorld = i == 1, mouseX, mouseY, false);
+      boolean[] can = {true, this.noWorld == null};
+      int over = Glass.segments(g, this.font, this.hits, tx, y, labels, this.newWorld ? 1 : 0, can, i -> this.newWorld = i == 1, mouseX, mouseY, false);
       y += Glass.segmentsHeight() + 6;
       for (FormattedCharSequence line : this.note()) {
          g.text(this.font, line, tx, y, Ui.GREY);
@@ -249,6 +256,10 @@ final class ExportScreen extends AtlasScreen {
       int nw = Math.max(80, this.font.width(no) + 24);
       Glass.button(g, this.font, this.hits, right - yw, by, yw, Glass.BUTTON_H, yes, ButtonKind.MAIN, mouseX, mouseY, this.canGo() ? this::go : null);
       Glass.button(g, this.font, this.hits, right - yw - 8 - nw, by, nw, Glass.BUTTON_H, no, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
+      if (over == 1 && this.noWorld != null) {
+         g.tooltip(this.font, Glass.tip(this.noWorld, null), mouseX, mouseY);
+      }
+
       super.draw(g, mouseX, mouseY, partial);
    }
 }

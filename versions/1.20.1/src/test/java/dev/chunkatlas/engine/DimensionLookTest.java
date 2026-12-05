@@ -78,4 +78,11 @@ class DimensionLookTest {
       assertEquals(0x1D2026, game("minecraft:the_end").fog(-1));
       assertEquals(LookColours.NONE, game("minecraft:the_end").glow);
    }
+
+   @Test
+   void cloudsAreWhereTheDimensionHasThem() {
+      assertEquals(192.0, game("minecraft:overworld").clouds, 0.5);
+      assertTrue(Double.isNaN(game("minecraft:the_nether").clouds));
+      assertTrue(Double.isNaN(game("minecraft:the_end").clouds));
+   }
 }

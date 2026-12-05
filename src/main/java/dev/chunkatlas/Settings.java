@@ -7,7 +7,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
 
@@ -254,6 +253,37 @@ public final class Settings {
       putNumber("map.unexplored", mode);
    }
 
+   public static String mapEdge() {
+      reading("map.edge");
+      return load().getProperty("map.edge", "").strip();
+   }
+
+   public static void mapEdge(String id) {
+      if (id.isEmpty()) {
+         load().remove("map.edge");
+      } else {
+         load().setProperty("map.edge", id);
+      }
+
+      save();
+   }
+
+   public static int edgeColour() {
+      return Math.max(-1, Math.min(0xFFFFFF, number("map.edge_colour", -1)));
+   }
+
+   public static void edgeColour(int rgb) {
+      putNumber("map.edge_colour", rgb);
+   }
+
+   public static boolean edgeInEdit() {
+      return flag("map.edge_in_edit", false);
+   }
+
+   public static void edgeInEdit(boolean on) {
+      putFlag("map.edge_in_edit", on);
+   }
+
    public static final int[] EXPLORE_RANGES = {0, 4, 8, 12, 16};
 
    public static int exploreRange() {
@@ -289,7 +319,7 @@ public final class Settings {
 
    public static String mapStyle() {
       reading("look.style");
-      return load().getProperty("look.style", "classic").strip();
+      return load().getProperty("look.style", dev.chunkatlas.engine.Style.OFFERED.get(0)).strip();
    }
 
    public static void mapStyle(String id) {
@@ -298,7 +328,7 @@ public final class Settings {
    }
 
    public static boolean mapLeans() {
-      return flag("look.leans", false);
+      return flag("look.leans", true);
    }
 
    public static void mapLeans(boolean on) {
@@ -321,6 +351,14 @@ public final class Settings {
       putNumber("look.live", much);
    }
 
+   public static int quality() {
+      return Math.max(0, Math.min(2, number("look.quality", 1)));
+   }
+
+   public static void quality(int much) {
+      putNumber("look.quality", much);
+   }
+
    public static final int OWN_TIME = 9999;
 
    public static int liveTime() {
@@ -332,23 +370,107 @@ public final class Settings {
    }
 
    public static boolean clouds() {
-      return flag("look.clouds", true);
+      return flag("look.clouds", false);
    }
 
    public static void clouds(boolean on) {
       putFlag("look.clouds", on);
    }
 
-   public static synchronized Map<String, String> styleChanges(String id) {
-      String prefix = "style." + id + ".";
-      Map<String, String> out = new LinkedHashMap<>();
+   public static boolean cloudShadows() {
+      return flag("look.cloud_shadows", false);
+   }
+
+   public static void cloudShadows(boolean on) {
+      putFlag("look.cloud_shadows", on);
+   }
+
+   public static boolean waves() {
+      return flag("look.waves", true);
+   }
+
+   public static void waves(boolean on) {
+      putFlag("look.waves", on);
+   }
+
+   public static boolean shoreLines() {
+      return flag("look.shore_lines", true);
+   }
+
+   public static void shoreLines(boolean on) {
+      putFlag("look.shore_lines", on);
+   }
+
+   public static boolean shimmer() {
+      return flag("look.shimmer", true);
+   }
+
+   public static void shimmer(boolean on) {
+      putFlag("look.shimmer", on);
+   }
+
+   public static boolean rain() {
+      return flag("look.moves.rain", true);
+   }
+
+   public static boolean thunder() {
+      return flag("look.moves.thunder", true);
+   }
+
+   public static boolean flashes() {
+      return flag("look.moves.flashes", true);
+   }
+
+   public static boolean fog() {
+      return flag("look.moves.fog", true);
+   }
+
+   public static boolean lava() {
+      return flag("look.moves.lava", true);
+   }
+
+   public static boolean particles() {
+      return flag("look.moves.particles", true);
+   }
+
+   public static boolean fireflies() {
+      return flag("look.moves.fireflies", true);
+   }
+
+   public static boolean moves(String what) {
+      String key = "look.moves." + what;
+      return flag(key, true);
+   }
+
+   public static void moves(String what, boolean on) {
+      String key = "look.moves." + what;
+      putFlag(key, on);
+   }
+
+   static synchronized Map<String, Map<String, String>> oldStyleChanges() {
+      Map<String, Map<String, String>> out = new java.util.TreeMap<>();
       for (String key : load().stringPropertyNames()) {
-         if (key.startsWith(prefix)) {
-            out.put(key.substring(prefix.length()), load().getProperty(key).strip());
+         int dot = key.lastIndexOf('.');
+         if (key.startsWith(OLD_STYLE) && dot >= OLD_STYLE.length()) {
+            out.computeIfAbsent(key.substring(OLD_STYLE.length(), dot), k -> new java.util.TreeMap<>()).put(key.substring(dot + 1), load().getProperty(key).strip());
          }
       }
 
       return out;
+   }
+
+   static synchronized void forgetStyleChanges(String id, java.util.Set<String> names) {
+      reset(names.stream().map(n -> OLD_STYLE + id + "." + n).toArray(String[]::new));
+   }
+
+   private static final String OLD_STYLE = "style.";
+
+   public static boolean lookGroup(String group, boolean otherwise) {
+      return Boolean.parseBoolean(load().getProperty("look.group." + group, Boolean.toString(otherwise)));
+   }
+
+   public static void openLookGroup(String group, boolean open) {
+      putFlag("look.group." + group, open);
    }
 
    public static boolean clearWater() {
@@ -392,12 +514,12 @@ public final class Settings {
       putFlag("generate.finish", on);
    }
 
-   public static boolean generatePause() {
-      return flag("generate.pause", false);
+   public static boolean generateBorder() {
+      return flag("generate.border", false);
    }
 
-   public static void generatePause(boolean on) {
-      putFlag("generate.pause", on);
+   public static void generateBorder(boolean on) {
+      putFlag("generate.border", on);
    }
 
    public static int tasksRejoin() {
@@ -464,22 +586,6 @@ public final class Settings {
       putFlag("border.ops_cross", on);
    }
 
-   public static int borderMessageIn() {
-      return Math.max(0, Math.min(1, number("border.message_in", 0)));
-   }
-
-   public static void borderMessageIn(int n) {
-      putNumber("border.message_in", n);
-   }
-
-   public static int borderEdgeRange() {
-      return Math.max(0, Math.min(2, number("border.edge_range", 1)));
-   }
-
-   public static void borderEdgeRange(int n) {
-      putNumber("border.edge_range", n);
-   }
-
    public static boolean borderMobsOutside() {
       return flag("border.mobs_outside", true);
    }
@@ -494,46 +600,6 @@ public final class Settings {
 
    public static void borderInWorld(boolean on) {
       putFlag("border.in_world", on);
-   }
-
-   public static boolean borderParticles() {
-      return flag("border.particles", false);
-   }
-
-   public static void borderParticles(boolean on) {
-      putFlag("border.particles", on);
-   }
-
-   public static String borderMessage() {
-      reading("border.message");
-      String m = load().getProperty("border.message");
-      return m == null || m.isBlank() ? null : m;
-   }
-
-   public static void borderMessage(String text) {
-      if (text == null || text.isBlank()) {
-         load().remove("border.message");
-      } else {
-         load().setProperty("border.message", text.strip());
-      }
-
-      save();
-   }
-
-   public static int borderSound() {
-      return Math.max(0, number("border.sound", 1));
-   }
-
-   public static void borderSound(int n) {
-      putNumber("border.sound", n);
-   }
-
-   public static int borderEffect() {
-      return Math.max(0, number("border.effect", 1));
-   }
-
-   public static void borderEffect(int n) {
-      putNumber("border.effect", n);
    }
 
    public static int shading() {
@@ -751,11 +817,7 @@ public final class Settings {
          if (known.containsKey(e.getKey())) {
             String key = e.getKey().substring(2);
             before.put(key, load().getProperty(key));
-            if (e.getValue().isBlank() && key.equals("border.message")) {
-               load().remove(key);
-            } else {
-               load().setProperty(key, e.getValue());
-            }
+            load().setProperty(key, e.getValue());
          }
       }
 
@@ -847,6 +909,8 @@ public final class Settings {
       save();
    }
 
+   private static final String SINCE = "look.since";
+
    private static synchronized Properties load() {
       if (values == null) {
          values = new Properties();
@@ -863,6 +927,10 @@ public final class Settings {
             }
 
             dev.chunkatlas.engine.Profiles.looks(saved, "");
+            if (!saved.containsKey(SINCE)) {
+               saved.putIfAbsent("look.style", "classic");
+            }
+
             values.keySet().retainAll(saved.keySet());
             values.putAll(saved);
          }
@@ -904,6 +972,7 @@ public final class Settings {
       }
 
       changes++;
+      values.setProperty(SINCE, "2");
       Path file = file();
       try {
          Files.createDirectories(file.getParent());

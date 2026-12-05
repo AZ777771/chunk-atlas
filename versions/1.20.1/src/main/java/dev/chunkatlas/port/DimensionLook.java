@@ -27,11 +27,25 @@ public final class DimensionLook {
       boolean thick = !type.hasSkyLight() && DimensionSpecialEffects.forType(type).isFoggyAt(0, 0);
       int fog = ownSkybox(type) ? fog(type, USUAL_FOG) : LookColours.NONE;
       return new LookColours.Dimension(fog, LookColours.NONE, LookColours.NONE, LookColours.NONE, LookColours.NONE, thick ? THICK_FOG : 0.0,
-         type.hasSkyLight(), ownSkybox(type), type.minY(), sea);
+         type.hasSkyLight(), ownSkybox(type), type.minY(), sea, DimensionSpecialEffects.forType(type).getCloudHeight());
    }
 
    public static LookColours.Biome biome(DimensionType type, Biome biome) {
       return new LookColours.Biome(fog(type, biome.getFogColor()), biome.getSkyColor() & 0xFFFFFF, biome.getWaterFogColor() & 0xFFFFFF);
+   }
+
+   public static int snowSea(int sea) {
+      return 63;
+   }
+
+   public static boolean cold(Biome biome, net.minecraft.core.BlockPos pos) {
+      return biome.coldEnoughToSnow(pos);
+   }
+
+   public static Object[] floating(Biome biome) {
+      return biome.getAmbientParticle().map(p -> new Object[]{
+         net.minecraft.core.registries.BuiltInRegistries.PARTICLE_TYPE.getKey(p.getOptions().getType()).toString(), (double)p.probability
+      }).orElse(null);
    }
 
    private static int fog(DimensionType type, int c) {

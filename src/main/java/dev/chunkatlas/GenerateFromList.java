@@ -1,6 +1,8 @@
 package dev.chunkatlas;
 
 import dev.chunkatlas.engine.Area;
+import dev.chunkatlas.engine.BorderBook;
+import dev.chunkatlas.engine.Borders;
 import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.ChunkTasks;
 import dev.chunkatlas.engine.TaskBook;
@@ -19,7 +21,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
 
 public final class GenerateFromList {
-   private record Request(String dimension, Area area, ChunkTasks.WorldBorderUse border, double borderSize, ChunkSelection picked, int speed, boolean finish, boolean load) {
+   private record Request(String dimension, Area area, BorderBook.Border border, ChunkSelection picked, int speed, boolean finish, boolean load) {
    }
 
    private static final int GIVE_UP_TICKS = 100;
@@ -48,17 +50,17 @@ public final class GenerateFromList {
       return folder != null;
    }
 
-   public static void task(Path world, List<String> dimensions, Area area, ChunkTasks.WorldBorderUse border, double borderSize, boolean load) {
+   public static void area(Path world, List<String> dimensions, Area area, BorderBook.Border border, boolean land, boolean load) {
       List<Request> requests = new ArrayList<>();
       for (String dimension : dimensions) {
-         requests.add(new Request(dimension, area, border, borderSize, null, Settings.generateSpeed(), Settings.generateFinish(), load));
+         requests.add(new Request(dimension, land ? area : null, border, null, Settings.generateSpeed(), Settings.generateFinish(), load));
       }
 
       begin(world, requests);
    }
 
    public static void picked(Path world, String dimension, ChunkSelection chunks, int speed, boolean finish) {
-      begin(world, List.of(new Request(dimension, null, ChunkTasks.WorldBorderUse.IGNORE, 0.0, chunks.copy(), speed, finish, false)));
+      begin(world, List.of(new Request(dimension, null, null, chunks.copy(), speed, finish, false)));
    }
 
    private static synchronized void begin(Path world, List<Request> requests) {
@@ -110,12 +112,20 @@ public final class GenerateFromList {
       return !added;
    }
 
-   static synchronized void started(ChunkTasks tasks) {
+   static synchronized void started(ChunkTasks tasks, Borders borders) {
       for (Request r : REQUESTS) {
+         if (r.border() != null) {
+            borders.set(r.dimension(), r.border());
+         }
+
+         if (r.area() == null && r.picked() == null) {
+            continue;
+         }
+
          String why = r.picked() != null ? tasks.refusal(r.dimension(), r.picked().size())
-            : tasks.refusal(r.dimension(), r.border() == ChunkTasks.WorldBorderUse.FIT ? 1 : (int)Math.min(Integer.MAX_VALUE, r.area().chunkCount()));
+            : tasks.refusal(r.dimension(), (int)Math.min(Integer.MAX_VALUE, r.area().chunkCount()));
          TaskBook.Task t = why != null ? null : r.picked() != null ? tasks.addPicked(r.dimension(), r.picked(), r.speed(), r.finish(), "")
-            : tasks.add(r.dimension(), r.area(), r.border(), r.borderSize(), r.speed(), r.finish(), r.load(), "");
+            : tasks.add(r.dimension(), r.area(), r.speed(), r.finish(), r.load(), "");
          if (t == null) {
             String key = why == null ? "chunkatlas.tasks.failed" : why;
             Minecraft.getInstance().execute(() -> TaskClient.fail(key));

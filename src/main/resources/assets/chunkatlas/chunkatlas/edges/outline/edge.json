@@ -1,0 +1,7 @@
+{
+  "name": "Outline",
+  "beyond": "#14161B",
+  "width": 0,
+  "line": ["#000000", "#9CA6B4"],
+  "small-holes": true
+}

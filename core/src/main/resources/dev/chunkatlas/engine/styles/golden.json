@@ -1,4 +1,5 @@
 {
+  "fog": 0,
   "lean": 0.5,
   "map-tops": 0,
   "shadows": 0.8,
@@ -49,8 +50,11 @@
   "live-time": 18,
   "live-clouds": 1,
   "live-wind": 1,
-  "cloud-cover": 0.09,
-  "cloud-through": 0.35,
+  "clouds": 1,
+  "cloud-through": 0.65,
+  "live-waves": 0.6,
+  "shore-foam": 1,
+  "live-shimmer": 1,
   "hours": [
     {"hour": -1, "sun": [-0.6, 0.6, -0.45], "sun-light": [0, 0, 0], "shade-light": [0.5, 0.45, 0.45], "rim-light": [0, 0, 0], "deep-water": [0.02, 0.05, 0.1], "middle-water": [0.05, 0.16, 0.24], "shallow-water": [0.2, 0.45, 0.5], "mist-colour": [0.5, 0.3, 0.3], "lamp-light": [2.4, 1.2, 0.42], "sky-colour": [0.5, 0.3, 0.3], "saturation": 1.12, "contrast": 0.16, "brightness": 1.06, "lamps": 1, "mist": 0, "foam": 0.2, "glints": 0, "round": 0.7, "bed": 0.5, "cloud-shadows": 0, "pale": 0, "sky": 0, "clouds": 0},
     {"hour": 0, "sun": [-0.55, 0.7, -0.45], "sun-light": [0.085, 0.25, 0.62], "shade-light": [0.022, 0.065, 0.22], "rim-light": [0.6, 1.5, 3.4], "deep-water": [0.004, 0.02, 0.1], "middle-water": [0.015, 0.06, 0.2], "shallow-water": [0.1, 0.22, 0.42], "mist-colour": [0.1, 0.14, 0.3], "lamp-light": [4.2, 2.4, 0.5], "sky-colour": [0.1, 0.2, 0.5], "saturation": 1.0, "contrast": 0.22, "brightness": 1.12, "lamps": 1, "mist": 0, "foam": 0.12, "glints": 0.75, "round": 0.7, "bed": 0.45, "cloud-shadows": 0.6, "pale": 0.28, "sky": 0.0, "clouds": 0.8},

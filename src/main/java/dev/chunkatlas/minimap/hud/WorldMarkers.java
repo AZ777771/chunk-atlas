@@ -95,7 +95,7 @@ public final class WorldMarkers {
             this.beam(g, at, top, wp.death ? MapMarkers.DEATH : 0xFF000000 | wp.rgb(), alpha);
          }
 
-         spots.add(new Spot(wp, Math.round(at[0]), Math.round(at[1]), distance, WaypointRules.angle(look.x, look.y, look.z, dx, dy, dz), alpha));
+         spots.add(new Spot(wp, onScreen(at[0]), onScreen(at[1]), distance, WaypointRules.angle(look.x, look.y, look.z, dx, dy, dz), alpha));
       }
 
       double[] angles = new double[spots.size()];
@@ -109,7 +109,7 @@ public final class WorldMarkers {
       for (int i = 0; i < spots.size(); i++) {
          Spot s = spots.get(i);
          String line = looked == -2 || looked == i ? line(cfg, s) : "";
-         if (!WorldPinBox.shown(WorldPinBox.of(s.x(), s.y(), scale, line.isEmpty() ? 0 : mc.font.width(line)), covered)) {
+         if (!WorldPinBox.shown(WorldPinBox.of(Math.round(s.x()), Math.round(s.y()), scale, line.isEmpty() ? 0 : mc.font.width(line)), covered)) {
             continue;
          }
 
@@ -130,7 +130,12 @@ public final class WorldMarkers {
       }
    }
 
-   private record Spot(Waypoint wp, int x, int y, double distance, double angle, int alpha) {
+   private record Spot(Waypoint wp, float x, float y, double distance, double angle, int alpha) {
+   }
+
+   private static float onScreen(float gui) {
+      double scale = Minecraft.getInstance().getWindow().getGuiScale();
+      return (float)(Math.round(gui * scale) / scale);
    }
 
    private static String line(Config cfg, Spot s) {
@@ -150,11 +155,16 @@ public final class WorldMarkers {
       int y0 = Math.max(0, (int)Math.min(base[1], ty));
       int y1 = Math.min(g.height(), (int)Math.max(base[1], ty));
       float span = Math.max(1.0F, Math.abs(base[1] - ty));
+      int left = Math.round(base[0]);
+      g.push();
+      g.translate(onScreen(base[0]) - left, 0.0F);
       for (int yy = y0; yy < y1; yy += 2) {
          float t = Clamp.clamp((base[1] - yy) / span, 0.0F, 1.0F);
-         float x = base[0] + (tx - base[0]) * t;
+         float x = left + (tx - base[0]) * t;
          int a = Math.round(alpha * 0.6F * (1.0F - t * 0.8F));
          g.fill(Math.round(x) - 1, yy, Math.round(x) + 1, yy + 2, a << 24 | colour & 0xFFFFFF);
       }
+
+      g.pop();
    }
 }

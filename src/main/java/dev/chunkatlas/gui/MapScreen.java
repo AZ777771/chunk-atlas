@@ -1,5 +1,6 @@
 package dev.chunkatlas.gui;
 
+import dev.chunkatlas.UiThemes;
 import dev.chunkatlas.engine.Background;
 import dev.chunkatlas.engine.BottomLayout;
 import dev.chunkatlas.engine.ExploredChunks;
@@ -31,10 +32,11 @@ import dev.chunkatlas.engine.ChunkSelection;
 import dev.chunkatlas.engine.ChunkTags;
 import dev.chunkatlas.engine.GameVersions;
 import dev.chunkatlas.engine.LevelMarkers;
-import dev.chunkatlas.engine.LiveLand;
 import dev.chunkatlas.engine.LiveNumbers;
 import dev.chunkatlas.engine.LiveRegion;
 import dev.chunkatlas.engine.Message;
+import dev.chunkatlas.engine.OutsideFiles;
+import dev.chunkatlas.engine.PictureLevels;
 import dev.chunkatlas.engine.PictureSize;
 import dev.chunkatlas.engine.Protection;
 import dev.chunkatlas.engine.RadarRules;
@@ -56,6 +58,7 @@ import dev.chunkatlas.port.Keys;
 import dev.chunkatlas.port.Tex;
 import dev.chunkatlas.port.Version;
 import dev.chunkatlas.theme.Drawn;
+import dev.chunkatlas.theme.Edge;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -91,6 +94,7 @@ public final class MapScreen extends AtlasScreen {
    private final Minecraft mc = Minecraft.getInstance();
    private final Screen parent;
    private final Path worldFolder;
+   final OutsideFiles viewOnly;
    private final InGame.Session live;
    private final Path home;
    private final GameColours colours = GameColours.get();
@@ -188,34 +192,49 @@ public final class MapScreen extends AtlasScreen {
    private String banner;
    private int bannerColour;
    private long bannerUntil;
+   private Path bannerFile;
+   private String bannerName;
+   private int[] bannerAt;
    static boolean tourDeaf;
+   static java.util.function.Consumer<net.minecraft.network.chat.Style> tourLink;
    CopyChunks.Pick pick;
    private final SeedMapLayer seed = new SeedMapLayer(this);
    private final LoadedLayer loaded = new LoadedLayer(this);
    private final SpawnLayer spawnable = new SpawnLayer(this);
    private final GenerateView generate = new GenerateView(this);
    private final LiveTiles liveTiles = new LiveTiles(this);
+   private final MapEdge edge = new MapEdge(this);
    private final RememberedTiles remembered = new RememberedTiles(this);
    private SeedPanel seedPanel;
-   private TasksPanel tasksPanel;
+   private GeneratePanel tasksPanel;
 
    public MapScreen(Screen parent, Path worldFolder) {
       this(parent, worldFolder, null);
    }
 
    public MapScreen(Screen parent, Path worldFolder, InGame.Session live) {
+      this(parent, worldFolder, live, null);
+   }
+
+   MapScreen(Screen parent, OutsideFiles viewOnly) {
+      this(parent, viewOnly.folder(), null, viewOnly);
+   }
+
+   private MapScreen(Screen parent, Path worldFolder, InGame.Session live, OutsideFiles viewOnly) {
       super(Component.translatable("chunkatlas.map.title"));
       this.parent = parent;
       this.worldFolder = worldFolder;
+      this.viewOnly = viewOnly;
       this.live = live;
       this.home = ChunkAtlas.home();
-      this.name = worldFolder.getFileName() == null ? worldFolder.toString() : worldFolder.getFileName().toString();
+      this.name = viewOnly != null ? OutsideView.name(viewOnly) : worldFolder.getFileName() == null ? worldFolder.toString() : worldFolder.getFileName().toString();
       GameVersions.learn(Version.name(), Version.dataVersion());
       LiveLight.opened();
    }
 
    protected void init() {
       this.keep = false;
+      this.clipboardReady = null;
       Glass.fitMap(this.mc.getWindow());
       if (this.map == null && !this.loading) {
          MapStyles.reload();
@@ -280,7 +299,7 @@ public final class MapScreen extends AtlasScreen {
          .submit(
             () -> {
                long o0 = System.nanoTime();
-               WorldMap first = WorldMap.open(world, this.home, this.colours);
+               WorldMap first = this.openFiles();
                if (playing != null && first.layout().dimension(playing).isEmpty()) {
                   try {
                      this.live.saved().get(30L, TimeUnit.SECONDS);
@@ -288,7 +307,7 @@ public final class MapScreen extends AtlasScreen {
                   }
 
                   first.close();
-                  first = WorldMap.open(world, this.home, this.colours);
+                  first = this.openFiles();
                }
 
                WorldMap opened = first;
@@ -303,7 +322,7 @@ public final class MapScreen extends AtlasScreen {
 
                try {
                   WorldLayout.Layout layout = opened.layout();
-                  boolean here = layout.note() != WorldLayout.Note.AWAY && !Safe.away(world.resolve("level.dat"));
+                  boolean here = this.viewOnly == null && layout.note() != WorldLayout.Note.AWAY && !Safe.away(world.resolve("level.dat"));
                   title = opened.fromLiveMap() ? LiveRegion.title(world) : here ? LevelMarkers.name(world) : null;
                   if (here && this.live == null && ChunkEdits.pending(this.home, world)) {
                      Optional<List<Message>> sorted = WorldLock.with(world, held -> ChunkEdits.recover(world, new ChunkEdits.Context(this.home, held)));
@@ -367,6 +386,10 @@ public final class MapScreen extends AtlasScreen {
                });
             }
          );
+   }
+
+   private WorldMap openFiles() {
+      return this.viewOnly != null ? WorldMap.open(this.viewOnly, this.home, this.colours) : WorldMap.open(this.worldFolder, this.home, this.colours);
    }
 
    private record Kept(Path world, WorldMap map, String name, String dimension, Optional<ChunkEdits.Edit> lastEdit) {
@@ -490,6 +513,8 @@ public final class MapScreen extends AtlasScreen {
 
    void dispose() {
       LiveLight.closed();
+      MapWeather.closed();
+      this.edge.release();
       this.pasteView.dispose();
       this.blendView.dispose();
       this.seed.stop();
@@ -506,6 +531,10 @@ public final class MapScreen extends AtlasScreen {
       this.letGo();
       if (this.files != null) {
          this.files.shutdown();
+         if (this.viewOnly != null) {
+            OutsideView.close(this.viewOnly, this.home, this.files);
+         }
+
          this.files = null;
       }
 
@@ -530,7 +559,7 @@ public final class MapScreen extends AtlasScreen {
       Game.open(this.mc, backTo(this.parent));
    }
 
-   private static Screen backTo(Screen parent) {
+   static Screen backTo(Screen parent) {
       if (parent instanceof net.minecraft.client.gui.screens.worldselection.SelectWorldScreen list) {
          return new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(list.lastScreen);
       }
@@ -591,7 +620,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    public boolean isPauseScreen() {
-      return Settings.mapPause() && !tourKeepRunning && !dev.chunkatlas.Generating.keepsWorldRunning() && !dev.chunkatlas.GenerateFromList.on();
+      return Settings.mapPause() && !tourKeepRunning && !dev.chunkatlas.TaskClient.keepsWorldRunning() && !dev.chunkatlas.GenerateFromList.on();
    }
 
    static boolean tourKeepRunning;
@@ -808,9 +837,13 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private boolean flatNow() {
+      return this.workedOn() || Settings.unexplored() != Unexplored.SHOWN;
+   }
+
+   private boolean workedOn() {
       ChunkSelection gone = this.serverWaiting.get(this.dimension);
       return this.editing || this.pick != null || this.pasteChunks != null || this.pendingPaste != null || this.preview != null || this.preview2 != null || this.outlined != null
-         || !this.pending.isEmpty() || gone != null && !gone.isEmpty() || this.tasksShown() || this.view != MapScreen.View.TERRAIN || Settings.unexplored() != Unexplored.SHOWN;
+         || !this.pending.isEmpty() || gone != null && !gone.isEmpty() || this.tasksShown() || this.view != MapScreen.View.TERRAIN;
    }
 
    private Style paintWanted() {
@@ -953,15 +986,10 @@ public final class MapScreen extends AtlasScreen {
       }
    }
 
+   private int wantedLevel = PictureLevels.LAST;
+
    private int level() {
-      double f = this.zoomTarget * this.mc.getWindow().getGuiScale();
-
-      int lv;
-      for (lv = 0; lv < 4 && f < 0.75; lv++) {
-         f *= 2.0;
-      }
-
-      return f >= 1.5 && this.map != null && this.map.finer() ? -1 : lv;
+      return PictureLevels.level(this.zoomTarget * this.mc.getWindow().getGuiScale(), this.map != null && this.map.finer(), this.wantedLevel);
    }
 
    private List<WorldLayout.RegionInfo> visible(int margin) {
@@ -1023,6 +1051,7 @@ public final class MapScreen extends AtlasScreen {
       this.syncLook();
       if (this.map != null && this.index != null && !this.index.isEmpty()) {
          int lv = this.level();
+         this.wantedLevel = lv;
          List<WorldLayout.RegionInfo> near = this.visible(1);
          List<WorldLayout.RegionInfo> target = this.visibleAtTarget(1);
          List<Long> want = new ArrayList<>();
@@ -1044,18 +1073,18 @@ public final class MapScreen extends AtlasScreen {
                outdated = true;
             }
 
-            if (held == null || held.stale() || held.level() > lv || moving && !held.masked()) {
+            if (held == null || held.stale() || held.level() != lv || moving && !held.masked() || held.live() != null && held.live().lacksHeights()) {
                want.add(key);
             }
 
-            if (held == null && !this.backups.containsKey(key)) {
+            if (held == null && !this.standIns.has(key)) {
                empty.add(key);
             }
          }
 
          for (WorldLayout.RegionInfo r : near) {
             long key = WorldLayout.key(r.rx(), r.rz());
-            if (seen.add(key) && !this.tiles.containsKey(key) && !this.backups.containsKey(key)) {
+            if (seen.add(key) && !this.tiles.containsKey(key) && !this.standIns.has(key)) {
                empty.add(key);
             }
          }
@@ -1075,7 +1104,7 @@ public final class MapScreen extends AtlasScreen {
             int level = lv;
             this.map.request(this.index, lv, want, moving, k -> {
                MapScreen.Held h = this.tiles.get(k);
-               return h != null && h.level() == level && (!moving || h.masked()) ? h.land() : 0L;
+               return h != null && h.level() == level && (!moving || h.masked()) && (h.live() == null || !h.live().lacksHeights()) ? h.land() : 0L;
             });
             this.asked = want;
             this.askedLevel = lv;
@@ -1093,14 +1122,14 @@ public final class MapScreen extends AtlasScreen {
                }
             }
 
-            others.sort(Comparator.<Long>comparingDouble(k -> distance(k, fx, fz)).reversed());
+            others.sort(Comparator.<Long>comparingInt(k -> this.tiles.get(k).size() > StandIns.SIDE ? 0 : 1).thenComparing(Comparator.<Long>comparingDouble(k -> distance(k, fx, fz)).reversed()));
 
             for (Long key : others) {
                if (this.heldPixels <= PIXEL_BUDGET) {
                   break;
                }
 
-               this.drop(this.tiles.remove(key));
+               this.letGo(key);
                MapScreen.Painted painted = this.overlays.remove(key);
                if (painted != null) {
                   painted.id().close();
@@ -1108,83 +1137,28 @@ public final class MapScreen extends AtlasScreen {
             }
          }
 
-         if (this.backups.size() > MAX_BACKUPS) {
-            List<Long> old = new ArrayList<>();
-            for (Long key : this.backups.keySet()) {
-               if (!seen.contains(key) && !this.tiles.containsKey(key)) {
-                  old.add(key);
-               }
-            }
-
-            old.sort(Comparator.<Long>comparingDouble(k -> distance(k, fx, fz)).reversed());
-            for (int k = 0; k < old.size() && this.backups.size() > MAX_BACKUPS; k++) {
-               this.backups.remove(old.get(k)).close();
-            }
+         List<Long> old = this.standIns.over(MAX_BACKUPS);
+         old.removeIf(key -> seen.contains(key) || this.tiles.containsKey(key));
+         old.sort(Comparator.<Long>comparingDouble(k -> distance(k, fx, fz)).reversed());
+         for (int k = 0; k < old.size() && this.standIns.size() > MAX_BACKUPS; k++) {
+            this.standIns.forget(old.get(k));
          }
       }
    }
 
-   private final Map<Long, Tex> backups = new HashMap<>();
+   private final StandIns standIns = new StandIns();
    private static final int MAX_BACKUPS = 16384;
 
-   private void backup(long key, int[] argb, LiveLand live, int size) {
-      int side = 512 >> COARSE;
-      int step = size / side;
-      if (step < 1) {
-         return;
+   private void letGo(long key) {
+      MapScreen.Held held = this.tiles.remove(key);
+      this.heldPixels = this.heldPixels - held.pixels();
+      if (held.size() > StandIns.SIDE) {
+         this.standIns.letGo(key, null);
+         held.close();
+      } else {
+         this.standIns.letGo(key, held.id());
+         held.closeLight();
       }
-
-      int[] abgr = new int[side * side];
-      int[] what = live == null ? null : new int[side * side];
-      int[] air = live == null ? null : live.air(side);
-      for (int y = 0; y < side; y++) {
-         for (int x = 0; x < side; x++) {
-            int r = 0;
-            int gr = 0;
-            int b = 0;
-            int n = 0;
-            for (int dy = 0; dy < step; dy++) {
-               int row = (y * step + dy) * size + x * step;
-               for (int dx = 0; dx < step; dx++) {
-                  int c = argb[row + dx];
-                  if (c >>> 24 != 0) {
-                     r += c >> 16 & 0xFF;
-                     gr += c >> 8 & 0xFF;
-                     b += c & 0xFF;
-                     n++;
-                  }
-               }
-            }
-
-            abgr[y * side + x] = n * 2 < step * step ? 0 : 0xFF000000 | (b / n) << 16 | (gr / n) << 8 | r / n;
-            if (live != null) {
-               what[y * side + x] = live.among(live.pixels[(y * step + step / 2) * size + x * step + step / 2]);
-            }
-         }
-      }
-
-      Tex tex = this.backups.get(key);
-      if (live != null) {
-         this.backups.put(key, StillLight.land("Chunk Atlas map backup", abgr, what, air, side));
-         if (tex != null) {
-            tex.close();
-         }
-
-         return;
-      }
-
-      if (tex != null && tex.height() != side) {
-         tex.close();
-         tex = null;
-      }
-
-      if (tex == null) {
-         tex = Tex.create("Chunk Atlas map backup", side, side);
-         this.backups.put(key, tex);
-      }
-
-      tex.putAbgr(abgr);
-      tex.upload();
    }
 
    private static double distance(long key, double fx, double fz) {
@@ -1198,6 +1172,7 @@ public final class MapScreen extends AtlasScreen {
    private long takeWait;
 
    private void takeTiles() {
+      this.standIns.arrive();
       if (System.currentTimeMillis() < this.takeFrom) {
          return;
       }
@@ -1232,7 +1207,7 @@ public final class MapScreen extends AtlasScreen {
                continue;
             }
 
-            if (t.stale ? old == null : old == null || old.stale() || old.level() >= t.level || t.masked && !old.masked()) {
+            if (t.stale ? old == null : old == null || old.stale() || PictureLevels.better(t.level, old.level(), this.wantedLevel) || t.masked && !old.masked()) {
                this.take(t, key, old);
                this.takeWait = 0L;
                budget -= t.size * t.size * (t.motion == null && t.live == null ? 1 : 2);
@@ -1267,7 +1242,7 @@ public final class MapScreen extends AtlasScreen {
 
          if (t.live != null) {
             image = StillLight.land("Chunk Atlas map", abgr, t.live.pixels, t.live.air, t.size);
-            live = new LiveLight.Region(t.live, t.size);
+            live = new LiveLight.Region(t.live, t.size, px);
          } else {
             image.putAbgr(abgr);
             image.upload();
@@ -1279,14 +1254,16 @@ public final class MapScreen extends AtlasScreen {
             mask.upload();
          }
 
-         if (!t.stale || !this.backups.containsKey(key)) {
-            this.backup(key, px, t.live, t.size);
-         }
+         this.standIns.shown(key, px, t.live, t.size, t.stale);
 
          long[] drawn = t.drawn != null ? t.drawn : drawnMask(px, t.size);
          this.tiles.put(key, new MapScreen.Held(image, t.level, t.size, t.stale, t.regionSize, t.regionModified, t.land, t.seen, ++this.turns, mask, t.masked, live));
          held = true;
          this.heldPixels = this.heldPixels + this.tiles.get(key).pixels();
+         if (live != null && old != null && old.live() != null) {
+            live.after(old.live());
+         }
+
          this.drop(old);
          this.drawnChunks.put(key, drawn);
          this.seenKept.remove(key);
@@ -1364,6 +1341,7 @@ public final class MapScreen extends AtlasScreen {
       }
 
       this.tiles.clear();
+      this.standIns.allGone();
       this.heldPixels = 0L;
       this.seenKept.clear();
       this.groundRows.clear();
@@ -1385,11 +1363,7 @@ public final class MapScreen extends AtlasScreen {
       }
 
       this.tiles.clear();
-      for (Tex tex : this.backups.values()) {
-         tex.close();
-      }
-
-      this.backups.clear();
+      this.standIns.clear();
       this.dropOverlays();
       this.facts.clear();
       this.customCache.clear();
@@ -1407,6 +1381,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    protected void draw(Gfx g, int mouseX, int mouseY, float partial) {
+      this.framePartial = partial;
       DevTour.frame();
       if (this.tourMouse) {
          mouseX = this.width / 2;
@@ -1452,7 +1427,18 @@ public final class MapScreen extends AtlasScreen {
 
       if (this.banner != null && System.currentTimeMillis() < this.bannerUntil && !this.underPanel) {
          String text = this.fit(this.banner, this.width - 30);
-         Ui.chip(g, this.font, text, (this.width - Ui.chipWidth(this.font, text)) / 2, this.messageY(), this.bannerColour);
+         int chipX = (this.width - Ui.chipWidth(this.font, text)) / 2;
+         int chipY = this.messageY();
+         Ui.chip(g, this.font, text, chipX, chipY, this.bannerColour);
+         int at = this.bannerFile == null ? -1 : text.indexOf(this.bannerName);
+         if (at >= 0) {
+            int x0 = chipX + UiPieces.CHIP.pad + this.font.width(text.substring(0, at));
+            int x1 = x0 + this.font.width(this.bannerName);
+            int ty = chipY + (Glass.CHIP_H - 8) / 2;
+            g.fill(x0, ty + 9, x1, ty + 10, this.bannerColour);
+            this.hits.add(new Ui.Hit(x0, ty - 1, x1, ty + 10, this::openBannerFile));
+            this.bannerAt = new int[]{(x0 + x1) / 2, ty + 4};
+         }
       }
 
       if (this.job != null) {
@@ -1557,44 +1543,67 @@ public final class MapScreen extends AtlasScreen {
          return;
       }
 
-      int x0 = (int)Math.floor(this.screenX(o[0] * 16.0));
-      int y0 = (int)Math.floor(this.screenY(o[1] * 16.0));
-      int x1 = (int)Math.floor(this.screenX(o[0] * 16.0 + 16.0));
-      int y1 = (int)Math.floor(this.screenY(o[1] * 16.0 + 16.0));
-      if (x1 - x0 < 6) {
+      int one = ScreenPixels.begin(g);
+      int x0 = ScreenPixels.at(this.screenX(o[0] * 16.0));
+      int y0 = ScreenPixels.at(this.screenY(o[1] * 16.0));
+      int x1 = ScreenPixels.at(this.screenX(o[0] * 16.0 + 16.0));
+      int y1 = ScreenPixels.at(this.screenY(o[1] * 16.0 + 16.0));
+      if (x1 - x0 < 6 * one) {
          int mid = (x0 + x1) / 2;
-         x0 = mid - 3;
-         x1 = mid + 3;
+         x0 = mid - 3 * one;
+         x1 = mid + 3 * one;
       }
 
-      if (y1 - y0 < 6) {
+      if (y1 - y0 < 6 * one) {
          int mid = (y0 + y1) / 2;
-         y0 = mid - 3;
-         y1 = mid + 3;
+         y0 = mid - 3 * one;
+         y1 = mid + 3 * one;
       }
 
       g.fill(x0, y0, x1, y1, MapInk.DRAG | MapInk.SELECTED);
-      g.outline(x0, y0, x1 - x0, y1 - y0, 0xFF000000 | MapInk.SELECTED);
-      g.outline(x0 + 1, y0 + 1, x1 - x0 - 2, y1 - y0 - 2, 0xFF000000 | MapInk.SELECTED);
+      ScreenPixels.outline(g, x0, y0, x1, y1, 2 * one, 0xFF000000 | MapInk.SELECTED);
+      g.pop();
    }
 
    private boolean light(List<WorldLayout.RegionInfo> seen) {
       if (!this.map.painted().isBare() || !LiveLight.works()) {
          LiveLight.closed();
+         MapWeather.none();
          return false;
       }
 
       long from = System.nanoTime();
       boolean under = this.map.cave() != Integer.MIN_VALUE;
-      LiveLight.frame(this.mc, this.map.painted(), this.map.air(this.dimension), this.map.hasSun(this.dimension), under, !under && !this.flatNow(), this.zoom * this.mc.getWindow().getGuiScale());
+      LiveLight.frame(this.mc, this.map.painted(), this.map.air(this.dimension), this.map.hasSun(this.dimension), under,
+         under || this.flatNow() ? Double.NaN : this.map.cloudsAt(this.dimension), this.zoom * this.mc.getWindow().getGuiScale(),
+         this.workedOn() ? LiveLight.FAIR : MapWeather.overcast(this.mc, this.dimension, this.live != null, under));
       LiveLight.preparePlain();
+      long over = System.nanoTime();
+      if (this.workedOn()) {
+         MapWeather.none();
+      } else {
+         double[] view = {this.blockX(this.mapLeft), this.blockZ(this.mapTop), this.blockX(this.mapRight), this.blockZ(this.mapBottom)};
+         MapWeather.frame(this.mc, this.map.painted(), this.dimension, this.live != null, this.map.hasSun(this.dimension), under, this.zoom * this.mc.getWindow().getGuiScale(), view, (rx, rz) -> {
+            MapScreen.Held held = this.tiles.get(WorldLayout.key(rx, rz));
+            return held == null ? null : held.live();
+         });
+      }
+
+      MapWeather.tourSpent += System.nanoTime() - over;
       for (WorldLayout.RegionInfo r : seen) {
          MapScreen.Held held = this.tiles.get(WorldLayout.key(r.rx(), r.rz()));
          if (held != null && held.live() != null && LiveLight.works()) {
+            double x = r.rx() * 512.0;
+            double z = r.rz() * 512.0;
+            LightTrace.view(this.blockX(0.0) - x, this.blockX(this.width) - x, this.blockZ(this.mapTop) - z, this.blockZ(this.mapBottom) - z);
             LiveLight.prepare(held.live(), held.id(), LiveNumbers.place(r.rx(), r.rz()));
+            if (MapWeather.any()) {
+               MapWeather.prepare(held.live(), held.id(), r.rx(), r.rz());
+            }
          }
       }
 
+      LightTrace.work();
       LiveLight.tourSpent += System.nanoTime() - from;
       return LiveLight.works();
    }
@@ -1603,6 +1612,7 @@ public final class MapScreen extends AtlasScreen {
       WorldMap.Index i = this.index;
       List<WorldLayout.RegionInfo> seen = this.visible(0);
       boolean lit = this.light(seen);
+      this.edge.prepare(this.edgeNow(), this.lean());
       g.fill(this.mapLeft, this.mapTop, this.mapRight, this.mapBottom, NOT_MADE);
       g.scissor(this.mapLeft, this.mapTop, this.mapRight, this.mapBottom);
       if (!this.editing || this.seed.shown()) {
@@ -1626,13 +1636,17 @@ public final class MapScreen extends AtlasScreen {
          } else if (held != null) {
             this.blitRegion(g, held.id(), held.size(), r.rx(), r.rz(), baseRx, baseRz);
          } else {
-            Tex backup = this.backups.get(key);
+            Tex backup = this.standIns.get(key);
             if (backup != null && backup.height() > backup.width() && lit) {
                this.lightRegion(g, null, backup, r.rx(), r.rz(), baseRx, baseRz);
             } else if (backup != null) {
                this.blitRegion(g, backup, backup.width(), r.rx(), r.rz(), baseRx, baseRz);
             }
          }
+      }
+
+      if (lit && MapWeather.any()) {
+         this.weather(g, seen, baseRx, baseRz);
       }
 
       long w0 = System.nanoTime();
@@ -1651,6 +1665,7 @@ public final class MapScreen extends AtlasScreen {
          this.dimUnexplored(g, seen, baseRx, baseRz);
       }
 
+      this.edge.draw(g, baseRx, baseRz, this.lean());
       if (this.view != MapScreen.View.TERRAIN) {
          this.drawOverlay(g, seen, baseRx, baseRz);
       }
@@ -1730,8 +1745,10 @@ public final class MapScreen extends AtlasScreen {
          this.drawGrid(g, REGION, 48, this.editing ? MapInk.REGIONS_EDIT : MapInk.REGIONS);
       }
 
-      TaskLayer.draw(g, new TaskLayer.View(this.mapCx() - this.cx * this.zoom, this.mapCy() - this.cz * this.zoom, this.zoom, this.mapLeft, this.mapTop, this.mapRight,
-         this.mapBottom), this.dimension, this::landShown, this.map != null && !this.map.fromLiveMap(), this.tasksShown() ? this.tasksPanel.preview() : null);
+      TaskLayer.draw(
+         g, this.taskView(), this.dimension, this::landShown, this.map != null && !this.map.fromLiveMap(), this.tasksShown() ? this.tasksPanel.preview() : null,
+         !this.tasksShown() || covered ? -1 : this.tasksPanel.cornerAt(this.taskView(), mouseX, mouseY)
+      );
 
       boolean inMap = !covered && mouseY >= this.mapTop && mouseY < this.mapBottom && mouseX >= this.mapLeft && mouseX < this.mapRight;
       boolean selecting = this.editing && !this.space;
@@ -1739,11 +1756,8 @@ public final class MapScreen extends AtlasScreen {
          int[] c = this.dragChunks();
          int x0 = (int)Math.floor(this.screenX(Math.floorDiv(c[0], 32) * 512.0));
          int y0 = (int)Math.floor(this.screenY(Math.floorDiv(c[1], 32) * 512.0));
-         int x1 = (int)Math.floor(this.screenX((Math.floorDiv(c[2], 32) + 1) * 512.0));
-         int y1 = (int)Math.floor(this.screenY((Math.floorDiv(c[3], 32) + 1) * 512.0));
          int tone = this.drag == MapScreen.Drag.REGION_SELECT ? MapInk.SELECTED : MapInk.DESELECT;
-         g.fill(x0, y0, x1, y1, MapInk.DRAG | tone);
-         g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), 0xFF000000 | tone);
+         this.boxed(g, Math.floorDiv(c[0], 32) * 32, Math.floorDiv(c[1], 32) * 32, (Math.floorDiv(c[2], 32) + 1) * 32, (Math.floorDiv(c[3], 32) + 1) * 32, MapInk.DRAG | tone, 0xFF000000 | tone);
          int regions = (Math.floorDiv(c[2], 32) - Math.floorDiv(c[0], 32) + 1) * (Math.floorDiv(c[3], 32) - Math.floorDiv(c[1], 32) + 1);
          this.dragLabel(g, x0, y0, (this.drag == MapScreen.Drag.REGION_UNSELECT ? "− " : "") + Ui.plural("chunkatlas.map.drag.regions", regions), tone);
       } else if (inMap && selecting && (this.tool == MapScreen.Tool.BRUSH || this.tool == MapScreen.Tool.CHUNKS && !this.regionScale()) && this.drag != MapScreen.Drag.PAN && !this.space) {
@@ -1752,11 +1766,8 @@ public final class MapScreen extends AtlasScreen {
          int chunkZ = Math.floorDiv((int)Math.floor(this.blockZ(mouseY)), 16);
          int x0 = (int)Math.floor(this.screenX((chunkX - r) * 16.0));
          int y0 = (int)Math.floor(this.screenY((chunkZ - r) * 16.0));
-         int x1 = (int)Math.floor(this.screenX((chunkX + r + 1) * 16.0));
-         int y1 = (int)Math.floor(this.screenY((chunkZ + r + 1) * 16.0));
          int tone = this.drag == MapScreen.Drag.ERASE || this.drag == MapScreen.Drag.NONE && Keys.shift() ? MapInk.DESELECT : MapInk.SELECTED;
-         g.fill(x0, y0, x1, y1, MapInk.BRUSH | tone);
-         g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), 0xFF000000 | tone);
+         this.boxed(g, chunkX - r, chunkZ - r, chunkX + r + 1, chunkZ + r + 1, MapInk.BRUSH | tone, 0xFF000000 | tone);
          if (r > 0) {
             this.dragLabel(g, x0, y0, (tone == MapInk.DESELECT ? "− " : "") + Ui.t("chunkatlas.map.drag.brush", 2 * r + 1, 2 * r + 1), tone);
          }
@@ -1765,22 +1776,16 @@ public final class MapScreen extends AtlasScreen {
          int rz = Math.floorDiv((int)Math.floor(this.blockZ(mouseY)), REGION);
          int x0 = (int)Math.floor(this.screenX(rx * 512.0));
          int y0 = (int)Math.floor(this.screenY(rz * 512.0));
-         int x1 = (int)Math.floor(this.screenX((rx + 1) * 512.0));
-         int y1 = (int)Math.floor(this.screenY((rz + 1) * 512.0));
          int tone = Keys.shift() ? MapInk.DESELECT : MapInk.SELECTED;
-         g.fill(x0, y0, x1, y1, MapInk.BRUSH | tone);
-         g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), 0xFF000000 | tone);
+         this.boxed(g, rx * 32, rz * 32, (rx + 1) * 32, (rz + 1) * 32, MapInk.BRUSH | tone, 0xFF000000 | tone);
          int there = this.index == null ? 0 : Long.bitCount(0) + this.countPresent(rx, rz);
          this.dragLabel(g, x0, y0, (tone == MapInk.DESELECT ? "− " : "") + Ui.t("chunkatlas.map.drag.region", rx, rz, Ui.count(there)), tone);
       } else if (this.drag == MapScreen.Drag.SELECT || this.drag == MapScreen.Drag.UNSELECT) {
          int[] c = this.dragChunks();
          int x0 = (int)Math.floor(this.screenX(c[0] * 16.0));
          int y0 = (int)Math.floor(this.screenY(c[1] * 16.0));
-         int x1 = (int)Math.floor(this.screenX((c[2] + 1) * 16.0));
-         int y1 = (int)Math.floor(this.screenY((c[3] + 1) * 16.0));
          int tone = this.drag == MapScreen.Drag.SELECT ? MapInk.SELECTED : MapInk.DESELECT;
-         g.fill(x0, y0, x1, y1, MapInk.DRAG | tone);
-         g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), 0xFF000000 | tone);
+         this.boxed(g, c[0], c[1], c[2] + 1, c[3] + 1, MapInk.DRAG | tone, 0xFF000000 | tone);
          int w = c[2] - c[0] + 1;
          int h = c[3] - c[1] + 1;
          String size = Ui.t("chunkatlas.map.drag.box", w, h);
@@ -1796,6 +1801,10 @@ public final class MapScreen extends AtlasScreen {
          this.outlineChunk(g, Math.floorDiv(this.contextBlockX, 16), Math.floorDiv(this.contextBlockZ, 16), MapInk.ASKED);
       }
 
+      if (inMap && !this.editing && this.viewOnly != null && !this.viewOnly.world()) {
+         this.drawFile(g, mouseX, mouseY);
+      }
+
       if (!this.editing) {
          long s0 = System.nanoTime();
          this.seed.drawOver(g, mouseX, mouseY, inMap);
@@ -1806,9 +1815,13 @@ public final class MapScreen extends AtlasScreen {
          this.drawPasteLabel(g);
       }
 
-      this.drawBorder(g);
+      dev.chunkatlas.engine.Area games = this.gamesBorder();
+      if (games != null) {
+         TaskLayer.border(g, this.taskView(), games);
+      }
+
       String tip5 = Settings.portals() && !this.editing ? this.drawPois(g, mouseX, mouseY, inMap) : null;
-      if (Settings.footsteps() && !this.editing && this.worldFolder.getFileName() != null) {
+      if (Settings.footsteps() && !this.editing && this.viewOnly == null && this.worldFolder.getFileName() != null) {
          this.drawFootsteps(g);
       }
       String tip4 = this.live != null && !this.editing && dev.chunkatlas.minimap.Config.get().waypointsOnMap ? this.drawWaypoints(g, mouseX, mouseY, inMap) : null;
@@ -1822,11 +1835,9 @@ public final class MapScreen extends AtlasScreen {
          you = you.dimension().equals(this.dimension) ? you : null;
       }
 
-      for (MapScreen.Seen p : this.showPlayers && !this.editing ? this.otherPlayers() : List.<MapScreen.Seen>of()) {
-         String t = this.drawPlayer(g, p, you, mouseX, mouseY, inMap);
-         if (t != null) {
-            tip3 = t;
-         }
+      String tipPlayers = this.showPlayers && !this.editing ? this.drawPlayers(g, you, mouseX, mouseY, inMap) : null;
+      if (tipPlayers != null) {
+         tip3 = tipPlayers;
       }
 
       String tip = this.drawSpawn(g, this.marker(this.map.markers().spawn()), mouseX, mouseY, inMap);
@@ -1879,7 +1890,9 @@ public final class MapScreen extends AtlasScreen {
             g.fill(px - 1, py - 1, px + 1, py + 1, MapInk.MEASURE);
          }
 
+         ScreenPixels.mark(g, fx, fy, (int)fx, (int)fy);
          g.fill((int)fx - 2, (int)fy - 2, (int)fx + 3, (int)fy + 3, MapInk.MEASURE);
+         g.pop();
          double toZ = this.lean() > 0.0 ? this.blockAt(mouseX, mouseY)[1] + 0.5 : this.blockZ(mouseY);
          double blocks = Math.hypot(this.blockX(mouseX) - this.measureFrom[0], toZ - this.measureFrom[1]);
          String text = dev.chunkatlas.minimap.waypoint.Waypoints.distance(blocks);
@@ -1894,6 +1907,10 @@ public final class MapScreen extends AtlasScreen {
          TopLayout.Box span = this.topArea.readout();
          String info = this.hoverText(mouseX, mouseY, span.w());
          this.readoutBox = new int[]{span.right() - this.font.width(info), span.y(), this.font.width(info), 9};
+         Glass.plain(g, this.font, info, this.readoutBox[0], this.readoutBox[1], Ui.WHITE);
+      } else if (inMap && Settings.coordinates() && this.viewOnly != null && this.bottom.zoom() != null) {
+         String info = this.hoverText(mouseX, mouseY, Math.max(0, this.bottom.zoom().x() - 6 - OutsideView.LEFT));
+         this.readoutBox = OutsideView.readout(this.bottom, this.height, this.font.width(info));
          Glass.plain(g, this.font, info, this.readoutBox[0], this.readoutBox[1], Ui.WHITE);
       } else if (inMap && Settings.coordinates()) {
          int lo = Glass.MARGIN + 2 + this.modesWidth() + 6;
@@ -1947,6 +1964,16 @@ public final class MapScreen extends AtlasScreen {
       }
 
       this.markerTip(g, tip2 != null ? tip2 : (tip != null ? tip : tip3), mouseX, mouseY, inMap);
+   }
+
+   private void drawFile(Gfx g, int mouseX, int mouseY) {
+      int[] at = this.blockAt(mouseX, mouseY);
+      int rx = Math.floorDiv(at[0], 512);
+      int rz = Math.floorDiv(at[1], 512);
+      WorldLayout.RegionInfo file = this.index.regions().get(WorldLayout.key(rx, rz));
+      if (file != null) {
+         OutsideView.drawFile(g, this.font, this.screenX(rx * 512.0), this.screenY(rz * 512.0), this.screenX((rx + 1) * 512.0), this.screenY((rz + 1) * 512.0), file.file().getFileName().toString());
+      }
    }
 
    private void markerTip(Gfx g, String say, int mouseX, int mouseY, boolean inMap) {
@@ -2017,32 +2044,41 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private void outlineChunk(Gfx g, int chunkX, int chunkZ, int fill) {
-      int x0 = (int)Math.floor(this.screenX(chunkX * 16.0));
-      int y0 = (int)Math.floor(this.screenY(chunkZ * 16.0));
-      int x1 = (int)Math.floor(this.screenX(chunkX * 16.0 + 16.0));
-      int y1 = (int)Math.floor(this.screenY(chunkZ * 16.0 + 16.0));
+      this.boxed(g, chunkX, chunkZ, chunkX + 1, chunkZ + 1, fill, MapInk.POINTED);
+   }
+
+   private void boxed(Gfx g, int fromX, int fromZ, int toX, int toZ, int fill, int line) {
+      int one = ScreenPixels.begin(g);
+      int x0 = ScreenPixels.at(this.screenX(fromX * 16.0));
+      int y0 = ScreenPixels.at(this.screenY(fromZ * 16.0));
+      int x1 = ScreenPixels.at(this.screenX(toX * 16.0));
+      int y1 = ScreenPixels.at(this.screenY(toZ * 16.0));
       if (fill != 0) {
          g.fill(x0, y0, x1, y1, fill);
       }
 
-      g.outline(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1), MapInk.POINTED);
+      ScreenPixels.outline(g, x0, y0, x1 + one, y1 + one, one, line);
+      g.pop();
    }
 
    private void drawGrid(Gfx g, int blocks, int minPixels, int colour) {
       if (!(blocks * this.zoom < minPixels)) {
+         int one = ScreenPixels.begin(g);
          long first = Math.floorDiv((long)Math.floor(this.blockX(0.0)), blocks) * blocks;
 
          for (long b = first; this.screenX(b) < this.width; b += blocks) {
-            int x = (int)Math.floor(this.screenX(b));
-            g.fill(x, this.mapTop, x + 1, this.mapBottom, colour);
+            int x = ScreenPixels.at(this.screenX(b));
+            g.fill(x, this.mapTop * one, x + one, this.mapBottom * one, colour);
          }
 
          first = Math.floorDiv((long)Math.floor(this.blockZ(this.mapTop)), blocks) * blocks;
 
          for (long b = first; this.screenY(b) < this.mapBottom; b += blocks) {
-            int y = (int)Math.floor(this.screenY(b));
-            g.fill(this.mapLeft, y, this.mapRight, y + 1, colour);
+            int y = ScreenPixels.at(this.screenY(b));
+            g.fill(this.mapLeft * one, y, this.mapRight * one, y + one, colour);
          }
+
+         g.pop();
       }
    }
 
@@ -2067,11 +2103,15 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private String exploredKey() {
+      if (this.viewOnly != null) {
+         return "view-only-" + Integer.toHexString(this.worldFolder.hashCode());
+      }
+
       return dev.chunkatlas.Footsteps.key(this.worldFolder.getFileName().toString(), this.liveMap());
    }
 
    private ExploredChunks exploredRecord() {
-      return this.map == null || this.index == null || this.dimension == null ? null : dev.chunkatlas.Explored.get(this.exploredKey(), this.dimension);
+      return this.viewOnly != null || this.map == null || this.index == null || this.dimension == null ? null : dev.chunkatlas.Explored.get(this.exploredKey(), this.dimension);
    }
 
    private boolean unexploredOn() {
@@ -2146,6 +2186,31 @@ public final class MapScreen extends AtlasScreen {
       LiveLight.tourSpent += System.nanoTime() - from;
    }
 
+   private void weather(Gfx g, List<WorldLayout.RegionInfo> seen, int baseRx, int baseRz) {
+      long from = System.nanoTime();
+      for (WorldLayout.RegionInfo r : seen) {
+         long key = WorldLayout.key(r.rx(), r.rz());
+         MapScreen.Held held = this.tiles.get(key);
+         if (held == null || held.live() == null) {
+            continue;
+         }
+
+         int x = (r.rx() - baseRx) * REGION;
+         int z = (r.rz() - baseRz) * REGION;
+         int side = held.id().width();
+         int place = LiveNumbers.place(r.rx(), r.rz());
+         if (this.clip == null) {
+            MapWeather.draw(g, held.live(), held.id(), place, x, z, 0.0F, 0.0F, REGION, REGION, side, side);
+         } else {
+            for (int[] c : this.rectsOf(this.clip, key).explored()) {
+               MapWeather.draw(g, held.live(), held.id(), place, x + c[0] * 16, z + c[1] * 16, c[0] * side / 32, c[1] * side / 32, c[2] * 16, c[3] * 16, c[2] * side / 32, c[3] * side / 32);
+            }
+         }
+      }
+
+      MapWeather.tourSpent += System.nanoTime() - from;
+   }
+
    boolean outside(int chunkX, int chunkZ) {
       return this.outsideOf(this.hiddenRecord(), chunkX, chunkZ);
    }
@@ -2174,7 +2239,7 @@ public final class MapScreen extends AtlasScreen {
       for (long key : regions) {
          int rx = (int)(key >> 32);
          int rz = (int)key;
-         boolean file = this.tiles.containsKey(key) || this.backups.containsKey(key);
+         boolean file = this.tiles.containsKey(key) || this.standIns.has(key);
          long[] bits = ExploredRects.dimmed(file ? this.index.present().get(key) : null, this.liveTiles.drawnBits(key), this.grey.bits(rx, rz));
          if (bits == null) {
             continue;
@@ -2208,6 +2273,10 @@ public final class MapScreen extends AtlasScreen {
    }
 
    void markExplored() {
+      if (this.saidViewOnly()) {
+         return;
+      }
+
       WorldMap m = this.map;
       if (m == null) {
          return;
@@ -2338,7 +2407,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    KeptStore keptChunks() {
-      return !Settings.rememberExplored() || this.map == null || this.index == null || this.dimension == null ? null : dev.chunkatlas.Remembered.peek(this.exploredKey(), this.dimension);
+      return !Settings.rememberExplored() || this.viewOnly != null || this.map == null || this.index == null || this.dimension == null ? null : dev.chunkatlas.Remembered.peek(this.exploredKey(), this.dimension);
    }
 
    String rememberedWorld() {
@@ -2489,6 +2558,7 @@ public final class MapScreen extends AtlasScreen {
          return;
       }
 
+      int one = ScreenPixels.begin(g);
       for (WorldLayout.RegionInfo r : seen) {
          if (sel.count(r.rx(), r.rz()) == 0) {
             continue;
@@ -2506,31 +2576,33 @@ public final class MapScreen extends AtlasScreen {
                continue;
             }
 
-            int x0 = (int)Math.floor(this.screenX(cx * 16.0));
-            int y0 = (int)Math.floor(this.screenY(cz * 16.0));
-            int x1 = (int)Math.floor(this.screenX(cx * 16.0 + 16.0));
-            int y1 = (int)Math.floor(this.screenY(cz * 16.0 + 16.0));
-            if (x1 < this.mapLeft || x0 > this.mapRight || y1 < this.mapTop || y0 > this.mapBottom) {
+            int x0 = ScreenPixels.at(this.screenX(cx * 16.0));
+            int y0 = ScreenPixels.at(this.screenY(cz * 16.0));
+            int x1 = ScreenPixels.at(this.screenX(cx * 16.0 + 16.0));
+            int y1 = ScreenPixels.at(this.screenY(cz * 16.0 + 16.0));
+            if (x1 < this.mapLeft * one || x0 > this.mapRight * one || y1 < this.mapTop * one || y0 > this.mapBottom * one) {
                continue;
             }
 
             if (!sel.contains(cx, cz - 1) || only != null && !only.has(cx, cz - 1)) {
-               g.fill(x0, y0, x1 + 1, y0 + 1, colour);
+               g.fill(x0, y0, x1 + one, y0 + one, colour);
             }
 
             if (!sel.contains(cx, cz + 1) || only != null && !only.has(cx, cz + 1)) {
-               g.fill(x0, y1, x1 + 1, y1 + 1, colour);
+               g.fill(x0, y1, x1 + one, y1 + one, colour);
             }
 
             if (!sel.contains(cx - 1, cz) || only != null && !only.has(cx - 1, cz)) {
-               g.fill(x0, y0, x0 + 1, y1 + 1, colour);
+               g.fill(x0, y0, x0 + one, y1 + one, colour);
             }
 
             if (!sel.contains(cx + 1, cz) || only != null && !only.has(cx + 1, cz)) {
-               g.fill(x1, y0, x1 + 1, y1 + 1, colour);
+               g.fill(x1, y0, x1 + one, y1 + one, colour);
             }
          }
       }
+
+      g.pop();
    }
 
    private void drawSelection(Gfx g, ChunkSelection sel, List<WorldLayout.RegionInfo> seen, int baseRx, int baseRz, int tone) {
@@ -2711,60 +2783,102 @@ public final class MapScreen extends AtlasScreen {
          return null;
       }
 
-      int x = (int)Math.floor(this.screenX(at.x()));
-      int y = (int)Math.floor(this.screenY(at.y(), at.z()));
+      double sx = this.screenX(at.x());
+      double sy = this.screenY(at.y(), at.z());
+      int x = (int)Math.floor(sx);
+      int y = (int)Math.floor(sy);
+      ScreenPixels.mark(g, sx, sy, x, y);
       dev.chunkatlas.minimap.Config marker = dev.chunkatlas.minimap.Config.get();
       MapMarkers.you(g, x, y, at.yaw(), dev.chunkatlas.port.Skin.you(this.mc), marker.markerSize.face, marker.markerColour);
+      g.pop();
       return inMap && Math.abs(mouseX - x) <= marker.markerSize.face / 2 + 3 && Math.abs(mouseY - y) <= marker.markerSize.face / 2 + 3 ? label + "  " + (int)Math.floor(at.x()) + ", " + (int)Math.floor(at.z()) : null;
    }
 
-   private String drawPlayer(Gfx g, MapScreen.Seen p, LevelMarkers.Point you, int mouseX, int mouseY, boolean inMap) {
-      LevelMarkers.Point at = this.marker(Optional.of(p.at()));
-      if (at == null) {
+   private final PlayerMarks.Batch playerMarks = new PlayerMarks.Batch(true);
+   private final Set<String> loadedPlayers = new HashSet<>();
+   private float framePartial;
+
+   private String drawPlayers(Gfx g, LevelMarkers.Point you, int mouseX, int mouseY, boolean inMap) {
+      dev.chunkatlas.minimap.Config cfg = dev.chunkatlas.minimap.Config.get();
+      this.playerMarks.clear();
+      this.loadedPlayers.clear();
+      if (this.live != null && this.mc.level != null && this.mc.player != null && Ids.of(this.mc.level.dimension()).equals(this.dimension)) {
+         for (net.minecraft.client.player.AbstractClientPlayer p : this.mc.level.players()) {
+            if (p == this.mc.player) {
+               continue;
+            }
+
+            this.loadedPlayers.add(p.getUUID().toString());
+            if (!p.isAlive() || p.isInvisible() || p.isSpectator() || p.isCrouching() && !cfg.radarSneaking || PlayerMarks.npc(this.mc, p.getUUID())) {
+               continue;
+            }
+
+            int solid = RadarRules.alpha(p.getY() - this.mc.player.getY(), cfg.radarFade);
+            this.addPlayer(p.getScoreboardName(), dev.chunkatlas.port.Skin.of(p), net.minecraft.util.Mth.lerp(this.framePartial, p.xo, p.getX()),
+               net.minecraft.util.Mth.lerp(this.framePartial, p.yo, p.getY()), net.minecraft.util.Mth.lerp(this.framePartial, p.zo, p.getZ()), solid,
+               Math.hypot(p.getX() - this.mc.player.getX(), p.getZ() - this.mc.player.getZ()));
+         }
+      }
+
+      for (MapScreen.Seen p : this.otherPlayers()) {
+         LevelMarkers.Point at = this.marker(Optional.of(p.at()));
+         if (at == null || this.loadedPlayers.contains(p.id()) || dev.chunkatlas.engine.PlayerRules.version(p.id()) == 2) {
+            continue;
+         }
+
+         boolean level = this.live != null && you != null && you.dimension().equals(p.at().dimension());
+         this.addPlayer(p.name(), MapMarkers.skin(this.mc, p.id()), at.x(), at.y(), at.z(), level ? RadarRules.alpha(p.at().y() - you.y(), cfg.radarFade) : 0xFF,
+            you == null ? Double.NaN : Math.hypot(at.x() - you.x(), at.z() - you.z()));
+      }
+
+      int[] keep = null;
+      if (you != null) {
+         int half = cfg.markerSize.face / 2 + 4;
+         keep = new int[]{(int)Math.floor(this.screenX(you.x())) - half, (int)Math.floor(this.screenY(you.y(), you.z())) - half, 2 * half, 2 * half};
+      }
+
+      int over = this.playerMarks.draw(g, this.mc.font, cfg.radar(RadarRules.Kind.PLAYERS), MobMarks.size(this.zoom, cfg.radarSize), cfg.radarNamed(RadarRules.Kind.PLAYERS),
+         PlayerMarks.NAMES_WORLD, null, new int[]{this.mapLeft, this.mapTop + 18, this.mapRight, this.mapBottom}, keep, 0xFF, inMap ? mouseX : -100, inMap ? mouseY : -100);
+      if (over < 0) {
          return null;
       }
 
-      double sx = this.screenX(at.x());
-      double sy = this.screenY(at.y(), at.z());
+      if (this.playerMarks.count(over) > 1) {
+         return this.playerMarks.list(over);
+      }
+
+      int lead = this.playerMarks.lead(over);
+      double m = this.playerMarks.distance(lead);
+      if (Double.isNaN(m)) {
+         return this.playerMarks.name(lead);
+      }
+
+      long d = Math.round(m);
+      return this.playerMarks.name(lead) + " · " + (d >= 1000 ? String.format(java.util.Locale.ROOT, "%.1f km", d / 1000.0) : d + " m");
+   }
+
+   private void addPlayer(String name, dev.chunkatlas.port.Skin skin, double wx, double wy, double wz, int alpha, double distance) {
+      double sx = this.screenX(wx);
+      double sy = this.screenY(wy, wz);
       int pad = 10;
       double cx = (this.mapLeft + this.mapRight) / 2.0;
       double cy = (this.mapTop + this.mapBottom) / 2.0;
       int top = this.mapTop + pad + 18;
       boolean off = sx < this.mapLeft + pad || sx > this.mapRight - pad || sy < top || sy > this.mapBottom - pad;
-      int x;
-      int y;
       if (off) {
          double dx = sx - cx;
          double dy = sy - cy;
          double kx = dx == 0 ? Double.MAX_VALUE : ((dx > 0 ? this.mapRight - pad : this.mapLeft + pad) - cx) / dx;
          double ky = dy == 0 ? Double.MAX_VALUE : ((dy > 0 ? this.mapBottom - pad - 10 : top) - cy) / dy;
          double k = Math.min(kx, ky);
-         x = (int)Math.floor(cx + dx * k);
-         y = (int)Math.floor(cy + dy * k);
-         MapMarkers.edgeArrow(g, x, y, Math.atan2(dy, dx));
+         this.playerMarks.add(name, skin, (int)Math.floor(cx + dx * k), (int)Math.floor(cy + dy * k), Float.NaN, Math.atan2(dy, dx), alpha, distance);
       } else {
-         x = (int)Math.floor(sx);
-         y = (int)Math.floor(sy);
+         this.playerMarks.add(name, skin, (float)sx, (float)sy, Float.NaN, Double.NaN, alpha, distance);
       }
-
-      boolean level = this.live != null && you != null && you.dimension().equals(p.at().dimension());
-      int solid = level ? RadarRules.alpha(p.at().y() - you.y(), dev.chunkatlas.minimap.Config.get().radarFade) : 0xFF;
-      MapMarkers.face(g, x, y, MapMarkers.skin(this.mc, p.id()), solid);
-
-      if (inMap && Math.abs(mouseX - x) <= 6 && Math.abs(mouseY - y) <= 6) {
-         if (you != null) {
-            long m = Math.round(Math.hypot(at.x() - you.x(), at.z() - you.z()));
-            return p.name() + " · " + (m >= 1000 ? String.format(java.util.Locale.ROOT, "%.1f km", m / 1000.0) : m + " m");
-         }
-
-         return p.name() + "  " + (int)Math.floor(at.x()) + ", " + (int)Math.floor(at.z());
-      }
-
-      return null;
    }
 
    private final MobMarks.Near nearMobs = new MobMarks.Near();
-   private final MobMarks.Batch mobMarks = new MobMarks.Batch();
+   private final MobMarks.Batch mobMarks = new MobMarks.Batch(true);
 
    private String drawMobs(Gfx g, int mouseX, int mouseY, boolean inMap) {
       if (this.live == null || this.mc.player == null || this.mc.level == null || !Ids.of(this.mc.level.dimension()).equals(this.dimension)) {
@@ -2780,8 +2894,8 @@ public final class MapScreen extends AtlasScreen {
             continue;
          }
 
-         int x = (int)Math.floor(this.screenX(e.getX()));
-         int y = (int)Math.floor(this.screenY(e.getY(), e.getZ()));
+         float x = (float)this.screenX(e.getX());
+         float y = (float)this.screenY(e.getY(), e.getZ());
          if (x >= this.mapLeft - 8 && x <= this.mapRight + 8 && y >= this.mapTop - 8 && y <= this.mapBottom + 8) {
             this.mobMarks.add(e, x, y, MobMarks.facing(e), MobMarks.alpha(e, this.mc.player, cfg));
          }
@@ -2806,9 +2920,13 @@ public final class MapScreen extends AtlasScreen {
          return null;
       }
 
-      int x = (int)Math.floor(this.screenX(at.x()));
-      int y = (int)Math.floor(this.screenY(at.y(), at.z()));
+      double sx = this.screenX(at.x());
+      double sy = this.screenY(at.y(), at.z());
+      int x = (int)Math.floor(sx);
+      int y = (int)Math.floor(sy);
+      ScreenPixels.mark(g, sx, sy, x, y);
       MapMarkers.star(g, x, y);
+      g.pop();
       return inMap && Math.abs(mouseX - x) <= 5 && Math.abs(mouseY - y) <= 5 ? Ui.t("chunkatlas.map.marker.spawn") + "  " + (int)Math.floor(at.x()) + ", " + (int)Math.floor(at.z()) : null;
    }
 
@@ -2848,14 +2966,18 @@ public final class MapScreen extends AtlasScreen {
                continue;
             }
 
-            int x = (int)Math.floor(this.screenX(p.x() + 0.5));
-            int y = (int)Math.floor(this.screenY(p.y(), p.z() + 0.5));
+            double sx = this.screenX(p.x() + 0.5);
+            double sy = this.screenY(p.y(), p.z() + 0.5);
+            int x = (int)Math.floor(sx);
+            int y = (int)Math.floor(sy);
             if (x < -8 || y < -8 || x > this.width + 8 || y > this.height + 8) {
                continue;
             }
 
+            ScreenPixels.mark(g, sx, sy, x, y);
             g.fill(x - PORTAL_HALF + 1, y - PORTAL_HALF + 1, x + PORTAL_HALF + 1, y + PORTAL_HALF + 1, MapInk.PORTAL_SHADOW);
             g.blockSprite(PORTAL_SPRITE, x - PORTAL_HALF, y - PORTAL_HALF, PORTAL_HALF * 2, PORTAL_HALF * 2);
+            g.pop();
             if (inMap && Math.abs(mouseX - x) <= PORTAL_HALF && Math.abs(mouseY - y) <= PORTAL_HALF) {
                tip = Ui.t("chunkatlas.poi." + p.kind().name().toLowerCase(java.util.Locale.ROOT)) + "  " + p.x() + ", " + p.y() + ", " + p.z();
             }
@@ -2886,6 +3008,7 @@ public final class MapScreen extends AtlasScreen {
       double nowS = now / 1000.0;
       int first = Math.max(0, n - FOOTSTEPS_SHOWN);
       int shown = n - first;
+      int one = ScreenPixels.begin(g);
       for (int i = first + 1; i < n; i++) {
          int ax = p[3 * (i - 1)];
          int az = p[3 * (i - 1) + 1];
@@ -2904,7 +3027,7 @@ public final class MapScreen extends AtlasScreen {
          }
 
          if (alpha >= 8) {
-            this.footstepLine(g, this.screenX(ax + 0.5), this.footstepY(ax, az), this.screenX(bx + 0.5), this.footstepY(bx, bz), alpha);
+            this.footstepLine(g, one, this.screenX(ax + 0.5), this.footstepY(ax, az), this.screenX(bx + 0.5), this.footstepY(bx, bz), alpha);
          }
       }
 
@@ -2914,16 +3037,18 @@ public final class MapScreen extends AtlasScreen {
          double px = this.mc.player.getX();
          double pz = this.mc.player.getZ();
          if (Math.abs(px - lx) + Math.abs(pz - lz) <= 64) {
-            this.footstepLine(g, this.screenX(lx + 0.5), this.groundY(lx, lz), this.screenX(px), this.screenY(this.mc.player.getY(), pz), 0xD0);
+            this.footstepLine(g, one, this.screenX(lx + 0.5), this.groundY(lx, lz), this.screenX(px), this.screenY(this.mc.player.getY(), pz), 0xD0);
          }
       }
+
+      g.pop();
    }
 
    private double footstepY(int x, int z) {
       return this.lean() > 0.0 ? this.groundY(x, z) : this.screenY(z + 0.5);
    }
 
-   private void footstepLine(Gfx g, double x0, double y0, double x1, double y1, int alpha) {
+   private void footstepLine(Gfx g, int one, double x0, double y0, double x1, double y1, int alpha) {
       if (Math.max(x0, x1) < -2 || Math.min(x0, x1) > this.width + 2 || Math.max(y0, y1) < -2 || Math.min(y0, y1) > this.height + 2) {
          return;
       }
@@ -2932,9 +3057,9 @@ public final class MapScreen extends AtlasScreen {
       double len = Math.hypot(x1 - x0, y1 - y0);
       int steps = Math.max(1, (int)Math.ceil(len));
       for (int s = 0; s <= steps; s++) {
-         int x = (int)Math.floor(x0 + (x1 - x0) * s / steps);
-         int y = (int)Math.floor(y0 + (y1 - y0) * s / steps);
-         g.fill(x, y, x + 1, y + 1, colour);
+         int x = ScreenPixels.at(x0 + (x1 - x0) * s / steps);
+         int y = ScreenPixels.at(y0 + (y1 - y0) * s / steps);
+         g.fill(x, y, x + one, y + one, colour);
       }
    }
 
@@ -2942,31 +3067,17 @@ public final class MapScreen extends AtlasScreen {
 
    private final Map<String, Optional<double[]>> borders = new HashMap<>();
 
-   private void drawBorder(Gfx g) {
-      double[] b;
+   dev.chunkatlas.engine.Area gamesBorder() {
       if (this.live != null && this.mc.level != null && Ids.of(this.mc.level.dimension()).equals(this.dimension)) {
-         net.minecraft.world.level.border.WorldBorder wb = this.mc.level.getWorldBorder();
-         b = wb.getSize() >= 59_000_000.0 ? null : new double[]{wb.getCenterX(), wb.getCenterZ(), wb.getSize()};
-      } else if (this.liveMap()) {
-         b = null;
-      } else {
-         b = this.borders.computeIfAbsent(this.dimension, d -> Optional.ofNullable(LevelMarkers.border(this.worldFolder, d))).orElse(null);
+         return BorderLine.games(this.mc.level);
       }
 
-      if (b == null) {
-         return;
-      }
+      double[] b = this.liveMap() ? null : this.borders.computeIfAbsent(this.dimension, d -> Optional.ofNullable(LevelMarkers.border(this.worldFolder, d))).orElse(null);
+      return b == null ? null : BorderLine.games(b[0], b[1], b[2]);
+   }
 
-      double half = b[2] / 2.0;
-      int x0 = (int)Math.floor(this.screenX(b[0] - half));
-      int x1 = (int)Math.floor(this.screenX(b[0] + half));
-      int z0 = (int)Math.floor(this.screenY(b[1] - half));
-      int z1 = (int)Math.floor(this.screenY(b[1] + half));
-      int red = MapInk.BORDER;
-      g.fill(x0 - 1, z0 - 1, x1 + 1, z0 + 1, red);
-      g.fill(x0 - 1, z1 - 1, x1 + 1, z1 + 1, red);
-      g.fill(x0 - 1, z0 - 1, x0 + 1, z1 + 1, red);
-      g.fill(x1 - 1, z0 - 1, x1 + 1, z1 + 1, red);
+   private TaskLayer.View taskView() {
+      return new TaskLayer.View(this.mapCx() - this.cx * this.zoom, this.mapCy() - this.cz * this.zoom, this.zoom, this.mapLeft, this.mapTop, this.mapRight, this.mapBottom);
    }
 
    private String drawWaypoints(Gfx g, int mouseX, int mouseY, boolean inMap) {
@@ -2982,9 +3093,13 @@ public final class MapScreen extends AtlasScreen {
             continue;
          }
 
-         int x = (int)Math.floor(this.screenX(p[0]));
-         int y = (int)Math.floor(this.screenY(p[1], p[2]));
+         double sx = this.screenX(p[0]);
+         double sy = this.screenY(p[1], p[2]);
+         int x = (int)Math.floor(sx);
+         int y = (int)Math.floor(sy);
+         ScreenPixels.mark(g, sx, sy, x, y);
          MapMarkers.mapPin(g, this.font, x, y, w, 0xFF);
+         g.pop();
 
          if (inMap && MapMarkers.onPin(mouseX, mouseY, x, y)) {
             tip = dev.chunkatlas.minimap.Config.get().hideCoordinates ? w.name : w.name + "  " + w.x + ", " + w.y + ", " + w.z;
@@ -2999,11 +3114,15 @@ public final class MapScreen extends AtlasScreen {
          return null;
       }
 
-      int x = (int)Math.floor(this.screenX(at.x()));
-      int y = (int)Math.floor(this.screenY(at.z()));
+      double sx = this.screenX(at.x());
+      double sy = this.screenY(at.z());
+      int x = (int)Math.floor(sx);
+      int y = (int)Math.floor(sy);
+      ScreenPixels.mark(g, sx, sy, x, y);
       g.fill(x - 4, y - 4, x + 5, y + 5, MapInk.INK);
       g.fill(x - 3, y - 3, x + 4, y + 4, colour);
       g.fill(x - 1, y - 1, x + 2, y + 2, MapInk.INK);
+      g.pop();
       return inMap && Math.abs(mouseX - x) <= 5 && Math.abs(mouseY - y) <= 5 ? label + "  " + (int)Math.floor(at.x()) + ", " + (int)Math.floor(at.z()) : null;
    }
 
@@ -3191,8 +3310,17 @@ public final class MapScreen extends AtlasScreen {
          this.zoomTiles(lower);
       }
 
+      if (this.viewOnly != null && this.pick == null) {
+         this.filesTile(lower);
+      }
+
       lower.tile("settings", Glass.tip(Ui.t("chunkatlas.settings.open"), null), false, Ui.WHITE, this.job == null ? this::openSettings : null);
       return lower;
+   }
+
+   private void filesTile(Glass.Bar bar) {
+      bar.tile("folder", Glass.tip(Ui.t("chunkatlas.open.other"), null), false, Ui.WHITE,
+         this.job == null ? () -> Game.open(this.mc, this.parent instanceof BlankMap ? this.parent : new BlankMap(this.parent)) : null);
    }
 
    private void zoomTiles(Glass.Bar bar) {
@@ -3211,7 +3339,7 @@ public final class MapScreen extends AtlasScreen {
          tip = Glass.tip(Ui.t("chunkatlas.map.mode.map.tip"), "E");
       } else if (over == 1) {
          tip = can
-            ? Glass.tip(Ui.t("chunkatlas.map.mode.edit.tip"), "E")
+            ? Glass.tip(Ui.t(this.viewOnly != null ? "chunkatlas.open.edit.tip" : "chunkatlas.map.mode.edit.tip"), "E")
             : Glass.tip(Ui.t(this.liveMap() ? "chunkatlas.map.mode.edit.live" : "chunkatlas.map.mode.edit.off"), null);
       }
 
@@ -3254,7 +3382,7 @@ public final class MapScreen extends AtlasScreen {
       if (this.live != null || this.tasksOffline()) {
          String why = this.live == null ? null : dev.chunkatlas.TaskClient.blocked();
          column.tile(
-            "chunks", why == null ? Glass.tip(Ui.t("chunkatlas.tasks.title"), null) : Glass.tip2(Ui.t("chunkatlas.tasks.title"), why), this.tasksShown(), Ui.WHITE,
+            "chunks", why == null ? Glass.tip(Ui.t("chunkatlas.generate.button"), null) : Glass.tip2(Ui.t("chunkatlas.generate.button"), why), this.tasksShown(), Ui.WHITE,
             () -> this.tasksPanel().toggle()
          );
       }
@@ -3262,6 +3390,10 @@ public final class MapScreen extends AtlasScreen {
       if (this.editing) {
          if (Settings.zoomButtons() && drawn) {
             this.zoomTiles(column);
+         }
+
+         if (this.viewOnly != null && this.pick == null) {
+            this.filesTile(column);
          }
 
          column.tile("settings", Glass.tip(Ui.t("chunkatlas.settings.open"), null), false, Ui.WHITE, this.job == null ? this::openSettings : null);
@@ -3340,7 +3472,15 @@ public final class MapScreen extends AtlasScreen {
                ? (idle && (this.lastEdit.isPresent() || !this.pending.isEmpty()) ? this::undo : null)
                : (dev.chunkatlas.ServerLink.waiting() > 0 ? this::cancelServerEdits : null);
             cmds.tile("find", findTip, this.menu == MapScreen.Menu.PICK, Ui.WHITE, find);
-            cmds.tile("shrink", Glass.tip(Ui.t("chunkatlas.shrink.open"), null), false, Ui.WHITE, shrink);
+            if (this.viewOnly != null) {
+               shrink = null;
+               paste = null;
+               undo = null;
+               pasteTip = OutsideView.tip("chunkatlas.paste.menu");
+               undoTip = OutsideView.tip("chunkatlas.map.undo");
+            }
+
+            cmds.tile("shrink", this.viewOnly != null ? OutsideView.tip("chunkatlas.shrink.open") : Glass.tip(Ui.t("chunkatlas.shrink.open"), null), false, Ui.WHITE, shrink);
             cmds.rule();
             cmds.tile("paste", pasteTip, this.pasteChunks != null, Ui.WHITE, paste);
             cmds.tile("undo", undoTip, false, Ui.WHITE, undo);
@@ -3384,14 +3524,21 @@ public final class MapScreen extends AtlasScreen {
                bar.label(Ui.t("chunkatlas.map.none_selected"), Glass.OFF);
             }
 
-            this.generate.button(bar, any ? sel : null);
-            bar.tile("copy", Glass.tip(Ui.t("chunkatlas.paste.copy"), MapKey.COPY.keyName()), false, Ui.WHITE, any && idle && (local || dev.chunkatlas.ServerLink.canEdit()) ? this::copySelection : null);
-            boolean allGuarded = any && this.caches.unprotected(sel, this.guarded()) == 0;
-            bar.tile(
-               "protect", Glass.tip(Ui.t(allGuarded ? "chunkatlas.protect.remove" : "chunkatlas.protect.add"), null), allGuarded, Ui.WHITE, any ? () -> this.protect(!allGuarded) : null
-            );
-            bar.tile("more", Glass.tip(Ui.t("chunkatlas.map.more"), null), this.menu == MapScreen.Menu.MORE, Ui.WHITE, any ? () -> this.open(MapScreen.Menu.MORE, "more") : null);
-            bar.tile("delete", Glass.tip(Ui.t("chunkatlas.map.delete"), "Del"), false, Glass.DANGER, any && idle ? () -> this.plan(ChunkEdits.Kind.DELETE) : null);
+            if (this.viewOnly != null) {
+               bar.tile("copy", Glass.tip(Ui.t("chunkatlas.open.copy.tip"), MapKey.COPY.keyName()), false, Ui.WHITE, any && idle ? this::copySelection : null);
+               bar.tile("export", Glass.tip(Ui.t("chunkatlas.export.menu"), null), false, Ui.WHITE, any && idle ? this::openExport : null);
+               bar.tile("protect", OutsideView.tip("chunkatlas.protect.add"), false, Ui.WHITE, null);
+               bar.tile("delete", OutsideView.tip("chunkatlas.map.delete"), false, Glass.DANGER, null);
+            } else {
+               this.generate.button(bar, any ? sel : null);
+               bar.tile("copy", Glass.tip(Ui.t("chunkatlas.paste.copy"), MapKey.COPY.keyName()), false, Ui.WHITE, any && idle && (local || dev.chunkatlas.ServerLink.canEdit()) ? this::copySelection : null);
+               boolean allGuarded = any && this.caches.unprotected(sel, this.guarded()) == 0;
+               bar.tile(
+                  "protect", Glass.tip(Ui.t(allGuarded ? "chunkatlas.protect.remove" : "chunkatlas.protect.add"), null), allGuarded, Ui.WHITE, any ? () -> this.protect(!allGuarded) : null
+               );
+               bar.tile("more", Glass.tip(Ui.t("chunkatlas.map.more"), null), this.menu == MapScreen.Menu.MORE, Ui.WHITE, any ? () -> this.open(MapScreen.Menu.MORE, "more") : null);
+               bar.tile("delete", Glass.tip(Ui.t("chunkatlas.map.delete"), "Del"), false, Glass.DANGER, any && idle ? () -> this.plan(ChunkEdits.Kind.DELETE) : null);
+            }
          } else if (any) {
             bar.label(this.width < 440 ? Ui.count(sel.size()) : Ui.plural("chunkatlas.map.selected", sel.size()), Glass.ACCENT);
             bar.word(Ui.t("chunkatlas.copy.next"), Glass.ACCENT, this::copyNext);
@@ -3407,6 +3554,15 @@ public final class MapScreen extends AtlasScreen {
          }
 
          }
+      }
+
+      if (this.viewOnly != null) {
+         int lo = Glass.MARGIN + 2 + this.modesWidth() + 6;
+         for (int[] b : this.commands == null ? List.<int[]>of() : this.commands.boxes()) {
+            lo = Math.max(lo, b[0] + b[2] + 6);
+         }
+
+         OutsideView.drawTitle(g, this.font, this.viewOnly, this.width / 2, lo, this.width - Glass.MARGIN - this.sideWidth() - 6);
       }
 
       List<Component> tGenerate = this.generate.drawChip(g, this.font, this.hits, this.editing, mouseX, mouseY, covered);
@@ -3490,11 +3646,15 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private int readoutEditY() {
-      return Glass.MARGIN + Glass.tabsHeight() + 6;
+      return Math.max(Glass.MARGIN + Glass.tabsHeight() + 6, this.viewOnly != null ? OutsideView.titleBottom() : 0);
    }
 
    private int messageY() {
       int top = this.editing && Glass.tabBoxes() ? Glass.MARGIN + Math.max(Glass.tabsHeight(), Glass.barWidth()) + 6 : 0;
+      if (this.viewOnly != null) {
+         top = Math.max(top, OutsideView.titleBottom());
+      }
+
       return Math.max(top, Glass.MARGIN + 3 + Glass.CHIP_H + 4) + (!this.editing && this.generate.chipShown() ? GenerateView.CHIP_H + 4 : 0);
    }
 
@@ -3544,7 +3704,7 @@ public final class MapScreen extends AtlasScreen {
       boolean tasks = this.tasksShown();
       return TopLayout.edit(
          this.width / 2, Glass.MARGIN, y0, hi, this.height - Glass.MARGIN - Glass.CHIP_H - 8 - 22, Glass.MARGIN + Glass.barWidth() + 2 + Glass.beside(), Settings.coordinates(),
-         serverW, noteW, chip == null ? 0 : chip[0], chip == null ? 0 : chip[1], cave ? 118 : 0, cave ? this.caveHeight() : 0, tasks ? TasksPanel.W : 0
+         serverW, noteW, chip == null ? 0 : chip[0], chip == null ? 0 : chip[1], cave ? 118 : 0, cave ? this.caveHeight() : 0, tasks ? GeneratePanel.W : 0
       );
    }
 
@@ -3757,7 +3917,7 @@ public final class MapScreen extends AtlasScreen {
          return dev.chunkatlas.ServerLink.canEdit();
       }
 
-      if (this.pick != null || Settings.editWithoutCheats()) {
+      if (this.pick != null || this.viewOnly != null || Settings.editWithoutCheats()) {
          return true;
       }
 
@@ -3790,6 +3950,38 @@ public final class MapScreen extends AtlasScreen {
             this.seed.restyle();
          }
       }
+   }
+
+   private Edge edgeNow() {
+      if (this.map == null || this.index == null || this.view != MapScreen.View.TERRAIN || (this.map.style() & COLOUR_BY) != 0 || this.map.cave() != Integer.MIN_VALUE
+         || this.editing && !Settings.edgeInEdit() || this.seed.shown() || this.spawnable.on()) {
+         return null;
+      }
+
+      return UiThemes.edge(Settings.mapEdge(), MapStyles.live().edge());
+   }
+
+   record Shown(Tex picture, LiveLight.Region live) {
+   }
+
+   MapScreen.Shown shownLand(int rx, int rz) {
+      MapScreen.Held held = this.tiles.get(WorldLayout.key(rx, rz));
+      Tex backup = held == null ? this.standIns.get(WorldLayout.key(rx, rz)) : null;
+      return held != null ? new MapScreen.Shown(held.id(), held.live()) : backup != null ? new MapScreen.Shown(backup, null) : null;
+   }
+
+   boolean tourEdge() {
+      return this.edge.settled();
+   }
+
+   long picturesTaken() {
+      return this.turns;
+   }
+
+   long[] exploredOnly(int rx, int rz) {
+      ExploredChunks record = this.hiddenRecord();
+      long[] bits = record == null ? null : record.bits(rx, rz);
+      return record == null ? null : bits == null ? NONE : bits;
    }
 
    private Style seedStyle = MapStyles.flat();
@@ -3877,22 +4069,8 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private boolean underRoof() {
-      int size = Math.max(1, dev.chunkatlas.minimap.Config.get().caveRoof);
-      int half = size / 2;
-      int px = this.mc.player.getBlockX();
-      int pz = this.mc.player.getBlockZ();
-      int head = this.mc.player.getBlockY() + 1;
-      net.minecraft.core.BlockPos.MutableBlockPos at = new net.minecraft.core.BlockPos.MutableBlockPos();
-      for (int dz = -half; dz <= size - 1 - half; dz++) {
-         for (int dx = -half; dx <= size - 1 - half; dx++) {
-            int top = this.mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, px + dx, pz + dz);
-            if (top <= head + 1 || !this.mc.level.getFluidState(at.set(px + dx, top - 1, pz + dz)).isEmpty()) {
-               return false;
-            }
-         }
-      }
-
-      return true;
+      return dev.chunkatlas.minimap.map.MapCache.underRoof(this.mc.level, this.mc.player.getBlockX(), this.mc.player.getBlockZ(),
+         this.mc.player.getBlockY() + 1, Math.max(1, dev.chunkatlas.minimap.Config.get().caveRoof));
    }
 
    private void autoCave() {
@@ -4012,9 +4190,24 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private void say(String text, int colour) {
+      this.bannerFile = null;
       this.banner = text;
       this.bannerColour = colour;
       this.bannerUntil = System.currentTimeMillis() + 3000L + Math.min(9000L, text.length() * 70L);
+   }
+
+   private void openBannerFile() {
+      Path file = this.bannerFile;
+      if (file == null || !PictureLink.allowed(this.mc.gameDirectory.toPath(), file)) {
+         return;
+      }
+
+      net.minecraft.network.chat.Style style = PictureLink.style(file);
+      if (tourLink != null) {
+         tourLink.accept(style);
+      } else {
+         this.clickText(style);
+      }
    }
 
    private String toolLabel(MapScreen.Tool t) {
@@ -4235,10 +4428,11 @@ public final class MapScreen extends AtlasScreen {
          this.loaded.contextRows(items, cx, cz);
          items.add(Ui.Item.separator());
          if (this.live != null) {
-            boolean known = this.teleportHeight(bx, bz) >= 0;
+            int ground = this.teleportHeight(bx, bz);
+            boolean known = ground >= 0;
             items.add(new Ui.Item(Ui.t(known ? "chunkatlas.context.teleport" : "chunkatlas.context.teleport_guess"), null, this.canTeleport() ? () -> this.teleport(bx, bz) : null));
             String dim = this.dimension;
-            int by = this.mc.player != null && Ids.of(this.mc.player.level().dimension()).equals(dim) ? this.mc.player.getBlockY() : 64;
+            int by = known ? ground : this.mc.player != null && Ids.of(this.mc.player.level().dimension()).equals(dim) ? this.mc.player.getBlockY() : 64;
             items.add(new Ui.Item(Ui.t("chunkatlas.context.waypoint"), null, this.mc.player == null ? null : () -> {
                this.keep = true;
                Game.open(this.mc, dev.chunkatlas.minimap.gui.WaypointsScreen.adding(this, bx, by, bz, dim));
@@ -4279,17 +4473,19 @@ public final class MapScreen extends AtlasScreen {
       } : null));
       long[] there = this.index == null ? null : this.index.present().get(WorldLayout.key(cx >> 5, cz >> 5));
       items.add(new Ui.Item(Ui.t("chunkatlas.context.select_region"), null, there == null ? null : () -> sel.add(cx >> 5, cz >> 5, there)));
+      String fixed = this.viewOnly == null ? null : OutsideView.why();
+      boolean change = has && this.pick == null && fixed == null;
       boolean guarded = has && this.guarded().contains(cx, cz);
-      items.add(new Ui.Item(Ui.t(guarded ? "chunkatlas.protect.remove" : "chunkatlas.protect.add"), null, has && this.pick == null ? () -> {
+      items.add(new Ui.Item(Ui.t(guarded ? "chunkatlas.protect.remove" : "chunkatlas.protect.add"), null, change ? () -> {
          ChunkSelection one = new ChunkSelection();
          one.add(cx, cz);
          ChunkSelection keep = this.selections.put(this.dimension, one);
          this.protect(!guarded);
          this.selections.put(this.dimension, keep == null ? new ChunkSelection() : keep);
-      } : null));
+      } : null).withTip(fixed));
       boolean local = !this.onServer();
-      items.add(new Ui.Item(Ui.t("chunkatlas.nbt.menu"), null, has && local && this.pick == null ? () -> this.openNbt(cx, cz) : null));
-      items.add(new Ui.Item(Ui.t("chunkatlas.fields.menu"), null, has && (local || ForceLoad.onServer()) && this.pick == null && this.job == null ? () -> {
+      items.add(new Ui.Item(Ui.t("chunkatlas.nbt.menu"), null, change && local ? () -> this.openNbt(cx, cz) : null).withTip(fixed));
+      items.add(new Ui.Item(Ui.t("chunkatlas.fields.menu"), null, change && (local || ForceLoad.onServer()) && this.job == null ? () -> {
          ChunkSelection keep = this.selections.get(this.dimension);
          if (keep == null || !keep.contains(cx, cz)) {
             ChunkSelection one = new ChunkSelection();
@@ -4298,17 +4494,17 @@ public final class MapScreen extends AtlasScreen {
          }
 
          this.openFields();
-      } : null));
+      } : null).withTip(fixed));
       items.add(Ui.Item.separator());
       items.add(new Ui.Item(Ui.t("chunkatlas.context.copy_coords"), null, copyCoords));
       items.add(new Ui.Item(Ui.t("chunkatlas.context.measure"), null, measure));
       items.add(Ui.Item.separator());
-      items.add(Ui.Item.danger(Ui.t("chunkatlas.context.delete_chunk"), MapKey.DELETE.keyName(), has && this.pick == null && this.job == null ? () -> {
+      items.add(Ui.Item.danger(Ui.t("chunkatlas.context.delete_chunk"), MapKey.DELETE.keyName(), change && this.job == null ? () -> {
          ChunkSelection one = new ChunkSelection();
          one.add(cx, cz);
          this.selections.put(this.dimension, one);
          this.plan(ChunkEdits.Kind.DELETE);
-      } : null));
+      } : null).withTip(fixed));
       return items;
    }
 
@@ -4321,7 +4517,9 @@ public final class MapScreen extends AtlasScreen {
       int cz = Math.floorDiv(bz, 16);
       if (this.mc.level != null && this.mc.player != null && Ids.of(this.mc.player.level().dimension()).equals(this.dimension)
          && this.mc.level.getChunkSource().hasChunk(cx, cz)) {
-         return this.mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz);
+         int none = dev.chunkatlas.port.Heights.min(this.mc.level) - 1;
+         int top = dev.chunkatlas.minimap.map.MapCache.topBelowLeaves(this.mc.level, bx, bz, none);
+         return top == none ? -1 : top + 1;
       }
 
       if (this.index != null && this.index.has(cx, cz) && this.index.dimension() != null) {
@@ -4356,8 +4554,8 @@ public final class MapScreen extends AtlasScreen {
          }
       }
 
-      this.onClose();
       this.mc.player.connection.sendCommand(command);
+      this.onClose();
    }
 
    private List<List<Ui.Item>> layerColumns() {
@@ -4866,14 +5064,17 @@ public final class MapScreen extends AtlasScreen {
          this.submit(() -> {
             String said;
             boolean ok = false;
+            java.nio.file.Path folder = null;
             try {
                dev.chunkatlas.engine.ClipArchive.Archive a = dev.chunkatlas.engine.ClipArchive.read(data, Integer.MAX_VALUE);
-               java.nio.file.Path folder = ChunkClips.freshClipboard(this.home);
+               folder = ChunkClips.newClipboard(this.home);
                dev.chunkatlas.engine.ClipArchive.toClip(a, folder, "Clipboard");
+               ChunkClips.useClipboard(this.home, folder);
                said = Ui.plural("chunkatlas.paste.copied", a.entries().size(), MapKey.PASTE.keyName());
                ok = true;
             } catch (java.io.IOException | RuntimeException e) {
                said = Ui.t("chunkatlas.server.unreadable");
+               ChunkClips.discard(folder);
             }
 
             String s = said;
@@ -4951,7 +5152,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private void startPaste() {
-      if (this.job != null || this.index == null || this.map == null) {
+      if (this.job != null || this.index == null || this.map == null || this.saidViewOnly()) {
          return;
       }
 
@@ -4974,7 +5175,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    void startPaste(ChunkClips.Clip clip, ChunkSelection chunks, WorldLayout.Dimension sourceDimension) {
-      if (clip == null || chunks == null || chunks.isEmpty()) {
+      if (clip == null || chunks == null || chunks.isEmpty() || this.saidViewOnly()) {
          return;
       }
 
@@ -5344,7 +5545,7 @@ public final class MapScreen extends AtlasScreen {
 
    private void changeFields(dev.chunkatlas.engine.ChunkFields.Changes changes, Boolean force) {
       ChunkSelection sel = this.selections.get(this.dimension);
-      if (sel != null && !sel.isEmpty() && this.index != null && this.map != null) {
+      if (sel != null && !sel.isEmpty() && this.index != null && this.map != null && !this.saidViewOnly()) {
          ConfirmEditScreen.Also also = force == null ? null : ForceLoad.change(this, this.index.dimension(), sel.copy(), force, this.map.markers().dataVersion());
          if (changes == null) {
             if (also != null) {
@@ -5410,7 +5611,7 @@ public final class MapScreen extends AtlasScreen {
 
    void rewrite(ChunkSelection chunks, ChunkCopy.Transform t, int blend, boolean smart, Integer lift, ConfirmEditScreen.Also also, Consumer<String> onFail) {
       WorldMap.Index i = this.index;
-      if (chunks.isEmpty() || i == null || this.map == null || this.job != null) {
+      if (this.viewOnly != null || chunks.isEmpty() || i == null || this.map == null || this.job != null) {
          if (onFail != null) {
             onFail.accept(Ui.t("chunkatlas.fields.failed"));
          }
@@ -5533,7 +5734,8 @@ public final class MapScreen extends AtlasScreen {
       }
 
       this.keep = true;
-      Game.open(this.mc, new ExportScreen(this, sel.copy(), this.name == null ? "Export" : this.name, (n, world) -> this.exportChunks(n, world ? Out.WORLD : Out.CLIP)));
+      Game.open(this.mc, new ExportScreen(this, sel.copy(), this.name == null ? "Export" : this.name, (n, world) -> this.exportChunks(n, world ? Out.WORLD : Out.CLIP))
+         .noWorld(this.viewOnly == null || this.viewOnly.noNewWorld() == null ? null : Ui.t(this.viewOnly.noNewWorld())));
    }
 
    private enum Out {
@@ -5543,6 +5745,10 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private void exportChunks(String label, Out out) {
+      this.exportChunks(label, out, null);
+   }
+
+   private void exportChunks(String label, Out out, Runnable then) {
       boolean newWorld = out == Out.WORLD;
       ChunkSelection sel = this.selections.get(this.dimension);
       WorldMap.Index i = this.index;
@@ -5565,9 +5771,9 @@ public final class MapScreen extends AtlasScreen {
          try {
             Path world = this.worldFolder.toRealPath();
             dest = switch (out) {
-               case WORLD -> ChunkClips.newWorld(world.getParent(), world, label);
+               case WORLD -> ChunkClips.newWorld(this.viewOnly != null ? OutsideView.saves() : world.getParent(), world, label);
                case CLIP -> ChunkClips.create(this.home, label);
-               case CLIPBOARD -> ChunkClips.freshClipboard(this.home);
+               case CLIPBOARD -> ChunkClips.newClipboard(this.home);
             };
             WorldLayout.Dimension into = newWorld ? ChunkClips.sameDimensionIn(dest, world, d) : ChunkClips.dimension(dest);
             ChunkEdits.Plan plan = ChunkCopy.plan(
@@ -5589,10 +5795,18 @@ public final class MapScreen extends AtlasScreen {
                   if (!newWorld) {
                      ChunkClips.describe(dest, label, source, dimension, written, version);
                   }
+
+                  if (out == Out.CLIPBOARD) {
+                     ChunkClips.useClipboard(this.home, dest);
+                  }
                }
             }
          } catch (java.io.IOException | RuntimeException e) {
             problem = Message.of("chunkatlas.export.failed");
+         }
+
+         if (problem != null && out == Out.CLIPBOARD) {
+            ChunkClips.discard(dest);
          }
 
          Message failed = problem;
@@ -5605,7 +5819,16 @@ public final class MapScreen extends AtlasScreen {
 
             if (failed != null) {
                this.say(Ui.t(failed), Ui.YELLOW);
+            } else if (then != null) {
+               if (mine == this.run) {
+                  then.run();
+               }
             } else {
+               if (out == Out.CLIPBOARD && this.viewOnly != null) {
+                  this.say(Ui.plural("chunkatlas.open.copied", count), Ui.GREEN);
+                  return;
+               }
+
                if (out == Out.CLIPBOARD) {
                   this.say(Ui.plural("chunkatlas.paste.copied", count, MapKey.PASTE.keyName()), Ui.GREEN);
                   return;
@@ -5618,7 +5841,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private void copyFrom() {
-      if (this.pick == null && this.job == null && this.map != null && this.index != null) {
+      if (this.pick == null && this.job == null && this.map != null && this.index != null && !this.saidViewOnly()) {
          int version = this.live != null ? Version.dataVersion() : this.map.markers().dataVersion();
          this.keep = true;
          CopyChunks.start(new CopyChunks.Target(this, this.home, this.worldFolder, this.name, this.index.dimension(), version));
@@ -5628,9 +5851,81 @@ public final class MapScreen extends AtlasScreen {
    private void copyNext() {
       ChunkSelection sel = this.selections.get(this.dimension);
       if (this.pick != null && this.job == null && this.map != null && this.index != null && sel != null && !sel.isEmpty()) {
+         if (this.viewOnly != null) {
+            this.exportChunks("Clipboard", Out.CLIPBOARD, () -> this.pick.copied(this));
+            return;
+         }
+
          this.keep = true;
          this.pick.next(this, this.worldFolder, this.name, this.index.dimension(), sel.copy(), this.map.markers().dataVersion());
       }
+   }
+
+   private boolean saidViewOnly() {
+      if (this.viewOnly != null) {
+         this.say(OutsideView.why(), Ui.YELLOW);
+      }
+
+      return this.viewOnly != null;
+   }
+
+   @Override
+   public void onFilesDrop(List<Path> dropped) {
+      if (this.job != null) {
+         return;
+      }
+
+      this.menu = MapScreen.Menu.NONE;
+      MapScreen.Job j = new MapScreen.Job(Ui.t("chunkatlas.open.reading"), 0, true);
+      this.job = j;
+      OutsideView.read(dropped, percent -> {
+         j.total = 100;
+         j.progress = () -> percent;
+      }, () -> this.job != j, found -> {
+         this.job = null;
+         this.dropped(found);
+      }, why -> {
+         this.job = null;
+         this.say(why, Ui.YELLOW);
+      });
+   }
+
+   private void dropped(OutsideView.Found found) {
+      Path target = this.pick != null ? this.pick.target().world() : this.worldFolder;
+      if (found.is(this.worldFolder) || found.is(target)) {
+         found.files().close(this.home);
+         this.say(Ui.t("chunkatlas.open.already"), Ui.GREY);
+      } else if (this.viewOnly == null && this.pick == null) {
+         this.keep = true;
+         Game.open(this.mc, new OutsideCard(this, found));
+      } else {
+         MapScreen next = found.map(this.parent);
+         next.pick = this.pick;
+         Game.open(this.mc, next);
+      }
+   }
+
+   void importFrom(OutsideView.Found found) {
+      MapScreen source = found.map(this);
+      int version = this.live != null ? Version.dataVersion() : this.map.markers().dataVersion();
+      source.pick = new CopyChunks.Pick(new CopyChunks.Target(this, this.home, this.worldFolder, this.name, this.index.dimension(), version), this);
+      Game.open(this.mc, source);
+   }
+
+   String noImport(OutsideFiles from) {
+      if (this.map == null || this.index == null) {
+         return Ui.t("chunkatlas.map.note.reading_world");
+      } else if (this.onServer()) {
+         return Ui.t("chunkatlas.open.import.server");
+      } else if (!this.editShown()) {
+         return Ui.t("chunkatlas.open.import.hidden");
+      } else if (!this.canEdit()) {
+         return Ui.t("chunkatlas.map.mode.edit.off");
+      }
+
+      int version = this.live != null ? Version.dataVersion() : this.map.markers().dataVersion();
+      return version > 0 && from.version() > version
+         ? Ui.t("chunkatlas.copy.refuse.newer", OutsideView.name(from), Ui.version(from.version()), this.name, Ui.version(version)) : null;
    }
 
    private void savePicture() {
@@ -5647,7 +5942,15 @@ public final class MapScreen extends AtlasScreen {
       return sel != null && !sel.isEmpty();
    }
 
-   private int[] pictureBox(int area) {
+   PictureView pictureView() {
+      return this.lean() > 0.0 && PictureView.LEANING.usable() ? PictureView.LEANING : PictureView.FLAT;
+   }
+
+   private Style pictureStyle(PictureView view) {
+      return this.map.in(view == PictureView.LEANING ? MapStyles.leaning() : MapStyles.now().flat(), this.dimension);
+   }
+
+   private int[] pictureBox(int area, PictureView view) {
       if (this.index == null) {
          return null;
       }
@@ -5675,11 +5978,12 @@ public final class MapScreen extends AtlasScreen {
          box[3] = Math.max(box[3], (int)key.longValue());
       }
 
-      return box[0] == Integer.MAX_VALUE ? null : new int[]{box[0] * 512, box[1] * 512, box[2] * 512 + 512, box[3] * 512 + 512};
+      int north = view == PictureView.LEANING ? 512 : 0;
+      return box[0] == Integer.MAX_VALUE ? null : new int[]{box[0] * 512, box[1] * 512 - north, box[2] * 512 + 512, box[3] * 512 + 512};
    }
 
-   PictureSize pictureSize(int area, int scale) {
-      int[] b = this.pictureBox(area);
+   PictureSize pictureSize(int area, int scale, PictureView view) {
+      int[] b = this.pictureBox(area, view);
       if (b == null) {
          return null;
       }
@@ -5687,14 +5991,14 @@ public final class MapScreen extends AtlasScreen {
       return PictureSize.forScale(scale, b[0], b[1], b[2], b[3], this.zoom);
    }
 
-   void savePicture(int area, int scale, boolean marks) {
+   void savePicture(int area, int scale, boolean marks, PictureView view) {
       WorldMap.Index i = this.index;
       WorldMap m = this.map;
       if (i == null || m == null || this.job != null || i.present().isEmpty()) {
          return;
       }
 
-      PictureSize size = this.pictureSize(area, scale);
+      PictureSize size = this.pictureSize(area, scale, view);
       if (size == null) {
          return;
       }
@@ -5713,7 +6017,17 @@ public final class MapScreen extends AtlasScreen {
       int endX = x0 + width * px;
       int endZ = z0 + height * px;
       List<Long> regions = new ArrayList<>();
-      for (Long key : this.shownRegions().keySet()) {
+      Style style = this.pictureStyle(view);
+      Set<Long> land = new HashSet<>(i.regions().keySet());
+      land.addAll(this.liveTiles.regionKeys());
+      for (Long key : new HashSet<>(land)) {
+         if (view == PictureView.LEANING) {
+            land.add(WorldLayout.key((int)(key >> 32), (int)key.longValue() - 1));
+            land.add(WorldLayout.key((int)(key >> 32), (int)key.longValue() + 1));
+         }
+      }
+
+      for (Long key : land) {
          int rx = (int)(key >> 32);
          int rz = (int)key.longValue();
          if (rx * 512 < endX && rx * 512 + 512 > x0 && rz * 512 < endZ && rz * 512 + 512 > z0) {
@@ -5747,7 +6061,7 @@ public final class MapScreen extends AtlasScreen {
 
                int rx = (int)(key >> 32);
                int rz = (int)key.longValue();
-               Tile t = m.tileNow(i, key, level);
+               Tile t = m.tileNow(i, key, level, style);
                long[] mask = only == null ? null : only.bits(rx, rz);
                if (t != null && (only == null || mask != null)) {
                   int fromX = Math.max(0, Math.floorDiv(rx * 512 - x0, px));
@@ -5806,7 +6120,14 @@ public final class MapScreen extends AtlasScreen {
             if (this.job == j && mine == this.run) {
                this.job = null;
                if (saved) {
-                  this.say(Ui.t("chunkatlas.picture.saved", file.getFileName().toString()), Ui.GREEN);
+                  String name = file.getFileName().toString();
+                  String text = Ui.t("chunkatlas.picture.saved", name);
+                  this.say(text, Ui.GREEN);
+                  this.bannerFile = file;
+                  this.bannerName = name;
+                  if (this.live != null && this.mc.player != null) {
+                     this.mc.player.sendSystemMessage(PictureLink.line(text, name, file));
+                  }
                } else if (!j.cancelled) {
                   this.say(Ui.t("chunkatlas.picture.failed"), Ui.YELLOW);
                }
@@ -5887,7 +6208,7 @@ public final class MapScreen extends AtlasScreen {
 
    private void protect(boolean on) {
       ChunkSelection sel = this.selections.get(this.dimension);
-      if (sel == null || sel.isEmpty()) {
+      if (sel == null || sel.isEmpty() || this.saidViewOnly()) {
          return;
       }
 
@@ -6456,6 +6777,10 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private void plan(ChunkEdits.Kind kind) {
+      if (this.saidViewOnly()) {
+         return;
+      }
+
       if (this.onServer()) {
          this.planOnServer(kind);
          return;
@@ -6528,6 +6853,10 @@ public final class MapScreen extends AtlasScreen {
    }
 
    private void undo() {
+      if (this.saidViewOnly()) {
+         return;
+      }
+
       if (!this.pending.isEmpty()) {
          this.undoPending();
          return;
@@ -6672,9 +7001,9 @@ public final class MapScreen extends AtlasScreen {
       return this.seedPanel;
    }
 
-   TasksPanel tasksPanel() {
+   GeneratePanel tasksPanel() {
       if (this.tasksPanel == null) {
-         this.tasksPanel = new TasksPanel(this, this.font);
+         this.tasksPanel = new GeneratePanel(this, this.font);
       }
 
       return this.tasksPanel;
@@ -6685,11 +7014,19 @@ public final class MapScreen extends AtlasScreen {
    }
 
    boolean tasksOffline() {
-      return this.live == null && !this.liveMap() && this.pick == null && dev.chunkatlas.GenerateFromList.possible(this.worldFolder);
+      return this.live == null && this.viewOnly == null && !this.liveMap() && this.pick == null && dev.chunkatlas.GenerateFromList.possible(this.worldFolder);
    }
 
    public void showTasks() {
-      this.tasksPanel().open(0);
+      this.tasksPanel().open(false);
+   }
+
+   double[] freeView(int panel) {
+      double left = Math.min(this.mapLeft + Glass.MARGIN + panel, this.mapRight - 1.0);
+      return new double[]{
+         this.cx + ((left + this.mapRight) / 2.0 - this.mapCx()) / this.zoom, this.cz + ((this.mapTop + this.mapBottom) / 2.0 - this.mapCy()) / this.zoom,
+         (this.mapRight - left) / this.zoom, (this.mapBottom - this.mapTop) / this.zoom
+      };
    }
 
    private boolean seedPanelShown() {
@@ -6951,7 +7288,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    String tourHeld() {
-      return this.tiles.size() + " pictures, " + this.backups.size() + " backups, " + this.heldPixels + " pixels held, level " + this.level() + ", zoom " + this.zoom;
+      return this.tiles.size() + " pictures, " + this.standIns.size() + " backups, " + this.heldPixels + " pixels held, level " + this.level() + ", zoom " + this.zoom;
    }
 
    void tourTool(String name) {
@@ -7102,6 +7439,10 @@ public final class MapScreen extends AtlasScreen {
       return this.pasteChunks != null;
    }
 
+   void tourCopyNext() {
+      this.copyNext();
+   }
+
    void tourCopyFrom() {
       this.copyFrom();
    }
@@ -7213,6 +7554,10 @@ public final class MapScreen extends AtlasScreen {
       return this.menu == MapScreen.Menu.NONE || this.menuW == 0 ? null : new int[]{this.menuX + 20, this.menuY + Glass.INSET + n * 14 + 7};
    }
 
+   double[] tourScreen(double x, double z) {
+      return new double[]{this.screenX(x), this.screenY(z)};
+   }
+
    int[] tourButton(String id) {
       for (Glass.Bar bar : new Glass.Bar[]{this.side, this.dock, this.commands}) {
          if (bar != null && bar.box(id) != null) {
@@ -7303,7 +7648,7 @@ public final class MapScreen extends AtlasScreen {
    }
 
    void tourPicture() {
-      this.savePicture(Settings.pictureArea(), Settings.pictureScale(), Settings.pictureMarks());
+      this.savePicture(Settings.pictureArea(), Settings.pictureScale(), Settings.pictureMarks(), this.pictureView());
    }
 
    boolean tourIdle() {
@@ -7352,6 +7697,21 @@ public final class MapScreen extends AtlasScreen {
 
    void tourOpenShrink() {
       this.openShrink();
+   }
+
+   boolean tourClickLink() {
+      if (this.bannerAt == null) {
+         return false;
+      }
+
+      for (int n = this.hits.size() - 1; n >= 0; n--) {
+         if (this.hits.get(n).has(this.bannerAt[0], this.bannerAt[1])) {
+            this.hits.get(n).action().run();
+            return true;
+         }
+      }
+
+      return false;
    }
 
    String tourBanner() {
@@ -7451,6 +7811,8 @@ public final class MapScreen extends AtlasScreen {
             if (button == InputConstants.MOUSE_BUTTON_RIGHT) {
                this.openContext(x, y);
                return true;
+            } else if (left && !this.space && this.tasksShown() && this.tasksPanel.grab(this.taskView(), x, y)) {
+               d = MapScreen.Drag.AREA;
             } else if (button == InputConstants.MOUSE_BUTTON_MIDDLE || left && (!this.editing || this.space || this.tool == MapScreen.Tool.HAND)) {
                d = MapScreen.Drag.PAN;
             } else if (left) {
@@ -7530,6 +7892,14 @@ public final class MapScreen extends AtlasScreen {
          this.dragMoved = true;
       }
 
+      if (this.drag == MapScreen.Drag.AREA) {
+         if (this.dragMoved) {
+            this.tasksPanel.drag(this.taskView(), this.dragX1, this.dragY1);
+         }
+
+         return true;
+      }
+
       if (this.drag == MapScreen.Drag.PAN) {
          this.cx = this.cx - dx / this.zoom;
          this.cz = this.cz - dy / this.zoom;
@@ -7550,7 +7920,7 @@ public final class MapScreen extends AtlasScreen {
          return super.onRelease(mouseX, mouseY, mouseButton);
       }
 
-      if (d == MapScreen.Drag.PAN || d == MapScreen.Drag.PAINT || d == MapScreen.Drag.ERASE) {
+      if (d == MapScreen.Drag.PAN || d == MapScreen.Drag.AREA || d == MapScreen.Drag.PAINT || d == MapScreen.Drag.ERASE) {
          return true;
       }
 
@@ -7765,6 +8135,7 @@ public final class MapScreen extends AtlasScreen {
    private enum Drag {
       NONE,
       CAVE_Y,
+      AREA,
       PAN,
       SELECT,
       UNSELECT,
@@ -7777,7 +8148,7 @@ public final class MapScreen extends AtlasScreen {
    Object[] heldTile(int rx, int rz) {
       MapScreen.Held h = this.tiles.get(WorldLayout.key(rx, rz));
       if (h == null) {
-         Tex backup = this.backups.get(WorldLayout.key(rx, rz));
+         Tex backup = this.standIns.get(WorldLayout.key(rx, rz));
          return backup == null ? null : new Object[]{backup, backup.width()};
       }
 
@@ -7786,7 +8157,7 @@ public final class MapScreen extends AtlasScreen {
 
    boolean drawLit(Gfx g, int rx, int rz, int x, int z, int size) {
       MapScreen.Held h = this.tiles.get(WorldLayout.key(rx, rz));
-      Tex backup = h == null ? this.backups.get(WorldLayout.key(rx, rz)) : null;
+      Tex backup = h == null ? this.standIns.get(WorldLayout.key(rx, rz)) : null;
       if (this.map == null || !this.map.painted().isBare() || !LiveLight.works() || h == null && backup == null || h != null && h.live() == null) {
          return false;
       }
@@ -7861,7 +8232,7 @@ public final class MapScreen extends AtlasScreen {
       return this.liveTiles;
    }
 
-   GenerateView tourGenerate() {
+   GenerateView generateView() {
       return this.generate;
    }
 
@@ -7893,6 +8264,10 @@ public final class MapScreen extends AtlasScreen {
 
       void close() {
          this.id.close();
+         this.closeLight();
+      }
+
+      void closeLight() {
          if (this.water != null) {
             this.water.close();
          }

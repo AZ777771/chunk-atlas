@@ -315,6 +315,7 @@ public final class AtlasNet {
       public static final int AT_ONCE = 4;
       public static final int BORDER_SET = 5;
       public static final int BORDER_CLEAR = 6;
+      public static final int OLD_SET_BORDER = 2;
       public static final Type<TaskCommand> TYPE = Net.type("task");
       public static final Net.Codec<TaskCommand> CODEC = Net.codec(
          (buf, r) -> {

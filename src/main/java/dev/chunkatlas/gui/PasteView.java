@@ -357,23 +357,25 @@ final class PasteView {
 
    int[] drawScreen(Gfx g, ChunkSelection shown, int dx, int dz, int blend) {
       int[] label = null;
+      int one = ScreenPixels.begin(g);
       Rings r = this.rings;
       if (blend > 0 && r != null && r.blend() == blend) {
          int ox = dx - r.dx();
          int oz = dz - r.dz();
-         this.edges(g, r.band(), ox, oz, MapInk.PASTE_BAND_EDGE | MapInk.SELECTED, false);
-         this.hatch(g, r.ring(), ox, oz);
-         this.edges(g, r.ring(), ox, oz, 0xFF000000 | MapInk.SELECTED, true);
+         this.edges(g, r.band(), ox, oz, MapInk.PASTE_BAND_EDGE | MapInk.SELECTED, false, one);
+         this.hatch(g, r.ring(), ox, oz, one);
+         this.edges(g, r.ring(), ox, oz, 0xFF000000 | MapInk.SELECTED, true, one);
          if (r.corner() != null) {
             label = new int[]{(int)Math.floor(this.map.seedScreenX((r.corner()[0] + ox) * 16.0)), (int)Math.floor(this.map.seedScreenY((r.corner()[1] + oz) * 16.0))};
          }
       }
 
-      this.edges(g, shown, 0, 0, MapInk.EDGE, true);
+      this.edges(g, shown, 0, 0, MapInk.EDGE, true, one);
+      g.pop();
       return label;
    }
 
-   private void hatch(Gfx g, ChunkSelection sel, int ox, int oz) {
+   private void hatch(Gfx g, ChunkSelection sel, int ox, int oz, int one) {
       Tex tex = this.dotTexture();
       int top = this.map.seedTop();
       int bottom = this.map.seedBottom();
@@ -389,9 +391,9 @@ final class PasteView {
 
          long[] bits = sel.bits(rx, rz);
          for (int row = 0; row < 32; row++) {
-            int y0 = (int)Math.floor(this.map.seedScreenY(bz + row * 16.0));
-            int y1 = (int)Math.floor(this.map.seedScreenY(bz + row * 16.0 + 16.0));
-            if (y1 < top || y0 > bottom || y1 <= y0) {
+            int y0 = ScreenPixels.at(this.map.seedScreenY(bz + row * 16.0));
+            int y1 = ScreenPixels.at(this.map.seedScreenY(bz + row * 16.0 + 16.0));
+            if (y1 < top * one || y0 > bottom * one || y1 <= y0) {
                continue;
             }
 
@@ -408,21 +410,10 @@ final class PasteView {
                   col++;
                }
 
-               int x0 = (int)Math.floor(this.map.seedScreenX(bx + start * 16.0));
-               int x1 = (int)Math.floor(this.map.seedScreenX(bx + col * 16.0));
-               this.dotted(g, tex, Math.max(x0, -4), Math.max(y0, top - 4), Math.min(x1, width + 4), Math.min(y1, bottom + 4));
+               int x0 = ScreenPixels.at(this.map.seedScreenX(bx + start * 16.0));
+               int x1 = ScreenPixels.at(this.map.seedScreenX(bx + col * 16.0));
+               ScreenPixels.pattern(g, tex, DOTS, 4, 0, Math.max(x0, -4 * one), Math.max(y0, (top - 4) * one), Math.min(x1, (width + 4) * one), Math.min(y1, (bottom + 4) * one), one);
             }
-         }
-      }
-   }
-
-   private void dotted(Gfx g, Tex tex, int x0, int y0, int x1, int y1) {
-      int tile = DOTS - 8;
-      for (int y = y0; y < y1; y += tile) {
-         for (int x = x0; x < x1; x += tile) {
-            int w = Math.min(tile, x1 - x);
-            int h = Math.min(tile, y1 - y);
-            g.blit(tex, x, y, Math.floorMod(x, 4), Math.floorMod(y, 4), w, h, w, h, DOTS, DOTS);
          }
       }
    }
@@ -449,7 +440,7 @@ final class PasteView {
       return this.dots;
    }
 
-   private void edges(Gfx g, ChunkSelection sel, int ox, int oz, int colour, boolean dashed) {
+   private void edges(Gfx g, ChunkSelection sel, int ox, int oz, int colour, boolean dashed, int one) {
       double px = this.map.seedZoom() * 16.0;
       if (px < 2.0) {
          return;
@@ -475,53 +466,53 @@ final class PasteView {
 
             int cx = rx * 32 + (i & 31);
             int cz = rz * 32 + (i >> 5);
-            int x0 = (int)Math.floor(this.map.seedScreenX((cx + ox) * 16.0));
-            int y0 = (int)Math.floor(this.map.seedScreenY((cz + oz) * 16.0));
-            int x1 = (int)Math.floor(this.map.seedScreenX((cx + ox) * 16.0 + 16.0));
-            int y1 = (int)Math.floor(this.map.seedScreenY((cz + oz) * 16.0 + 16.0));
-            if (x1 < 0 || x0 > width || y1 < top || y0 > bottom) {
+            int x0 = ScreenPixels.at(this.map.seedScreenX((cx + ox) * 16.0));
+            int y0 = ScreenPixels.at(this.map.seedScreenY((cz + oz) * 16.0));
+            int x1 = ScreenPixels.at(this.map.seedScreenX((cx + ox) * 16.0 + 16.0));
+            int y1 = ScreenPixels.at(this.map.seedScreenY((cz + oz) * 16.0 + 16.0));
+            if (x1 < 0 || x0 > width * one || y1 < top * one || y0 > bottom * one) {
                continue;
             }
 
             if (!sel.contains(cx, cz - 1)) {
-               line(g, x0, y0, x1 + 1, true, colour, dashed);
+               line(g, x0, y0, x1 + one, true, colour, dashed, one);
             }
 
             if (!sel.contains(cx, cz + 1)) {
-               line(g, x0, y1, x1 + 1, true, colour, dashed);
+               line(g, x0, y1, x1 + one, true, colour, dashed, one);
             }
 
             if (!sel.contains(cx - 1, cz)) {
-               line(g, x0, y0, y1 + 1, false, colour, dashed);
+               line(g, x0, y0, y1 + one, false, colour, dashed, one);
             }
 
             if (!sel.contains(cx + 1, cz)) {
-               line(g, x1, y0, y1 + 1, false, colour, dashed);
+               line(g, x1, y0, y1 + one, false, colour, dashed, one);
             }
          }
       }
    }
 
-   private static void line(Gfx g, int x, int y, int end, boolean across, int colour, boolean dashed) {
+   private static void line(Gfx g, int x, int y, int end, boolean across, int colour, boolean dashed, int one) {
       int from = across ? x : y;
       if (!dashed) {
          if (across) {
-            g.fill(x, y, end, y + 1, colour);
+            g.fill(x, y, end, y + one, colour);
          } else {
-            g.fill(x, y, x + 1, end, colour);
+            g.fill(x, y, x + one, end, colour);
          }
 
          return;
       }
 
       for (int a = from; a < end; ) {
-         int phase = Math.floorMod(a, 6);
-         int b = Math.min(end, a + (phase < 3 ? 3 - phase : 6 - phase));
-         if (phase < 3) {
+         int phase = Math.floorMod(a, 6 * one);
+         int b = Math.min(end, a + (phase < 3 * one ? 3 * one - phase : 6 * one - phase));
+         if (phase < 3 * one) {
             if (across) {
-               g.fill(a, y, b, y + 1, colour);
+               g.fill(a, y, b, y + one, colour);
             } else {
-               g.fill(x, a, x + 1, b, colour);
+               g.fill(x, a, x + one, b, colour);
             }
          }
 

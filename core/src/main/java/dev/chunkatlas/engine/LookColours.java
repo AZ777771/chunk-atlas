@@ -12,14 +12,16 @@ import java.util.TreeMap;
 
 public final class LookColours {
    public static final int NONE = -1;
+   private static final int CLOUDS = Integer.MIN_VALUE;
    private static final int USUAL_FOG = 0xC0D8FF;
+   private static final int CLOSED_FOG = 0x302821;
    private static final int USUAL_SKY = 0x78A7FF;
    private static final int USUAL_WATER_FOG = 0x050533;
    private static final int USUAL_AMBIENT = 0x808080;
    private static final double[] USUAL_HUE = hue(USUAL_SKY);
 
    public record Dimension(
-      int fog, int sky, int waterFog, int ambient, int skyLight, double fogEnd, boolean hasSkyLight, boolean ownSkybox, int lowest, int sea
+      int fog, int sky, int waterFog, int ambient, int skyLight, double fogEnd, boolean hasSkyLight, boolean ownSkybox, int lowest, int sea, double clouds
    ) {
    }
 
@@ -35,6 +37,7 @@ public final class LookColours {
    final int glow;
    final int hazeTop;
    final int hazeDeep;
+   final double clouds;
    private final int[] biomes;
    private final long id;
    private final Dimension dimension;
@@ -42,10 +45,12 @@ public final class LookColours {
 
    public LookColours(Dimension d, Map<Integer, Biome> biomes) {
       this.open = d.hasSkyLight && !d.ownSkybox;
-      this.fog = d.fog != NONE ? d.fog : !d.hasSkyLight && d.ambient != NONE ? d.ambient : USUAL_FOG;
+      boolean shut = !d.hasSkyLight && !d.ownSkybox;
+      this.fog = d.fog != NONE && !(shut && d.fog == USUAL_FOG) ? d.fog : !d.hasSkyLight && d.ambient != NONE ? d.ambient : shut ? CLOSED_FOG : USUAL_FOG;
       this.sky = d.sky == NONE ? USUAL_SKY : d.sky;
       this.waterFog = d.waterFog == NONE ? USUAL_WATER_FOG : d.waterFog;
       this.glow = d.ownSkybox ? d.skyLight : NONE;
+      this.clouds = d.clouds;
       this.closed = hue(this.glow != NONE ? this.glow : d.ambient != NONE ? d.ambient : USUAL_AMBIENT);
       this.fogEnd = d.fogEnd;
       boolean sea = d.sea > d.lowest;
@@ -70,10 +75,20 @@ public final class LookColours {
       this.given = Map.copyOf(biomes);
    }
 
+   boolean ownSkybox() {
+      return this.dimension.ownSkybox;
+   }
+
+   int sea() {
+      return this.dimension.sea > this.dimension.lowest ? this.dimension.sea : Integer.MIN_VALUE;
+   }
+
    byte[] write() {
       ByteArrayOutputStream bytes = new ByteArrayOutputStream(4096);
       try (DataOutputStream out = new DataOutputStream(bytes)) {
          Dimension d = this.dimension;
+         out.writeInt(CLOUDS);
+         out.writeDouble(d.clouds);
          for (int v : new int[]{d.fog, d.sky, d.waterFog, d.ambient, d.skyLight, d.lowest, d.sea}) {
             out.writeInt(v);
          }
@@ -100,11 +115,14 @@ public final class LookColours {
    static LookColours read(byte[] from) {
       try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(from))) {
          int[] v = new int[7];
-         for (int i = 0; i < v.length; i++) {
+         v[0] = in.readInt();
+         double clouds = v[0] == CLOUDS ? in.readDouble() : CloudSky.HEIGHT;
+         v[0] = v[0] == CLOUDS ? in.readInt() : v[0];
+         for (int i = 1; i < v.length; i++) {
             v[i] = in.readInt();
          }
 
-         Dimension d = new Dimension(v[0], v[1], v[2], v[3], v[4], in.readDouble(), in.readBoolean(), in.readBoolean(), v[5], v[6]);
+         Dimension d = new Dimension(v[0], v[1], v[2], v[3], v[4], in.readDouble(), in.readBoolean(), in.readBoolean(), v[5], v[6], clouds);
          Map<Integer, Biome> biomes = new HashMap<>();
          while (in.available() > 0) {
             int n = BiomeIndex.of(in.readUTF());
@@ -150,6 +168,10 @@ public final class LookColours {
    private int of(int biome, int what, int dimension) {
       int i = biome * 3 + what;
       return biome < 0 || i >= this.biomes.length || this.biomes[i] == NONE ? dimension : this.biomes[i];
+   }
+
+   public int fog() {
+      return this.fog;
    }
 
    int fog(int biome) {

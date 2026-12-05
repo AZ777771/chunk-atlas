@@ -87,6 +87,16 @@ public final class Surface {
       return light >> 5 & 7;
    }
 
+   private static final int FIREFLIES = 1;
+
+   public static int level(long coverLook, boolean wet, int low) {
+      return wet ? low : Look.is(coverLook, Look.FIREFLIES) ? FIREFLIES : 0;
+   }
+
+   public static boolean fireflies(int light) {
+      return level(light) == FIREFLIES;
+   }
+
    public static byte light(int light, int level) {
       return (byte)(light | (level & 7) << 5);
    }

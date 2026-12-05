@@ -9,4 +9,5 @@ out/
 docs/
 run-server/
 .claude/worktrees/
+.claude/scratch/
 logs/

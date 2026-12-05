@@ -16,6 +16,7 @@ import dev.chunkatlas.port.Packs;
 import dev.chunkatlas.port.Tex;
 import dev.chunkatlas.theme.BlockSide;
 import dev.chunkatlas.theme.Choice;
+import dev.chunkatlas.theme.Edge;
 import dev.chunkatlas.theme.Keys;
 import dev.chunkatlas.theme.Look;
 import dev.chunkatlas.theme.Piece;
@@ -46,7 +47,8 @@ public final class UiThemes {
    private static final String THEMES = "themes";
    private static final String FRAMES = "frames";
    private static final String ICON_SETS = "icons";
-   private static final Map<String, String> JSON = Map.of(THEMES, "theme.json", FRAMES, "frame.json", ICON_SETS, "icons.json");
+   private static final String EDGES = "edges";
+   private static final Map<String, String> JSON = Map.of(THEMES, "theme.json", FRAMES, "frame.json", ICON_SETS, "icons.json", EDGES, Edge.JSON);
    private static final long MOST_BYTES = 1L << 20;
    private static final long MOST_PICTURE_BYTES = 4L << 20;
    private static final String ICONS = "icon/white/";
@@ -68,6 +70,10 @@ public final class UiThemes {
    private static volatile List<ThemeFiles.Named> themes = List.of(new ThemeFiles.Named(Themes.NORMAL, "Vanilla"));
    private static volatile List<ThemeFiles.Named> frames = List.of(new ThemeFiles.Named(Choice.LINE, "Line"));
    private static volatile List<ThemeFiles.Named> iconSets = List.of();
+   private static volatile Map<String, Edge> edges = Map.of();
+   private static volatile List<ThemeFiles.Named> edgeNames = List.of();
+   private static volatile boolean edgesPending;
+   private static volatile String knownEdges = "";
    private static final Map<String, List<String>> ORDER = Map.of(
       THEMES, List.of("floating", "vanilla", "bedrock", "modern", "paper"), FRAMES, List.of("none", "line", "soft", "block", "paper", "vanilla"), ICON_SETS, List.of("coloured", "white")
    );
@@ -93,6 +99,8 @@ public final class UiThemes {
       if (!busy && (pending || wasBusy)) {
          pending = false;
          load();
+      } else if (!busy && edgesPending) {
+         loadEdges();
       } else if (!busy && Game.screen(mc) instanceof AtlasScreen && System.currentTimeMillis() - lookedAt >= LOOK_EVERY && WATCHING.compareAndSet(false, true)) {
          lookedAt = System.currentTimeMillis();
          WATCH.execute(UiThemes::watch);
@@ -131,10 +139,62 @@ public final class UiThemes {
             }
          }
 
+         if (!edgesState().equals(knownEdges)) {
+            edgesPending = true;
+         }
+
          list();
       } finally {
          WATCHING.set(false);
       }
+   }
+
+   private static String edgesState() {
+      Path all = folder().resolve(EDGES);
+      return ThemeFiles.state(all, ThemeFiles.named(all, Edge.JSON).stream().map(ThemeFiles.Named::id).toList(), all);
+   }
+
+   private static void loadEdges() {
+      edgesPending = false;
+      knownEdges = edgesState();
+      Resources all = new Resources(EDGES, false);
+      List<Source> places = List.of(new Resources(EDGES, true), new Folder(folder().resolve(EDGES), EDGES, new java.util.HashSet<>()), all);
+      java.util.Set<String> ids = new java.util.TreeSet<>();
+      all.named().forEach(n -> ids.add(n.id()));
+      ThemeFiles.named(folder().resolve(EDGES), Edge.JSON).forEach(n -> ids.add(n.id()));
+      List<Edge> found = new ArrayList<>();
+      for (String id : ids) {
+         try {
+            found.add(Edge.read(id, places, LOG::warn));
+         } catch (RuntimeException e) {
+            Edge before = edges.get(id);
+            LOG.warn("Map edge {} can't be used{}: {}", id, before == null ? "" : ", keeping it as it was", e.getMessage());
+            if (before != null) {
+               found.add(before);
+            }
+         }
+      }
+
+      found.sort(java.util.Comparator.comparing((Edge e) -> e.name, String.CASE_INSENSITIVE_ORDER).thenComparing(e -> e.id));
+      Map<String, Edge> next = new java.util.LinkedHashMap<>();
+      found.forEach(e -> next.put(e.id, e));
+      edges = next;
+      edgeNames = found.stream().map(e -> new ThemeFiles.Named(e.id, e.name)).toList();
+   }
+
+   public static List<ThemeFiles.Named> edges() {
+      return edgeNames;
+   }
+
+   public static Edge edge(String... ids) {
+      Map<String, Edge> all = edges;
+      for (String id : ids) {
+         if (all.containsKey(id)) {
+            return all.get(id);
+         }
+      }
+
+      return all.values().stream().filter(e -> e.normal).findFirst().orElse(null);
    }
 
    private static void list() {
@@ -179,6 +239,7 @@ public final class UiThemes {
       known = ThemeFiles.state(folder(), used, choiceFile());
       packed = Map.of(THEMES, new Resources(THEMES, false).named(), FRAMES, new Resources(FRAMES, false).named(), ICON_SETS, new Resources(ICON_SETS, false).named());
       list();
+      loadEdges();
       try {
          Path file = choiceFile();
          choice = Files.isRegularFile(file) && Files.size(file) <= MOST_BYTES ? Choice.read(Files.readString(file, StandardCharsets.UTF_8)) : Choice.normal();
@@ -584,7 +645,7 @@ public final class UiThemes {
 
       @Override
       public byte[] bytes(String theme, String file) {
-         return null;
+         return this.namespaces.containsKey(theme) ? Packs.bytes(this.path(theme, file)) : null;
       }
    }
 }

@@ -1,6 +1,7 @@
 const float WORLD = 8192.0;
 const float SEA = 63.0;
-const float CLOUDS = 128.0;
+const float THICK = 4.0;
+const float CELL = 12.0;
 
 vec3 toSun() { return vec3(n0.xyz); }
 float lean() { return n0.w; }
@@ -11,7 +12,7 @@ float waterMoves() { return n2.w; }
 vec3 rimLight() { return n3.xyz; }
 float windBlows() { return n3.w; }
 vec3 deepWater() { return n4.xyz; }
-float cloudsPass() { return n4.w; }
+float cloudsWent() { return n4.w; }
 vec3 middleWater() { return n5.xyz; }
 float sunShines() { return n5.w; }
 vec3 shallowWater() { return n6.xyz; }
@@ -41,6 +42,7 @@ float sunOnWalls() { return n4.z; }
 float waterShade() { return n5.x; }
 float glowShade() { return n5.y; }
 bool wallsInSun() { return n5.z > 0.5; }
+float depths() { return fract(n5.z) * 2.5; }
 float night() { return n6.x; }
 float brightest() { return n6.y; }
 float curve() { return n6.z; }
@@ -55,7 +57,10 @@ int waterStep() { return int(n9.w + 0.5); }
 vec3 bedShows() { return n10.xyz; }
 float lowShades() { return n11.x; }
 float sunnyEdges() { return n11.z; }
+float darker() { return fract(n10.w); }
+float overcast() { return floor(n10.w) / 1000.0; }
 bool paintedLeaves() { return n12.z > 0.5; }
+float moonOnWater() { return n11.w; }
 
 bool game() { return n12.z > 0.5 && n12.y < 0.5; }
 vec3 skyLight() { return n1.xyz; }
@@ -64,6 +69,10 @@ float shadeLeft() { return n3.x; }
 float lightNet() { return n3.y; }
 float clearer() { return n3.z; }
 vec3 cloudColour() { return n4.xyz; }
+float skyOnWater() { return n5.x; }
+
+float paths() { return (n12.y - floor(n12.y)) * 2.5; }
+float mirrors() { return mod(fract(n12.z), 0.25) * 5.0; }
 
 float hash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
@@ -89,23 +98,28 @@ float noise(vec2 p, vec2 f, vec2 by) {
     return noise(p, f, by, WORLD);
 }
 
-float cloud(vec2 p) {
-    p.x -= floor(clock() * 10.0) / 4.0;
-    ivec2 c = ivec2(floor(p / 4.0)) & ivec2(1023);
-    return texelFetch(Sampler2, ivec2(c.x, c.y + 1), 0).r;
+bool repeats() { return n12.w < -0.5; }
+ivec2 corner = ivec2(0);
+
+int side() { return repeats() ? 512 >> int(-n12.w - 0.5) : textureSize(Sampler0, 0).x; }
+
+ivec2 stored(ivec2 a) { return repeats() ? (corner + a) & (textureSize(Sampler0, 0).x - 1) : a; }
+
+vec4 fetch(ivec2 a) { return texelFetch(Sampler0, stored(a), 0); }
+
+ivec2 enter(inout ivec2 a) {
+    ivec2 on = a / side();
+    corner = on * side();
+    a -= corner;
+    return on;
 }
 
-int side() { return textureSize(Sampler0, 0).x; }
-
-float blocks() { return n12.w > 0.5 ? floor(n12.w / 256.0) * 32.0 : 512.0; }
-vec2 within() { return vec2(mod(floor(n12.w / 16.0), 16.0), mod(n12.w, 16.0)) * 32.0; }
-
-float wide() { return blocks() / float(side()); }
+float wide() { return 512.0 / float(side()); }
 
 ivec4 at(ivec2 a) {
     int n = side();
-    a = clamp(a, ivec2(0), ivec2(n - 1));
-    return ivec4(texelFetch(Sampler0, ivec2(a.x, a.y + n), 0) * 255.0 + 0.5);
+    a = stored(clamp(a, ivec2(0), ivec2(n - 1)));
+    return ivec4(texelFetch(Sampler0, ivec2(a.x, a.y + textureSize(Sampler0, 0).x), 0) * 255.0 + 0.5);
 }
 
 bool isWet(ivec4 d) { return d.b != 0; }
@@ -122,12 +136,44 @@ vec2 place(ivec2 a, float y) {
     return vec2((float(a.x) + 0.5) * w, (float(a.y) + 0.25) * w + (y - SEA) * lean());
 }
 
+#ifndef SUNLIGHT
+
+float shows(float w) { return max(w, floor(n13.x) * 0.5); }
+float shows() { return shows(wide()); }
+
+float sized = 1.0;
+
+float grid(float w) {
+    float g = max(floor(n13.y) / 8.0, w);
+    return max((shows(w) > g ? g * 2.0 : g) * sized, w);
+}
+
+float grid() { return grid(wide()); }
+
+#endif
+
 #ifdef SUNLIGHT
 
 float rowsFrom;
 float cell;
 
+vec2 columnOf(vec2 p) { return repeats() ? p / cell : vec2(p.x + 64.0, p.y - rowsFrom) / cell; }
+
+ivec4 columnAt(ivec2 c) {
+    ivec2 n = textureSize(Sampler1, 0);
+    if (repeats()) {
+        c = (corner * (n.x / textureSize(Sampler0, 0).x) + c) & (n - 1);
+    } else if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) {
+        return ivec4(0);
+    }
+    return ivec4(texelFetch(Sampler1, c, 0) * 255.0 + 0.5);
+}
+
 float high(vec2 p, float unknown) {
+    if (repeats()) {
+        ivec4 t = columnAt(ivec2(floor(columnOf(p))));
+        return t.r + t.g == 0 ? unknown : float(t.r | t.g << 8) / 16.0 - 128.0;
+    }
     ivec2 c = ivec2(floor(vec2(p.x + 64.0, p.y - rowsFrom) / cell));
     ivec2 n = textureSize(Sampler1, 0);
     if (c.x < 0 || c.y < 0 || c.x >= n.x * 2 || c.y >= n.y) {
@@ -135,6 +181,7 @@ float high(vec2 p, float unknown) {
     }
     ivec4 t = ivec4(texelFetch(Sampler1, ivec2(c.x >> 1, c.y), 0) * 255.0 + 0.5);
     int v = (c.x & 1) == 0 ? t.r | t.g << 8 : t.b | t.a << 8;
+    v &= paths() > 0.0 ? 0x7FFF : 0xFFFF;
     return v == 0 ? unknown : float(v) / 16.0 - 128.0;
 }
 
@@ -149,20 +196,16 @@ float ownShaded(vec3 p, bool wall) {
     if (wall) {
         p.z = floor(p.z / cell + 0.5) * cell + 0.001;
     }
-    vec2 from = vec2(p.x + 64.0, p.z - rowsFrom) / cell;
+    vec2 from = columnOf(p.xz);
     ivec2 c = ivec2(floor(from));
     ivec2 way = ivec2(d.x < 0.0 ? -1 : 1, d.y < 0.0 ? -1 : 1);
     vec2 each = 1.0 / max(abs(d), 0.0001);
     vec2 next = (vec2(c + max(way, ivec2(0))) - from) * vec2(way) * each;
-    ivec2 n = textureSize(Sampler1, 0);
     float at = 0.0;
     for (int i = 0; i < 96 && at * cell < 64.0; i++) {
-        if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) {
-            break;
-        }
         float out1 = min(next.x, next.y);
         float y = p.y + up * at * cell + 0.02 + (cell - 1.0) * 0.5;
-        ivec4 t = ivec4(texelFetch(Sampler1, c, 0) * 255.0 + 0.5);
+        ivec4 t = columnAt(c);
         float top = float(t.r | t.g << 8) / 16.0 - 128.0;
         if (i > 0 && top - float(t.a) - lowShades() > y || t.b > 0 && top > y && top - float(t.b) < p.y + up * out1 * cell) {
             return 1.0;
@@ -180,12 +223,7 @@ float ownShaded(vec3 p, bool wall) {
 }
 
 float ownHigh(vec2 p, float unknown) {
-    ivec2 c = ivec2(floor(vec2(p.x + 64.0, p.y - rowsFrom) / cell));
-    ivec2 n = textureSize(Sampler1, 0);
-    if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) {
-        return unknown;
-    }
-    ivec4 t = ivec4(texelFetch(Sampler1, c, 0) * 255.0 + 0.5);
+    ivec4 t = columnAt(ivec2(floor(columnOf(p))));
     return t.r + t.g == 0 ? unknown : float(t.r | t.g << 8) / 16.0 - 128.0;
 }
 
@@ -236,7 +274,7 @@ vec4 sunlight(ivec2 a) {
     bool wall = isWall(d);
     if (own()) {
         if (w > 1.5) {
-            cell = (blocks() + 128.0) / float(textureSize(Sampler1, 0).x);
+            cell = repeats() ? w * float(textureSize(Sampler0, 0).x) / float(textureSize(Sampler1, 0).x) : 640.0 / float(textureSize(Sampler1, 0).x);
             float dark = 0.0;
             for (int i = 0; i < 4; i++) {
                 vec2 q = p + (vec2(i & 1, i >> 1) - 0.5) * 0.5 * w;
@@ -290,12 +328,113 @@ vec4 sunlight(ivec2 a) {
     return vec4(lit, edge, f * 0.5 + 0.5, left);
 }
 
-#else
+#elif !defined(WEATHER)
 
-bool repeats() { return textureSize(Sampler1, 0).x == 1; }
+vec4 pathLight(ivec2 a, ivec4 d, inout vec4 sun);
+vec3 mirrored(vec3 c, ivec2 a, ivec4 d, vec2 base, vec3 all, bool shown);
+
+float waves() { return fract(n13.x); }
+float shoreLines() { return fract(n13.y); }
+float shimmer() { return fract(n13.z) * 4.0; }
+float nextSize() { return floor(n13.z) / 1000.0; }
+float cloudsAt() { return n13.w; }
+
+void sizeAt(vec2 p) {
+    float next = nextSize();
+    if (next != 0.0) {
+        float big = grid() * (next > 0.0 ? 2.0 : 1.0);
+        sized = hash(floor(p / big)) < abs(next) ? (next > 0.0 ? 2.0 : 0.5) : 1.0;
+    }
+}
+
+vec2 middle(vec2 p) {
+    return (floor(p / grid()) + 0.5) * grid();
+}
+
+float beat() { return floor(clock() * 8.0) / 8.0; }
+
+ivec2 first(ivec2 a, vec2 p) {
+    return a - ivec2(mod(p, grid()) / wide());
+}
+
+float inSteps(float v) {
+    return v < 0.1 ? 0.0 : v < 0.32 ? 0.22 : v < 0.55 ? 0.45 : 0.7;
+}
+
+float cloud(vec2 p) {
+    int level = clamp(int(ceil(log2(shows() / CELL))) + 1, 0, 7);
+    ivec2 c = (ivec2(floor(vec2(p.x + floor(cloudsWent() / grid()) * grid(), p.y) / CELL)) & ivec2(255)) >> level;
+    return texelFetch(Sampler2, ivec2(level == 0 ? c.x : 256 + c.x, 513 + c.y + (level == 0 ? 0 : 256 - (512 >> level))), 0).r;
+}
+
+float flicker(vec2 p) {
+    float a = noise(middle(p), vec2(0.16), vec2(0.0)) * 25.0;
+    float t = beat();
+    float f = 0.11 * sin(t * 5.3 + a) + 0.07 * sin(t * 9.1 + a * 1.7) + 0.06 * sin(t * 2.3 + a * 0.6);
+    return 1.0 + shimmer() * (f > 0.06 ? 0.14 : f < -0.06 ? -0.14 : 0.0);
+}
+
+float shoreOf(ivec4 d) {
+    if (own()) {
+        int near = d.g >> 1 & 63;
+        return (d.a & 16) != 0 ? -1.0 : near < 40 ? float(near) / 4.0 : 10.0 + float((near - 40) * 16 + (d.g >> 7 | (d.a >> 5) << 1)) / 16.0;
+    }
+    return (d.g & 128) != 0 || (d.a & 16) != 0 ? -1.0 : float(d.g >> 3 & 15 | (d.a >> 5) << 4) / 5.0;
+}
+
+void layer(inout vec2 p, inout vec3 sum, float t, vec2 many, float quick, vec2 way, float much, vec2 drawn) {
+    float x = 6.2831853 * fract(dot(many, p) + quick * t);
+    float h = 0.5 + 0.5 * sin(x);
+    float d = h * cos(x);
+    sum += vec3(way * d, much * h * h);
+    p -= drawn * d;
+}
+
+vec3 waveAt(vec2 p) {
+    vec3 sum = vec3(0.0);
+    float t = beat() / WORLD;
+    p *= (grid() > 1.5 ? 0.5 : 1.0) / WORLD;
+    layer(p, sum, t, vec2(76.0, 228.0), 717.0, vec2(0.0800, 0.2401), 0.2531, vec2(78.947e-6, 236.842e-6));
+    layer(p, sum, t, vec2(-270.0, 146.0), 803.0, vec2(-0.1781, 0.0963), 0.2025, vec2(-137.556e-6, 74.382e-6));
+    layer(p, sum, t, vec2(-242.0, -304.0), 899.0, vec2(-0.1009, -0.1267), 0.1620, vec2(-61.550e-6, -77.319e-6));
+    layer(p, sum, t, vec2(328.0, -368.0), 1007.0, vec2(0.0862, -0.0967), 0.1296, vec2(41.464e-6, -46.521e-6));
+    layer(p, sum, t, vec2(534.0, 328.0), 1128.0, vec2(0.0883, 0.0543), 0.1037, vec2(33.415e-6, 20.525e-6));
+    layer(p, sum, t, vec2(-294.0, 740.0), 1263.0, vec2(-0.0306, 0.0771), 0.0829, vec2(-9.117e-6, 22.947e-6));
+    layer(p, sum, t, vec2(-990.0, -204.0), 1415.0, vec2(-0.0650, -0.0134), 0.0663, vec2(-15.240e-6, -3.140e-6));
+    return sum;
+}
+
+vec3 waved(vec3 c, vec3 white, vec2 p, float far, float lit, float curved) {
+    if (waves() <= 0.0 || far < 0.0 || shows() > 2.5) {
+        return c;
+    }
+    vec3 w = waveAt(p);
+    vec2 q = p * 6.2831853 / WORLD;
+    float much = (0.92 + 0.3 * sin(dot(q, vec2(43.0, 71.0)) + 1.6 * sin(dot(q, vec2(-97.0, 38.0))))) * min(1.0, 0.4 + far * 0.1);
+    float v = ((w.z - 0.33) * 0.9 - dot(w.xy, vec2(-0.96, 0.28))) * much;
+    float s = floor(clamp(v * 6.0, -2.0, 2.0) + 0.5);
+    vec3 tone = s < -1.5 ? vec3(0.74, 0.79, 0.87) : s < -0.5 ? vec3(0.87, 0.9, 0.94) : s < 0.5 ? vec3(1.0) : s < 1.5 ? vec3(1.16, 1.12, 1.07) : vec3(1.34, 1.25, 1.14);
+    c *= pow(mix(vec3(1.0), tone, waves()), vec3(curved));
+    return v > 0.41 ? mix(c, white * vec3(0.98, 0.99, 0.97), pow((v > 0.48 ? 0.8 : 0.35) * waves() * mix(0.3, 1.0, lit), curved)) : c;
+}
+
+vec3 deepened(vec3 c, vec3 white, vec2 p, float deep) {
+    float down = floor(deep + (hash(mod(floor(p / grid()), WORLD / grid()) + 6.0) - 0.5) * 0.9);
+    vec3 left = exp(-max(down, 0.0) * vec3(0.34, 0.085, 0.045)) * vec3(0.5, 0.58, 0.62);
+    vec3 o = mix(c * vec3(0.62, 1.12, 1.06), min(c * vec3(0.95, 1.5, 1.05) + white * vec3(0.02, 0.08, 0.09), white), left);
+    return mix(c, o, depths());
+}
+
+float shoreOn(vec2 p, float far, float open) {
+    if (shoreLines() < 0.1 || far < 0.0 || far > 9.5) {
+        return 0.0;
+    }
+    int tick = own() ? waterStep() : int(mod(floor(clock() * 8.0), 256.0));
+    return inSteps(surf(int(p.x * 2.0), int(p.y * 2.0), tick, far) * clamp((open - 1.0) / 9.0, 0.0, 1.0) * shoreLines());
+}
 
 vec4 sunAt(ivec2 a) {
-    return repeats() ? vec4(texelFetch(Sampler0, a, 0).a > 0.87 ? 1.0 : 0.0, 0.0, 0.5, 1.0) : texelFetch(Sampler1, a, 0);
+    return texelFetch(Sampler1, stored(a), 0);
 }
 
 ivec2 other(ivec2 a, ivec2 b, ivec4 d, float y) {
@@ -332,25 +471,41 @@ vec3 gameLight(float share, float lamp) {
 
 ivec2 square(ivec2 a, int second) {
     int n = side();
-    int many = min(int(blocks()) / 4, n);
-    ivec2 q = a / (n / many);
+    int many = min(128, n);
+    ivec2 q = stored(a) / (n / many);
+    if (repeats()) {
+        n = textureSize(Sampler0, 0).x;
+        return ivec2(q.x, n * 2 + q.y + second * (n / side() * many));
+    }
     int i = (q.y * many + q.x) * 2 + second;
     return ivec2(i % n, n * 2 + i / n);
+}
+
+float deepAt(ivec2 a, vec2 p, ivec4 d) {
+    ivec4 e = at(first(a, p));
+    return float((isWet(e) ? e : d).b) / 4.0;
+}
+
+float caustics(vec2 p, float tick, float deep) {
+    p = middle(p);
+    float e = abs(noise(p, vec2(0.15625), vec2(tick * 0.125, -tick * 0.0625)) - 0.5) + abs(noise(p, vec2(0.1875), vec2(-tick * 0.125, 7.0)) - 0.5);
+    return (e < 0.1 ? 1.0 : e < 0.17 ? 0.45 : 0.0) * (deep < 0.35 ? 0.85 : deep < 0.7 ? 0.5 : 0.2);
 }
 
 vec3 foamOf(vec3 c, ivec4 d, vec2 p, vec3 all, float tick) {
     float near = float(d.g >> 1 & 3);
     if (near > 0.0 && foam() > 0.0) {
-        float run = waterMoves() > 0.0 ? sin(tick * 0.9 + noise(p, vec2(0.25), vec2(0.0)) * 7.0) : 0.0;
-        float band = near < 1.5 ? 1.0 : step(abs(near - 2.2 - run * 0.9), 0.5) * step(0.35, noise(p, vec2(0.8), vec2(tick * 0.15)));
+        float run = waterMoves() > 0.0 ? sin(tick * 0.9 + noise(middle(p), vec2(0.25), vec2(0.0)) * 7.0) : 0.0;
+        float band = near < 1.5 ? 1.0 : step(abs(near - 2.2 - run * 0.9), 0.5) * step(0.35, noise(middle(p), vec2(0.8), vec2(tick * 0.15)));
         c = mix(c, all * vec3(0.9, 0.95, 1.0), band * foam());
     }
     return c;
 }
 
 vec3 runningOf(vec3 c, ivec4 d, vec2 p, vec3 all, float tick) {
-    int runs = d.g >> 3 & 15;
+    int runs = (d.g & 128) != 0 ? d.g >> 3 & 15 : 0;
     if (runs > 0 && wide() < 0.75) {
+        p = middle(p);
         int e = runs - 1;
         bool slant = (e & 1) == 1;
         vec2 v = vec2(e == 2 || e == 6 ? 0.0 : e > 2 && e < 6 ? -1.0 : 1.0, e == 0 || e == 4 ? 0.0 : e > 4 ? -1.0 : 1.0);
@@ -362,21 +517,21 @@ vec3 runningOf(vec3 c, ivec4 d, vec2 p, vec3 all, float tick) {
 }
 
 vec3 fallingOf(vec3 c, vec2 p, vec3 all, float tick) {
+    p = middle(p);
     float strand = fract(p.y * 0.234375 - tick * 1.2 + hash(vec2(mod(floor(p.x * 2.0), WORLD * 2.0), 7.0)));
     return mix(c, all * vec3(0.9, 0.95, 1.0), wide() > 0.75 ? 0.35 : strand < 0.25 ? 0.6 : strand < 0.5 ? 0.3 : 0.1);
 }
 
-vec3 gameWater(vec3 c, ivec2 a, ivec4 d, vec2 p, float lit, float share, float lamp, vec3 all, float wave) {
+vec3 gameWater(vec3 c, ivec2 a, ivec4 d, vec2 p, float lit, float share, float lamp, vec3 all) {
     float w = wide();
     float deep = float(d.b) / 4.0;
-    float tick = waterMoves() > 0.0 ? clock() : 0.0;
+    float tick = waterMoves() > 0.0 ? beat() : 0.0;
     vec3 own = texelFetch(Sampler0, square(a, 0), 0).rgb;
     if ((d.a & 16) != 0) {
         return fallingOf(own * all, p, all, tick);
     }
     if (lightNet() > 0.0 && waterMoves() > 0.0 && deep < 6.0 && w < 0.75) {
-        float n = abs(noise(p, vec2(0.8), vec2(tick * 0.28)) - 0.5) + abs(noise(p, vec2(0.8), vec2(5.0 - tick * 0.24)) - 0.5);
-        c *= 1.0 + lit * lightNet() * step(n, 0.12) * 0.35 * (1.0 - deep / 6.0);
+        c *= 1.0 + lit * lightNet() * caustics(p, tick, deepAt(a, p, d) / 6.0) * 0.35;
     }
     vec3 bedLight = gameLight(share * step16(max(0.0, 15.0 - deep) / 15.0), lamp);
     vec3 seen = mix(c * bedLight, own * all, 0.706);
@@ -384,86 +539,55 @@ vec3 gameWater(vec3 c, ivec2 a, ivec4 d, vec2 p, float lit, float share, float l
         vec3 far = mix(vec3(0.9, 1.14, 1.06), vec3(0.9, 0.92, 0.97), smoothstep(0.0, 7.0, deep));
         seen = mix(seen, mix(c * exp(-deep * vec3(0.42, 0.12, 0.07)), own * far, 1.0 - 0.62 * exp(-deep * 0.24)) * all, clearer());
     }
-    c = seen * (1.0 + (wave > 0.42 ? 0.10 : wave > 0.22 ? 0.045 : wave < -0.35 ? -0.07 : wave < -0.15 ? -0.03 : 0.0) * min(1.0, waterMoves()));
-    c = runningOf(c, d, p, all, tick);
-    if (w > 0.75) {
-        return c;
-    }
-    c = foamOf(c, d, p, all, tick);
-    if (lightNet() > 0.0 && wave > 0.22) {
-        vec2 u = mod(floor(p * vec2(1.0, 4.0)), vec2(WORLD, WORLD * 4.0));
-        c += all * step(0.985, hash(u + floor(tick * 1.1 + hash(u) * 6.0))) * lit * lightNet() * 0.3;
-    }
-    return c;
+    c = runningOf(seen, d, p, all, tick);
+    return w > 0.75 ? c : foamOf(c, d, p, all, tick);
 }
 
-vec3 waterOf(vec3 c, ivec4 d, vec2 p, float lit, float wave) {
+vec3 waterOf(vec3 c, ivec2 a, ivec4 d, vec2 p, float lit) {
     float w = wide();
     float deep = float(d.b) / 4.0;
     float moves = waterMoves();
-    float tick = clock() * (moves > 0.0 ? 1.0 : 0.0);
+    float tick = moves > 0.0 ? beat() : 0.0;
     vec3 all = shadeLight() + sunLight() * lit;
     if ((d.a & 16) != 0) {
         return fallingOf(shallowWater() * (shadeLight() * 0.9 + sunLight() * (0.3 + 0.7 * lit) * 0.62), p, all, tick);
     }
     vec3 under = c * all * mix(vec3(1.0), shallowWater(), 0.6);
     if (moves > 0.0 && deep < 5.0 && w < 0.75) {
-        float n = abs(noise(p, vec2(0.75), vec2(tick * 0.35)) - 0.5) + abs(noise(p, vec2(0.75), vec2(5.0 - tick * 0.3)) - 0.5);
-        under *= 1.0 + lit * step(n, 0.13) * 0.55 * min(1.0, moves) * (1.0 - deep / 5.0);
+        under *= 1.0 + lit * caustics(p, tick, deepAt(a, p, d) / 5.0) * 0.55 * min(1.0, moves);
     }
     float q = floor(clamp(deep + (noise(p, vec2(0.5), vec2(0.0)) - 0.5) * 1.2, 0.0, 9.0) * 2.0) / 2.0;
     vec3 own = mix(mix(shallowWater(), middleWater(), smoothstep(0.2, 1.8, q)), deepWater(), smoothstep(1.2, 4.8, q));
     own *= shadeLight() * 0.9 + sunLight() * (0.3 + 0.7 * lit) * 0.62;
     c = mix(own, under, bed() * exp(-deep * 0.5));
-    c *= 1.0 + (wave > 0.3 ? 0.10 : wave < -0.3 ? -0.07 : 0.0) * moves;
     if (sky() > 0.0) {
-        float st = noise(p, vec2(0.035, 0.22), vec2(tick * 0.06, 0.0)) * 0.7 + noise(p, vec2(0.12, 0.9), vec2(tick * 0.15, 3.0)) * 0.3;
-        st = floor(smoothstep(0.32, 0.72, st) * 6.0 + 0.5) / 6.0;
+        vec2 m = middle(p);
+        float st = noise(m, vec2(0.035, 0.22), vec2(tick * 0.06, 0.0)) * 0.7 + noise(m, vec2(0.12, 0.9), vec2(tick * 0.15, 3.0)) * 0.3;
+        st = floor(smoothstep(0.32, 0.72, st) * 2.0 + 0.5) / 2.0;
         c = mix(c, skyColour(), sky() * (0.25 + 0.75 * st) * smoothstep(0.0, 1.5, deep));
     }
     c = runningOf(c, d, p, all, tick);
-    if (w > 0.75) {
-        return c;
-    }
-    c = foamOf(c, d, p, all, tick);
-    if (glints() > 0.0) {
-        vec2 spot = vec2(32.0);
-        vec2 big = mod(floor(p / spot), WORLD / spot);
-        vec2 off = (fract(p / spot) - 0.25 - 0.5 * vec2(hash(big), hash(big + 7.0))) * spot / vec2(9.0, 7.0);
-        float much = step(0.35, hash(big + 3.0)) * exp(-dot(off, off) * 1.6);
-        vec2 u = p * vec2(0.5, w > 0.3 ? 1.0 : 2.0) + vec2(tick * 0.15, 0.0);
-        float row = mod(floor(u.y), WORLD * 2.0);
-        u.x += hash(vec2(row, 1.0)) * 5.0;
-        vec2 one = vec2(mod(floor(u.x), WORLD * 0.5), row);
-        float r = hash(one);
-        float on = step(1.0 - much * 0.8, hash(one + floor(tick * 1.2 + r * 7.0)));
-        vec2 in8 = floor(fract(u) * vec2(8.0, 2.0));
-        float streak = on * step(1.0, in8.y) * step(abs(in8.x - 3.5), 0.6 + r * 3.0 * much);
-        c = mix(c, (sunLight() * 0.9 + rimLight() * 0.55 + 0.10) * 1.5, clamp(streak * lit * glints(), 0.0, 1.0));
-    }
-    return c;
+    return w > 0.75 ? c : foamOf(c, d, p, all, tick);
 }
 
-int cloudOver(ivec2 a, float y, vec2 base) {
-    bool some = lean() * 6.0 > 4.0
-        || cloud(floor((place(a, CLOUDS + 6.0) + base) * 4.0) / 4.0) > 0.5 || cloud(floor((place(a, CLOUDS) + base) * 4.0) / 4.0) > 0.5;
-    for (int i = 0; i <= 6 && some; i++) {
-        float cy = CLOUDS + 6.0 - float(i);
-        if (cy < y) {
-            break;
-        }
+vec2 cloudsFrom(int region) { return vec2(region % 6, region / 6) * 512.0; }
 
-        vec2 q = floor((place(a, cy) + base) * 4.0) / 4.0;
-        if (cloud(q) > 0.5) {
-            return i > 0 ? 3 : cloud(q + vec2(toSun().x < 0.0 ? -0.3 : 0.3, 0.0)) < 0.5 ? 2 : 1;
-        }
+vec2 cloudOver(ivec2 a, float y, vec2 from) {
+    float high = floor(cloudsAt());
+    if (y >= high + THICK) {
+        return vec2(0.0);
     }
-    return 0;
+    float top = cloud(middle(place(a, high + THICK) + from));
+    float side = lean() > 0.0 && top < 0.5 ? cloud(middle(place(a, max(high, y)) + from)) : 0.0;
+    return side > top ? vec2(side, 0.0) : vec2(top, 1.0);
 }
 
 float underClouds(vec2 p, float y) {
-    vec2 q = p + toSun().xz / max(toSun().y, 0.42) * (CLOUDS - y);
-    return 1.0 - min(1.0, cloudShadows() * cloudsPass()) * cloud(floor(q * 4.0) / 4.0);
+    if (y >= cloudsAt()) {
+        return 1.0;
+    }
+    vec2 q = middle(p) + toSun().xz / max(toSun().y, 0.42) * (cloudsAt() - y);
+    return 1.0 - min(1.0, cloudShadows()) * cloud(q);
 }
 
 int mask(int x, int z, int c) {
@@ -482,7 +606,7 @@ int pattern(int x, int z, int c) {
     if (z == 512) {
         return int((x == 0 ? mix(1.0, moonLight()[c], night()) : night() * lampLight()[c]) * 255.0 + 0.5);
     }
-    return int(texelFetch(Sampler2, ivec2(x & 511, (textureSize(Sampler2, 0).y > 1024 ? 1025 : 1) + (z & 511)), 0)[c] * 255.0 + 0.5);
+    return int(texelFetch(Sampler2, ivec2(x & 511, 1 + (z & 511)), 0)[c] * 255.0 + 0.5);
 }
 
 vec3 finished;
@@ -491,7 +615,7 @@ float picture(int x, int z, int c) {
     return finished[c];
 }
 
-vec3 ownLight(vec3 c, ivec2 a, ivec4 d, float y, float lit) {
+vec3 ownLight(vec3 c, ivec2 a, ivec4 d, vec2 p, float y, float lit, vec3 even) {
     bool wet = isWet(d);
     bool wall = isWall(d);
     bool leaf = isLeaf(d) && paintedLeaves();
@@ -504,6 +628,7 @@ vec3 ownLight(vec3 c, ivec2 a, ivec4 d, float y, float lit) {
     }
     if (sunShines() > 0.5) {
         vec3 left = mix(shadeLeaves() * hue * (1.0 - skyGlows()), vec3(1.0), lit);
+        left += shadeLeaves() * hue * (even - 1.0);
         if (wet) {
             c *= (d.b & 128) != 0 ? vec3(1.0) : mix(vec3(1.0), left, bedShows().x * exp(-float(d.b & 127) / 4.0 * bedShows().y) + bedShows().z)
                 * (1.0 - waterShade() * (1.0 - shadeLeaves()) * (1.0 - lit));
@@ -514,8 +639,10 @@ vec3 ownLight(vec3 c, ivec2 a, ivec4 d, float y, float lit) {
     }
     if (night() > 0.0) {
         float lamp = pow(float(d.a & 15) / 15.0 * (wet ? 14.0 / 15.0 : 1.0), 1.35) * 1.25;
+        lamp *= lamp > 0.0 && shimmer() > 0.0 ? flicker(p) : 1.0;
+        float moon = wet ? moonOnWater() : 1.0;
         vec3 seen = mix(c, vec3((c.r + c.g + c.b) / 3.0), vec3(0.25, 0.2, 0.0));
-        c = mix(c, seen * (moonLight() + lamp * lampLight() * vec3(1.05, 0.92, 0.78)) + vec3(0.0, 0.0, 14.0 / 255.0), night());
+        c = mix(c, seen * (moonLight() * moon + lamp * lampLight() * vec3(1.05, 0.92, 0.78)) + vec3(0.0, 0.0, 14.0 / 255.0) * moon, night());
     }
     float most = max(c.r, max(c.g, c.b));
     if (most > brightest() && !wet) {
@@ -535,8 +662,32 @@ vec3 ownLight(vec3 c, ivec2 a, ivec4 d, float y, float lit) {
     return c;
 }
 
+vec3 ownWater(vec3 c, ivec2 a, ivec4 d, vec2 p, float y, float lit, int region) {
+    if (waterMoves() > 0.0 && (d.a & 16) != 0 && move(a.x, a.y, side(), region, waterStep(), waterMoves())) {
+        finished = c;
+        return vec3(tone(0), tone(1), tone(2));
+    }
+    lampsAt = d.a & 15;
+    vec3 white = vec3(light(0), light(1), light(2));
+    ivec4 e = at(first(a, p));
+    e = isWet(e) ? e : d;
+    vec2 m = middle(place(a, y) + cloudsFrom(region));
+    float depth = float(e.b & 127) / 4.0;
+    c = depths() > 0.0 ? deepened(c, white, m, depth) : c;
+    if (waterMoves() > 0.0 && depth < 4.0) {
+        float n = caustics(p, beat(), depth / 4.0) * (sunShines() < 0.5 || lit > 0.5 ? 0.35 : 0.1);
+        c = mix(c, vec3(1.0, 0.985, 0.82) * white, min(0.6, waterMoves() * n));
+    }
+    float far = shoreOf(e);
+    c = waved(c, white * mix(1.0, moonOnWater(), night()) * mix(shadeLeaves(), vec3(1.0), lit), middle(p), far, lit, 1.0);
+    float open = far < 10.0 ? float(e.g >> 7 | (e.a >> 5) << 1) : 15.0;
+    return mix(c, vec3(0.98, 0.99, 0.96) * white, shoreOn(m, far, open));
+}
+
+vec3 beside = vec3(1.0);
+
 vec4 ownLit(ivec2 a, ivec2 region, int waterPlace) {
-    vec4 bare = texelFetch(Sampler0, a, 0);
+    vec4 bare = fetch(a);
     if (bare.a < 0.5) {
         return vec4(0.0);
     }
@@ -547,21 +698,23 @@ vec4 ownLit(ivec2 a, ivec2 region, int waterPlace) {
     float w = wide();
     float y = tall(d);
     bool wet = isWet(d);
-    vec2 base = vec2(region) * 512.0 + within();
+    vec2 base = vec2(region) * 512.0;
     vec2 p = place(a, y) + base;
     float lit = 1.0;
     float bright = 1.0;
+    vec4 even = vec4(1.0);
     if (sunShines() > 0.5) {
         vec4 sun = sunAt(a);
-        lit = isWall(d) && !wallsInSun() ? 0.0 : sun.r;
+        even = pathLight(a, d, sun);
+        lit = isWall(d) && !wallsInSun() ? 0.0 : even.a;
         bright = sun.g;
         if (lit > 0.0 && cloudShadows() > 0.0) {
-            float left = underClouds(p, y);
+            float left = underClouds(place(a, y) + cloudsFrom(waterPlace), y);
             lit *= left;
             bright *= left;
         }
     }
-    vec3 c = bare.rgb;
+    vec3 c = bare.rgb * beside;
     if (isSunny(d) && bright < 1.0 && sunnyEdges() > 0.0) {
         vec3 sunny = min(vec3(1.0, 0.957, 0.812) / sunLight(), 1.0);
         float much = sunnyEdges() * (w > 0.75 ? 0.5 : 1.0);
@@ -573,21 +726,25 @@ vec4 ownLit(ivec2 a, ivec2 region, int waterPlace) {
         bool leaf = isLeaf(d);
         if (leaf) {
             float sway = (noise(p, vec2(0.22), vec2(-t * 1.5, t * 0.3)) + gust - 1.0) * windBlows();
-            c = texelFetch(Sampler0, other(a, a + ivec2(sway > 0.16 ? -1 : sway < -0.22 ? 1 : 0, 0), d, y), 0).rgb;
+            c = fetch(other(a, a + ivec2(sway > 0.16 ? -1 : sway < -0.22 ? 1 : 0, 0), d, y)).rgb;
         }
         float g = floor(smoothstep(0.45, 0.85, gust + 0.12 * noise(p, vec2(0.6), vec2(0.0))) * 3.0) / 3.0;
         c *= 1.0 + g * (leaf ? 0.105 : 0.05) * min(1.0, windBlows());
     }
-    if (wet && waterMoves() > 0.0 && move(a.x, a.y, side(), waterPlace, waterStep(), waterMoves())) {
-        finished = ownLight(texelFetch(Sampler0, ivec2(fromX, fromZ), 0).rgb, a, d, y, lit);
-        c = vec3(tone(0), tone(1), tone(2));
-    } else {
-        c = ownLight(c, a, d, y, lit);
+    c = ownLight(c, a, d, p, y, lit, sqrt(even.rgb));
+    if (wet) {
+        sizeAt(p);
+        c = mirrored(c, a, d, base, mix(vec3(1.0), moonLight(), night()) * shadeLeaves(), true);
+        c = ownWater(c, a, d, p, y, lit, waterPlace);
     }
-    int over = clouds() > 0.0 && w < 4.5 ? cloudOver(a, y, base) : 0;
-    if (over > 0) {
-        vec3 light = mix(vec3(1.0), moonLight(), night()) * (over == 3 ? mix(shadeLeaves(), vec3(1.0), 0.5) : vec3(1.0));
-        c = mix(c, light * min(sunLight(), 1.0) * (over == 2 ? 1.0 : 0.97), min(1.0, clouds()));
+    sized = 1.0;
+    vec2 over = clouds() > 0.0 ? cloudOver(a, y, cloudsFrom(waterPlace)) : vec2(0.0);
+    if (over.x > 0.0) {
+        vec3 light = mix(vec3(1.0), moonLight(), night()) * mix(mix(shadeLeaves(), vec3(1.0), 0.5), vec3(1.0), over.y);
+        c = mix(c, light * min(sunLight(), 1.0) * 0.97, min(1.0, clouds()) * over.x);
+    }
+    if (overcast() > 0.0) {
+        c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), overcast()) * (1.0 - darker());
     }
     return vec4(clamp(c, 0.0, 1.0), 1.0);
 }
@@ -596,7 +753,7 @@ vec4 lit(ivec2 a, ivec2 region, int waterPlace) {
     if (own()) {
         return ownLit(a, region, waterPlace);
     }
-    vec4 own = texelFetch(Sampler0, a, 0);
+    vec4 own = fetch(a);
     if (own.a < 0.5) {
         return vec4(0.0);
     }
@@ -609,11 +766,10 @@ vec4 lit(ivec2 a, ivec2 region, int waterPlace) {
     bool wet = isWet(d);
     bool wall = isWall(d);
     bool leaf = isLeaf(d);
-    vec2 base = vec2(region) * 512.0 + within();
+    vec2 base = vec2(region) * 512.0;
     vec2 p = place(a, y) + base;
     float t = clock();
     ivec2 from = a;
-    float wave = 0.0;
     float gust = 0.0;
     bool wind = windBlows() > 0.0 && w < 0.75 && !wet;
     if (wind) {
@@ -623,13 +779,7 @@ vec4 lit(ivec2 a, ivec2 region, int waterPlace) {
             from = other(a, a + ivec2(sway > 0.16 ? -1 : sway < -0.22 ? 1 : 0, 0), d, y);
         }
     }
-    if (wet && waterMoves() > 0.0 && w < 1.5) {
-        wave = noise(p, vec2(0.5, 0.9), vec2(t * 0.5, -t * 0.35)) + noise(p, vec2(1.1, 1.7), vec2(-t * 0.6, -t * 0.2)) - 1.0;
-        if (w < 0.75) {
-            from = other(a, a + ivec2(wave > 0.22 ? 1 : wave < -0.22 ? -1 : 0, wave > 0.35 ? 1 : 0), d, y);
-        }
-    }
-    vec3 c = texelFetch(Sampler0, from, 0).rgb;
+    vec3 c = fetch(from).rgb * beside;
     if (!game()) {
         c = c * c;
         c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), pale());
@@ -639,23 +789,34 @@ vec4 lit(ivec2 a, ivec2 region, int waterPlace) {
         c *= 1.0 + g * (leaf ? 0.22 : 0.10) * (game() ? 0.5 : 1.0) * min(1.0, windBlows());
     }
     vec4 sun = sunAt(a);
-    float lit = sun.r;
-    if (cloudsPass() > 0.0 && lit > 0.0 && cloudShadows() > 0.0) {
-        lit *= underClouds(p, y);
+    vec4 even = pathLight(a, d, sun);
+    float lit = even.a;
+    if (lit > 0.0 && cloudShadows() > 0.0) {
+        lit *= underClouds(place(a, y) + cloudsFrom(waterPlace), y);
     }
     float near = float(d.a & 15) / 15.0;
-    vec3 lamp = lampLight() * lamps() * pow(near, 1.7);
+    float glow = !wet && (d.a & 64) != 0 ? 1.0 : 0.0;
+    float flick = shimmer() > 0.0 && max(near, glow) > 0.0 ? flicker(p) : 1.0;
+    vec3 lamp = lampLight() * lamps() * pow(near, 1.7) * flick;
+    if (wet) {
+        sizeAt(p);
+    }
+    vec3 white;
     if (game()) {
         lit *= wall ? sunToSouth(toSun().y, toSun().z) : 1.0;
         float share = mix(shadeLeft(), 1.0, lit);
-        near = !wet && (d.a & 64) != 0 ? 1.0 : near;
+        share += shadeLeft() * dot(sqrt(even.rgb) - 1.0, vec3(0.3, 0.59, 0.11));
+        share *= wet ? skyOnWater() : 1.0;
+        near = min(1.0, max(near, glow) * mix(1.0, flick, 0.6));
         vec3 l = gameLight(share, near) * mix(vec3(1.0), warmSun(), lit);
-        c = wet ? gameWater(c, a, d, p, lit, share, near, l, wave) : c * l * (wall ? 0.8 : 1.0);
+        c = wet ? gameWater(c, a, d, p, lit, share, near, l) : c * l * (wall ? 0.8 : 1.0);
+        white = l;
     } else if (wet) {
-        c = waterOf(c, d, p, lit, wave) + lamp * 0.25;
+        c = waterOf(c, a, d, p, lit) + lamp * 0.25;
+        white = shadeLight() + sunLight() * lit;
     } else {
         float face = wall ? max(0.12, toSun().z * 1.6 + 0.18) : 1.0;
-        vec3 l = shadeLight() * (wall ? 0.74 : 1.0) + sunLight() * lit * face;
+        vec3 l = shadeLight() * (wall ? 0.74 : 1.0) * even.rgb + sunLight() * lit * face;
         float edge = sun.g * lit;
         l = (l + rimLight() * edge * 0.7) * sun.a;
         float f = sun.b * 2.0 - 1.0;
@@ -665,11 +826,21 @@ vec4 lit(ivec2 a, ivec2 region, int waterPlace) {
             l *= 1.0 + f * 0.45 * rounds();
         }
         l += lamp;
-        if ((d.a & 64) != 0) {
-            l = max(l, vec3(1.1));
+        if (glow > 0.0) {
+            l = max(l, vec3(1.1) * flick);
         }
         c = c * l + rimLight() * edge * 0.11;
     }
+    c = wet ? mirrored(c, a, d, base, game() ? skyLight() * shadeLeft() : shadeLight(), game()) : c;
+    if (wet && waves() + shoreLines() > 0.0) {
+        ivec2 one = first(a, p);
+        ivec4 e = at(one);
+        float far = shoreOf(isWet(e) ? e : d);
+        c = waved(c, white, middle(p), far, lit, game() ? 1.0 : 2.0);
+        float open = textureSize(Sampler0, 0).y > textureSize(Sampler0, 0).x * 2 ? texelFetch(Sampler0, square(max(one, ivec2(0)), 1), 0).r * 255.0 : 15.0;
+        c = mix(c, white * vec3(0.98, 0.99, 0.96), shoreOn(middle(place(a, y) + cloudsFrom(waterPlace)), floor(far * 4.0) / 4.0, open));
+    }
+    sized = 1.0;
     if (mist() > 0.0) {
         float m = (1.0 - smoothstep(SEA - 1.0, SEA + 8.0, y)) * smoothstep(0.22, 0.75, noise(p, vec2(0.03, 0.07), vec2(-t * 0.10, t * 0.03)) * 0.7
             + noise(p, vec2(0.08, 0.2), vec2(-t * 0.14, 0.0)) * 0.3);
@@ -677,17 +848,12 @@ vec4 lit(ivec2 a, ivec2 region, int waterPlace) {
         c = mix(c, mistColour(), m * mist());
     }
     c = max(c, 0.0);
-    if (clouds() > 0.0 && cloudsPass() > 0.0 && w < 4.5) {
-        int over = cloudOver(a, y, base);
-        if (over > 0) {
-            vec3 top = shadeLight() * 1.1 + sunLight() * 0.62;
-            vec3 side = shadeLight() * 0.95 + sunLight() * 0.16;
-            if (over == 2) {
-                top += rimLight();
-            }
-
-            vec3 cloud = game() ? cloudColour() * (over < 3 ? 1.0 : 0.8) : (over < 3 ? top : side) * 0.95 + mistColour() * mist() * 0.2;
-            c = mix(c, cloud, min(1.0, clouds()));
+    if (clouds() > 0.0) {
+        vec2 over = cloudOver(a, y, cloudsFrom(waterPlace));
+        if (over.x > 0.0) {
+            vec3 cloud = game() ? cloudColour() * mix(0.8, 1.0, over.y)
+                : mix(shadeLight() * 0.95 + sunLight() * 0.2, shadeLight() * 1.1 + sunLight() * 0.62, over.y) * 0.95 + mistColour() * mist() * 0.2;
+            c = mix(c, cloud, min(1.0, clouds()) * over.x);
         }
     }
 
@@ -706,23 +872,68 @@ vec4 lit(ivec2 a, ivec2 region, int waterPlace) {
     return vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 
-vec4 whole(ivec2 a, ivec2 region) {
-    vec4 c = lit(a, region, 0);
-    return c.a > 0.5 && n12.w > 0.5 && isWet(at(a)) && (!own() || sunShines() > 0.5) && texelFetch(Sampler1, a, 0).r <= 0.5 ? vec4(c.rgb, 0.75) : c;
+vec4 whole(ivec2 a, ivec2 region) { return lit(a, region, 0); }
+
+const float LITTLE = 0.08;
+
+vec3 lightOn(ivec2 a, vec3 dark) {
+    float l = sunAt(a).r;
+    if (!isWall(at(a))) {
+        return mix(dark, vec3(1.0), l);
+    }
+    if (own()) {
+        return mix(dark, vec3(1.0), wallsInSun() ? l : 0.0) * sunOnWalls() * wallLight();
+    }
+    return mix(dark, vec3(1.0), game() ? l * sunToSouth(toSun().y, toSun().z) : l) * 0.8;
+}
+
+vec3 besides(vec2 p, vec2 each, inout ivec2 a) {
+    ivec2 last = ivec2(side() - 1);
+    ivec2 from = clamp(ivec2(floor(p - each * 0.5)), ivec2(0), last);
+    ivec2 to = clamp(ivec2(floor(p + each * 0.5)), ivec2(0), last);
+    vec2 part = clamp((p + each * 0.5 - vec2(to)) / each, 0.0, 1.0);
+    part = mix(part * vec2(notEqual(to, from)), vec2(0.5), greaterThan(to, from + 1));
+    vec2 least = min(part, 1.0 - part);
+    if (max(least.x, least.y) < LITTLE) {
+        return vec3(1.0);
+    }
+    a = ivec2(part.x > 0.5 ? to.x : from.x, part.y > 0.5 ? to.y : from.y);
+    vec4 c = fetch(a);
+    if (c.a < 0.5) {
+        return vec3(1.0);
+    }
+    vec3 dark = own() ? shadeLeaves() : game() ? gameLight(shadeLeft(), 0.0) / max(gameLight(1.0, 0.0) * warmSun(), 0.01)
+        : sqrt(shadeLight() / max(shadeLight() + sunLight(), 0.01));
+    vec3 here = c.rgb * lightOn(a, dark);
+    vec3 all = here;
+    for (int i = 0; i < 2; i++) {
+        ivec2 b = i == 0 ? ivec2(from.x + to.x - a.x, a.y) : ivec2(a.x, from.y + to.y - a.y);
+        if (least[i] >= LITTLE) {
+            c = fetch(b);
+            all += c.a < 0.5 ? vec3(0.0) : (c.rgb * lightOn(b, dark) - here) * least[i];
+        }
+    }
+    return (max(all, 0.0) + 0.02) / (here + 0.02);
 }
 
 vec4 drawn(vec2 uv, vec4 how) {
     int red = int(how.r * 255.0 + 0.5);
     int water = int(how.b * 255.0 + 0.5);
     ivec2 region = ivec2(red & 15, red >> 4);
-    ivec2 a = ivec2(floor(uv * float(side())));
+    vec2 p = uv * float(side());
+    vec2 each = fwidth(p);
+    ivec2 a = ivec2(floor(p));
     if (repeats()) {
-        ivec2 on = a >> 9;
-        a = a & 511;
+        ivec2 on = enter(a);
         region = (region + on) & 15;
         water = (water / 6 + on.y) % 6 * 6 + (water % 6 + on.x) % 6;
     } else {
         a = clamp(a, ivec2(0), ivec2(side() - 1));
+        float big = 1.0 / each.x;
+        float mixed = clamp((1.95 - max(big, big / wide())) / 0.7, 0.0, 1.0);
+        if (mixed > 0.0) {
+            beside = besides(p, each * mixed, a);
+        }
     }
     vec4 c = lit(a, region, water);
     return vec4(c.rgb, c.a * how.a);

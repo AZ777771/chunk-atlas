@@ -5,9 +5,9 @@ import dev.chunkatlas.GameColours;
 import dev.chunkatlas.LiveMap;
 import dev.chunkatlas.MapStyles;
 import dev.chunkatlas.Settings;
-import dev.chunkatlas.StillLight;
 import dev.chunkatlas.engine.Background;
-import dev.chunkatlas.engine.LiveNumbers;
+import dev.chunkatlas.engine.ChunkLand;
+import dev.chunkatlas.engine.LiveLand;
 import dev.chunkatlas.engine.RegionFacts;
 import dev.chunkatlas.engine.SeedMapSettings;
 import dev.chunkatlas.engine.Style;
@@ -18,7 +18,6 @@ import dev.chunkatlas.port.Game;
 import dev.chunkatlas.port.Ids;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -31,7 +30,7 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.world.level.storage.LevelResource;
 
 public final class FarTiles {
-   private static final long KEEP_PIXELS = 1L << 23;
+   private static final long KEEP_PIXELS = 1L << 24;
    private static final int TAKE = 4;
    private static final long INDEX_MS = 30_000L;
 
@@ -57,15 +56,13 @@ public final class FarTiles {
    private int askedLevel = -1;
    private Style style;
    private int look;
-   private double hour;
-   private final ArrayDeque<Lit> lighting = new ArrayDeque<>();
    private long lastKey = Long.MIN_VALUE;
    private Held last;
 
-   private record Lit(Tile tile, StillLight.Asked asked) {
-   }
-
-   private record Held(int level, int size, int[] argb, boolean stale) {
+   private record Held(int level, int size, int[] argb, LiveLand live, Style in, boolean stale) {
+      long numbers() {
+         return this.argb.length + (this.live == null ? 0L : this.live.pixels.length + this.live.heights.length + this.live.air.length + this.live.squares.length);
+      }
    }
 
    public int generation() {
@@ -160,13 +157,10 @@ public final class FarTiles {
 
       Style chosen = MapStyles.flat();
       int bits = m.style() & ~Settings.LOOK_BITS | Settings.lookBits();
-      double hour = MapCache.hour(mc, bits, false, m.hasSun(dim));
-      if (chosen != this.style || bits != this.look || hour != this.hour) {
+      if (chosen != this.style || bits != this.look) {
          this.style = chosen;
          this.look = bits;
-         this.hour = hour;
-         this.dropLighting();
-         this.held.replaceAll((k, h) -> new Held(h.level(), h.size(), h.argb(), true));
+         this.held.replaceAll((k, h) -> new Held(h.level(), h.size(), h.argb(), h.live(), h.in(), true));
          this.lastKey = Long.MIN_VALUE;
          this.asked = List.of();
       }
@@ -205,31 +199,24 @@ public final class FarTiles {
 
       Tile t;
       int taken = 0;
-      while (taken < TAKE && this.lighting.size() < TAKE && (t = m.poll()) != null) {
+      while (taken < TAKE && (t = m.poll()) != null) {
          if (t.dimension.equals(this.dimension) && t.cave == Integer.MIN_VALUE && t.argb != null && t.style == m.style() && Objects.equals(t.paint, m.painted())) {
-            int[] light = t.live == null ? null : LiveNumbers.still(MapStyles.live(), m.painted(), m.air(dim), m.hasSun(dim), hour, 0.0, 0.0, 0);
-            this.lighting.add(new Lit(t, light == null ? null : StillLight.ask(t.argb, t.live, t.size, light, LiveNumbers.place(t.rx, t.rz))));
             taken++;
-         }
-      }
+            long key = WorldLayout.key(t.rx, t.rz);
+            Held old = this.held.get(key);
+            if (t.stale ? old == null : old == null || old.stale() || t.level <= old.level() || t.level == this.askedLevel) {
+               Held made = new Held(t.level, t.size, t.argb, t.live, t.paint, t.stale);
+               this.pixels += made.numbers() - (old == null ? 0L : old.numbers());
+               this.held.put(key, made);
+               if (t.facts != null && this.keepFacts) {
+                  this.facts.put(key, t.facts);
+               } else {
+                  this.facts.remove(key);
+               }
 
-      Lit l;
-      while ((l = this.lighting.peek()) != null && (l.asked() == null || l.asked().pixels() != null)) {
-         this.lighting.poll();
-         t = l.tile();
-         long key = WorldLayout.key(t.rx, t.rz);
-         Held old = this.held.get(key);
-         if (t.stale ? old == null : old == null || old.stale() || t.level <= old.level() || t.level == this.askedLevel) {
-            this.pixels += (long)t.size * t.size - (old == null ? 0L : (long)old.size() * old.size());
-            this.held.put(key, new Held(t.level, t.size, l.asked() == null ? t.argb : l.asked().pixels(), t.stale));
-            if (t.facts != null && this.keepFacts) {
-               this.facts.put(key, t.facts);
-            } else {
-               this.facts.remove(key);
+               this.fresh.add(key);
+               this.lastKey = Long.MIN_VALUE;
             }
-
-            this.fresh.add(key);
-            this.lastKey = Long.MIN_VALUE;
          }
       }
 
@@ -237,7 +224,7 @@ public final class FarTiles {
          Iterator<Map.Entry<Long, Held>> it = this.held.entrySet().iterator();
          while (this.pixels > KEEP_PIXELS && this.held.size() > 1 && it.hasNext()) {
             Map.Entry<Long, Held> e = it.next();
-            this.pixels -= (long)e.getValue().size() * e.getValue().size();
+            this.pixels -= e.getValue().numbers();
             this.fresh.add(e.getKey());
             this.facts.remove(e.getKey());
             it.remove();
@@ -290,8 +277,8 @@ public final class FarTiles {
       }
    }
 
-   public int colour(int bx, int bz) {
-      long key = WorldLayout.key(bx >> 9, bz >> 9);
+   public ChunkLand land(int cx, int cz, int side) {
+      long key = WorldLayout.key(cx >> 5, cz >> 5);
       Held h;
       if (key == this.lastKey) {
          h = this.last;
@@ -301,12 +288,7 @@ public final class FarTiles {
          this.last = h;
       }
 
-      if (h == null) {
-         return 0;
-      }
-
-      int c = h.argb()[((bz & 511) >> h.level()) * h.size() + ((bx & 511) >> h.level())];
-      return c >>> 24 == 0 ? 0 : c;
+      return h == null ? null : ChunkLand.of(h.argb(), h.live(), h.size(), 512, (cx & 31) * 16, (cz & 31) * 16, h.in()).at(side);
    }
 
    public boolean worldSlime() {
@@ -363,19 +345,8 @@ public final class FarTiles {
       return !this.held.isEmpty();
    }
 
-   private void dropLighting() {
-      for (Lit l : this.lighting) {
-         if (l.asked() != null) {
-            l.asked().drop();
-         }
-      }
-
-      this.lighting.clear();
-   }
-
    private void forget() {
       this.release();
-      this.dropLighting();
       this.map = null;
       this.owned = false;
       this.index = null;

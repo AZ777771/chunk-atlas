@@ -58,14 +58,14 @@ class RadarRulesTest {
    }
 
    @Test
-   void defaultsAreMobsOnItemsAndOthersOffWithNamesOnlyForPlayers() {
+   void defaultsAreMobsOnItemsAndOthersOffWithNoNames() {
       List<Group> d = RadarRules.defaults();
       assertEquals(Kind.values().length, d.size());
       for (Kind k : Kind.values()) {
          Group g = RadarRules.get(d, k);
          assertEquals(k.id, g.id());
          assertEquals(k != Kind.ITEMS && k != Kind.OTHER, g.on(), k.id);
-         assertEquals(k == Kind.PLAYERS, g.names());
+         assertFalse(g.names(), k.id);
          assertEquals(k == Kind.ITEMS ? Mark.FACES : k == Kind.OTHER ? Mark.ARROWS : Mark.FACES, g.mark(), k.id);
       }
 
@@ -102,7 +102,7 @@ class RadarRulesTest {
       assertFalse(RadarRules.get(offHostile, Kind.PLAYERS).on());
       assertFalse(RadarRules.get(offHostile, Kind.HOSTILE).on());
       assertTrue(RadarRules.get(offHostile, Kind.TAMED).on());
-      assertTrue(RadarRules.get(offHostile, Kind.PLAYERS).names());
+      assertFalse(RadarRules.get(offHostile, Kind.PLAYERS).names());
       assertFalse(RadarRules.get(offHostile, Kind.PASSIVE).names());
       assertEquals(RadarRules.defaults(), RadarRules.fromFlags(null, null, null));
    }

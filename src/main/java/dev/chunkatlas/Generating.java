@@ -24,7 +24,6 @@ public final class Generating {
    private static Path world;
    private static String dimension;
    private static ChunkGeneration.Speed speed = ChunkGeneration.Speed.BALANCED;
-   private static boolean holdGame;
    private static boolean pausing;
    private static long startedAt;
    private static long endedAt;
@@ -67,7 +66,7 @@ public final class Generating {
       });
    }
 
-   public static boolean start(Path folder, String dim, ChunkSelection chunks, ChunkGeneration.Speed at, boolean finish, boolean hold) {
+   public static boolean start(Path folder, String dim, ChunkSelection chunks, ChunkGeneration.Speed at, boolean finish) {
       Minecraft mc = Minecraft.getInstance();
       if (active() || mc.player == null || chunks.isEmpty()) {
          return false;
@@ -119,7 +118,6 @@ public final class Generating {
       world = folder;
       dimension = dim;
       speed = at;
-      holdGame = hold && server != null;
       pausing = false;
       startedAt = System.currentTimeMillis();
       endedAt = 0L;
@@ -239,10 +237,6 @@ public final class Generating {
       } else if (remote != null && ServerLink.canSend(AtlasNet.GenerateControl.TYPE)) {
          ClientNet.send(new AtlasNet.GenerateControl(remoteId, AtlasNet.GenerateControl.STOP));
       }
-   }
-
-   public static boolean keepsWorldRunning() {
-      return local != 0 && active() && !holdGame;
    }
 
    public static String takeProblem() {

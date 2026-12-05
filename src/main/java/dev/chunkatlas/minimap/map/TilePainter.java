@@ -1,11 +1,9 @@
 package dev.chunkatlas.minimap.map;
 
-import dev.chunkatlas.StillLight;
 import dev.chunkatlas.engine.Background;
 import dev.chunkatlas.engine.BlockColours;
+import dev.chunkatlas.engine.ChunkLand;
 import dev.chunkatlas.engine.LandPictures;
-import dev.chunkatlas.engine.LiveLand;
-import dev.chunkatlas.engine.LiveNumbers;
 import dev.chunkatlas.engine.LookColours;
 import dev.chunkatlas.engine.Painter;
 import dev.chunkatlas.engine.Repaint;
@@ -34,25 +32,7 @@ final class TilePainter {
    private static final int TRIES = 16;
    private static final ExecutorService PAINTING = Executors.newSingleThreadExecutor(Background.named("Chunk Atlas minimap"));
 
-   private static final class Part {
-      final int x;
-      final int z;
-      final int side;
-      final int[] argb;
-      final LiveLand live;
-      StillLight.Asked lit;
-
-      Part(int x, int z, int side, LandPictures.Picture p) {
-         this.x = x;
-         this.z = z;
-         this.side = side;
-         this.argb = p.argb();
-         this.live = p.live();
-      }
-
-      int[] pixels() {
-         return this.live == null ? this.argb : this.lit.pixels();
-      }
+   private record Part(int x, int z, int side, LandPictures.Picture picture) {
    }
 
    private static final class Square {
@@ -61,8 +41,7 @@ final class TilePainter {
       final int cz;
       final boolean[] known;
       List<Part> parts;
-      int[] numbers;
-      boolean asked;
+      Style in;
       volatile boolean done;
 
       Square(int run, int cx, int cz, boolean[] known) {
@@ -71,48 +50,15 @@ final class TilePainter {
          this.cz = cz;
          this.known = known;
       }
-
-      void light(StillLight.Lighter by) {
-         if (!this.asked && this.parts != null) {
-            this.asked = true;
-            for (Part p : this.parts) {
-               if (p.live != null) {
-                  p.lit = by.ask(p.argb, p.live, p.side, LiveNumbers.part(this.numbers, p.x, p.z, p.side), LiveNumbers.place(p.x >> 9, p.z >> 9));
-               }
-            }
-         }
-      }
-
-      boolean lit() {
-         for (int i = 0; this.parts != null && i < this.parts.size(); i++) {
-            if (this.parts.get(i).pixels() == null) {
-               return false;
-            }
-         }
-
-         return true;
-      }
-
-      void drop() {
-         for (int i = 0; this.asked && i < this.parts.size(); i++) {
-            if (this.parts.get(i).lit != null) {
-               this.parts.get(i).lit.drop();
-            }
-         }
-      }
    }
 
    private final LandPictures pictures;
-   private final StillLight.Lighter lighter;
    private final ArrayDeque<Square> flying = new ArrayDeque<>();
    private final Long2LongOpenHashMap due = new Long2LongOpenHashMap();
    private final Long2LongOpenHashMap paintedAt = new Long2LongOpenHashMap();
    private Style style;
    private int look;
    private String dimension;
-   private double hour;
-   private Style live;
-   private boolean water;
    private final int[] reach = new int[4];
    private final Long2ObjectOpenHashMap<long[]> was = new Long2ObjectOpenHashMap<>();
    private int wasRun;
@@ -121,16 +67,12 @@ final class TilePainter {
    private long[] all = {};
    private int nextOf;
 
-   TilePainter(BlockColours colours, StillLight.Lighter lighter) {
-      this.lighter = lighter;
+   TilePainter(BlockColours colours) {
       this.pictures = new LandPictures(colours);
    }
 
-   void look(Style style, Style live, int look, String dimension, double hour, boolean water) {
+   void look(Style style, int look, String dimension) {
       this.dimension = dimension;
-      this.hour = hour;
-      this.live = live;
-      this.water = water;
       this.style = LandPictures.lit(this.pictures.in(style, dimension), look);
       this.look = look;
       int[] around = Painter.around(this.style, 0, 0, SIDE);
@@ -144,12 +86,16 @@ final class TilePainter {
       return this.pictures.hasSun(dimension);
    }
 
-   boolean own() {
-      return this.style.isOwnBare();
+   double cloudsAt(String dimension) {
+      return this.pictures.cloudsAt(dimension);
    }
 
-   int[] light(double seconds, double water, int step) {
-      return LiveNumbers.still(this.live, this.style, this.pictures.air(this.dimension, this.style), this.pictures.hasSun(this.dimension), this.hour, seconds, water, step);
+   Style painted() {
+      return this.style;
+   }
+
+   LookColours air() {
+      return this.pictures.air(this.dimension, this.style);
    }
 
    void clear() {
@@ -192,7 +138,7 @@ final class TilePainter {
    void changed(Long2ObjectOpenHashMap<Tile> tiles, int layer, int cx, int cz) {
       long now = System.currentTimeMillis();
       Tile t = tiles.get(Tile.key(cx, cz));
-      boolean fresh = t == null || !t.painted;
+      boolean fresh = t == null || t.land == null;
       for (int sz = this.first(cz, 3); sz <= this.last(cz, 1); sz++) {
          for (int sx = this.first(cx, 2); sx <= this.last(cx, 0); sx++) {
             long key = Tile.key(sx, sz);
@@ -226,17 +172,10 @@ final class TilePainter {
    int take(Long2ObjectOpenHashMap<Tile> tiles, int layer, LongConsumer drawn) {
       int n = 0;
       int failures = Math.min(5, this.failed + 1);
-      for (Square s : this.flying) {
-         if (s.done && s.run == this.run) {
-            s.light(this.lighter);
-         }
-      }
-
       Square p;
-      while ((p = this.flying.peek()) != null && p.done && (p.run != this.run || p.lit())) {
+      while ((p = this.flying.peek()) != null && p.done) {
          this.flying.poll();
          if (p.run != this.run) {
-            p.drop();
             continue;
          }
 
@@ -252,41 +191,29 @@ final class TilePainter {
          for (int i = 0; i < CHUNKS * CHUNKS; i++) {
             int cx = p.cx + i % CHUNKS;
             int cz = p.cz + i / CHUNKS;
-            Tile t = null;
+            Tile t = tiles.get(Tile.key(cx, cz));
+            if (t == null || t.layer != layer) {
+               continue;
+            }
+
             for (Part part : p.parts) {
-               int x = cx * 16 - part.x;
-               int z = cz * 16 - part.z;
-               if (!p.known[i] || x < 0 || z < 0 || x >= part.side || z >= part.side) {
+               int x = cx * 16 - part.x();
+               int z = cz * 16 - part.z();
+               if (!p.known[i] || x < 0 || z < 0 || x >= part.side() || z >= part.side()) {
                   continue;
                }
 
-               t = tiles.get(Tile.key(cx, cz));
-               if (t != null && t.layer == layer) {
-                  this.copy(part, x, z, t);
+               ChunkLand land = ChunkLand.of(part.picture().argb(), part.picture().live(), part.side(), part.side(), x, z, p.in);
+               if (!land.same(t.land)) {
+                  t.land = land;
+                  drawn.accept(Tile.key(cx, cz));
+                  n++;
                }
-            }
-
-            if (t != null && t.layer == layer) {
-               t.painted = true;
-               drawn.accept(Tile.key(cx, cz));
-               n++;
             }
          }
       }
 
       return n;
-   }
-
-   private void copy(Part part, int x, int z, Tile t) {
-      int[] lit = part.pixels();
-      boolean wet = false;
-      for (int i = 0; i < 256; i++) {
-         int at = (z + (i >> 4)) * part.side + x + (i & 15);
-         t.pixels[i] = lit[at] == 0 ? 0 : lit[at] | 0xFF000000;
-         wet |= part.live != null && (part.live.pixels[at] >> 16 & 255) != 0;
-      }
-
-      t.water = wet && this.water ? MapWater.of(part.argb, lit, part.live, part.side, x, z) : null;
    }
 
    void ask(Long2ObjectOpenHashMap<Tile> tiles, int layer, int pcx, int pcz) {
@@ -341,7 +268,7 @@ final class TilePainter {
       for (int i = 0; i < known.length; i++) {
          Tile t = of[(this.reach[1] + i / CHUNKS) * wide + this.reach[0] + i % CHUNKS];
          any |= known[i] = t != null;
-         painted[i] = t != null && t.painted;
+         painted[i] = t != null && t.land != null;
       }
 
       if (!any) {
@@ -353,13 +280,11 @@ final class TilePainter {
       Style s = this.style;
       int bits = this.look;
       String in = this.dimension;
-      double hour = this.hour;
-      Style live = this.live;
+      square.in = s;
       this.flying.add(square);
       PAINTING.execute(() -> {
          try {
             LookColours air = this.pictures.air(in, s);
-            square.numbers = s.isBare() ? LiveNumbers.still(live, s, air, this.pictures.hasSun(in), hour, 0.0, 0.0, 0) : null;
             List<Part> parts = new ArrayList<>();
             for (int[] part : this.changed(square, of, land, wide, own, painted, s, air != null)) {
                parts.add(new Part(part[0], part[1], part[2], this.pictures.paint((around, to) -> {
@@ -419,6 +344,6 @@ final class TilePainter {
       }
 
       int[] around = Painter.around(s, x, z, SIDE);
-      return s.isBare() ? Repaint.lit(s, square.numbers, airy, x, z, SIDE, around, before, now) : Repaint.squares(s, airy, x, z, SIDE, around, before, now);
+      return Repaint.squares(s, airy, x, z, SIDE, around, before, now);
    }
 }

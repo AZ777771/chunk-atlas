@@ -3,20 +3,14 @@ package dev.chunkatlas.engine;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Comparator;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class EditSnapshots {
    private static final Pattern REGION = Pattern.compile("r\\.(-?\\d{1,9})\\.(-?\\d{1,9})\\.mca");
    private static final Pattern EXTERNAL = Pattern.compile("c\\.(-?\\d{1,9})\\.(-?\\d{1,9})\\.mcc");
-   private static final String RUN = Long.toHexString(ThreadLocalRandom.current().nextLong() >>> 1);
-   private static final AtomicInteger NEXT = new AtomicInteger();
    private static final String DIR = "waiting";
 
    private EditSnapshots() {
@@ -27,13 +21,7 @@ public final class EditSnapshots {
    }
 
    public static Path fresh(Path home) throws IOException {
-      Path dir = dir(home);
-      Files.createDirectories(dir);
-      Path folder;
-      do {
-         folder = dir.resolve(RUN + "-" + NEXT.incrementAndGet());
-      } while (Files.exists(folder, LinkOption.NOFOLLOW_LINKS));
-
+      Path folder = RunFolders.make(dir(home));
       Files.createDirectories(folder.resolve("region"));
       return folder;
    }
@@ -44,12 +32,8 @@ public final class EditSnapshots {
          throw new IOException("not a waiting edit's folder");
       }
 
-      try (var walk = Files.walk(folder)) {
-         for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-            if (!p.equals(folder)) {
-               Files.deleteIfExists(p);
-            }
-         }
+      if (!RunFolders.empty(folder)) {
+         throw new IOException("still in use");
       }
 
       Files.createDirectories(folder.resolve("region"));
@@ -110,27 +94,11 @@ public final class EditSnapshots {
          return;
       }
 
-      try (var walk = Files.walk(folder)) {
-         for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-            Files.deleteIfExists(p);
-         }
-      } catch (IOException | RuntimeException ignored) {
-      }
+      RunFolders.delete(folder);
    }
 
    public static void clearOld(Path home) {
-      Path dir = dir(home);
-      if (Safe.plainDir(dir)) {
-         try (DirectoryStream<Path> folders = Files.newDirectoryStream(dir)) {
-            for (Path f : folders) {
-               if (!f.getFileName().toString().startsWith(RUN + "-")) {
-                  drop(home, f);
-               }
-            }
-         } catch (IOException | RuntimeException ignored) {
-         }
-      }
-
+      RunFolders.clearOld(dir(home));
       Path oldFields = ChunkClips.dir(home).resolve(".fields");
       if (Safe.plainDir(oldFields)) {
          try {

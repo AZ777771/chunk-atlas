@@ -94,12 +94,12 @@ bool move(int x, int z, int size, int place, int step, float strength) {
         fromZ = z - sway;
     }
     if (depth < 4.0) {
-        net = min(0.6, strength * web(float(hx) * TURN / 24.0, float(hz) * TURN / 24.0, float(step * 2) * TURN) * (1.0 - depth / 4.0) * (sun ? 0.4 : 0.1));
+        net = min(0.6, strength * web(float(hx | 1) * TURN / 24.0, float(hz | 1) * TURN / 24.0, float(step * 2) * TURN) * (1.0 - depth / 4.0) * (sun ? 0.4 : 0.1));
     }
     if (sun && band > 0.5 && chance(hx, hz, (step + chance(hx, hz, 1) & 255) >> 2) > 247) {
         spray = 0.85 * min(1.0, strength);
     }
-    spray = max(spray, surf(hx, hz, step, shore) * clamp((open - 1.0) / 9.0, 0.0, 1.0) * min(1.0, strength * 0.8));
+    spray = max(spray, surf(hx | 1, hz | 1, step, shore) * clamp((open - 1.0) / 9.0, 0.0, 1.0) * min(1.0, strength * 0.8));
     return true;
 }
 

@@ -41,4 +41,16 @@ class LabelPlacerTest {
       boolean[] out = LabelPlacer.place(new boolean[]{true, true}, new int[]{50, 50}, new int[]{40, 50}, new int[]{30, 30}, 8);
       assertArrayEquals(new boolean[]{true, true}, out);
    }
+
+   @Test
+   void aNameNeverCoversAKeptClearBox() {
+      boolean[] out = LabelPlacer.place(new boolean[]{true, true}, new int[]{50, 150}, new int[]{40, 40}, new int[]{30, 30}, 8, new int[][]{{45, 38, 10, 10}});
+      assertArrayEquals(new boolean[]{false, true}, out);
+   }
+
+   @Test
+   void aSkippedNameBesideAKeptClearBoxUsesNoPlace() {
+      boolean[] out = LabelPlacer.place(new boolean[]{true, true}, new int[]{50, 150}, new int[]{40, 40}, new int[]{30, 30}, 1, new int[][]{{45, 38, 10, 10}});
+      assertArrayEquals(new boolean[]{false, true}, out);
+   }
 }

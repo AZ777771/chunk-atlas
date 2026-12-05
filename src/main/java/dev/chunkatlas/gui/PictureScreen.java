@@ -19,11 +19,13 @@ final class PictureScreen extends AtlasScreen {
 
    private final Minecraft mc = Minecraft.getInstance();
    private final MapScreen map;
+   private PictureView view;
    private final List<Ui.Hit> hits = new ArrayList<>();
 
    PictureScreen(MapScreen map) {
       super(Component.translatable("chunkatlas.picture.save"));
       this.map = map;
+      this.view = map.pictureView();
    }
 
    private int cardW() {
@@ -31,7 +33,7 @@ final class PictureScreen extends AtlasScreen {
    }
 
    private int cardH() {
-      return 14 + 12 + 10 + 10 + Glass.segmentsHeight() + 10 + 10 + Glass.segmentsHeight() + 10 + 8 + 10 + 11 + 10 + 20 + 14;
+      return 14 + 12 + 10 + Glass.segmentsHeight() + 10 + 10 + Glass.segmentsHeight() + 10 + 10 + Glass.segmentsHeight() + 10 + 8 + 10 + 11 + 10 + 20 + 14;
    }
 
    private int area() {
@@ -40,7 +42,7 @@ final class PictureScreen extends AtlasScreen {
    }
 
    private PictureSize size() {
-      return this.map.pictureSize(this.area(), Settings.pictureScale());
+      return this.map.pictureSize(this.area(), Settings.pictureScale(), this.view);
    }
 
    private boolean canGo() {
@@ -52,7 +54,7 @@ final class PictureScreen extends AtlasScreen {
       if (this.canGo()) {
          int area = this.area();
          Game.open(this.mc, this.map);
-         this.map.savePicture(area, Settings.pictureScale(), Settings.pictureMarks());
+         this.map.savePicture(area, Settings.pictureScale(), Settings.pictureMarks(), this.view);
       }
    }
 
@@ -111,6 +113,19 @@ final class PictureScreen extends AtlasScreen {
       g.centered(this.font, Component.literal(Ui.t("chunkatlas.picture.save")).withStyle(ChatFormatting.BOLD), this.width / 2, y, Ui.WHITE);
       y += 22;
 
+      g.text(this.font, Ui.t("chunkatlas.settings.view"), left, y, Glass.NOTE);
+      y += 10;
+      PictureView[] views = PictureView.values();
+      String[] names = new String[views.length];
+      boolean[] usable = new boolean[views.length];
+      for (int n = 0; n < views.length; n++) {
+         names[n] = Ui.t(views[n].label);
+         usable[n] = views[n].usable();
+      }
+
+      Glass.segments(g, this.font, this.hits, left, y, names, this.view.ordinal(), usable, n -> this.view = views[n], mouseX, mouseY, false);
+      y += Glass.segmentsHeight() + 10;
+
       g.text(this.font, Ui.t("chunkatlas.picture.area"), left, y, Glass.NOTE);
       y += 10;
       String[] areas = {Ui.t("chunkatlas.picture.area.all"), Ui.t("chunkatlas.picture.area.view"), Ui.t("chunkatlas.picture.area.selection")};
@@ -143,5 +158,22 @@ final class PictureScreen extends AtlasScreen {
       Glass.button(g, this.font, this.hits, right - yw, by, yw, Glass.BUTTON_H, yes, ButtonKind.MAIN, mouseX, mouseY, this.canGo() ? this::go : null);
       Glass.button(g, this.font, this.hits, right - yw - 8 - nw, by, nw, Glass.BUTTON_H, no, ButtonKind.NORMAL, mouseX, mouseY, this::onClose);
       super.draw(g, mouseX, mouseY, partial);
+   }
+
+   PictureView tourView() {
+      return this.view;
+   }
+
+   void tourPick(int view) {
+      this.view = PictureView.values()[view];
+   }
+
+   String tourSize() {
+      PictureSize size = this.size();
+      return size == null ? "none" : size.width() + " x " + size.height();
+   }
+
+   void tourGo() {
+      this.go();
    }
 }

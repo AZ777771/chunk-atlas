@@ -46,6 +46,9 @@ public final class ChunkDecoder {
    public boolean withSides;
    public short[] openSouth;
    public final short[] openNorth = new short[16];
+   boolean corner;
+   short[] openEast;
+   short[] openWest;
    private static final short NOT_KNOWN = Short.MIN_VALUE;
    private static final short NOTHING = Short.MIN_VALUE + 1;
    private static final short ROCK = Short.MAX_VALUE;
@@ -185,6 +188,10 @@ public final class ChunkDecoder {
       if (this.withSides) {
          Arrays.fill(this.runsOf, (byte)0);
          Arrays.fill(this.openNorth, NOTHING);
+         if (this.corner) {
+            this.openWest = new short[16];
+            Arrays.fill(this.openWest, NOTHING);
+         }
       }
 
       return false;
@@ -242,7 +249,7 @@ public final class ChunkDecoder {
             this.height[at] = topY;
             this.top[at] = Surface.top(look) | Surface.plantMark(coverLook, waterTop != Integer.MIN_VALUE);
             this.water[at] = waterTop != Integer.MIN_VALUE ? Math.min(254, waterTop - y) : 0;
-            this.finish(sections, at, x, z, topY, coverLook, coverDry && waterTop != Integer.MIN_VALUE, level);
+            this.finish(sections, at, x, z, topY, coverLook, coverDry && waterTop != Integer.MIN_VALUE, Surface.level(coverLook, waterTop != Integer.MIN_VALUE, level));
             return;
          }
       }
@@ -253,7 +260,7 @@ public final class ChunkDecoder {
          this.finish(sections, at, x, z, waterTop, coverLook, coverDry, level);
       } else if (coverLook != 0L) {
          this.height[at] = coverY;
-         this.finish(sections, at, x, z, coverY, coverLook, false, 0);
+         this.finish(sections, at, x, z, coverY, coverLook, false, Surface.level(coverLook, false, 0));
       }
    }
 
@@ -337,16 +344,55 @@ public final class ChunkDecoder {
          System.arraycopy(this.openSouth, 0, open, 0, 16);
       }
 
+      if (this.corner) {
+         this.readCorner(open, floor, tall);
+         return;
+      }
+
       for (int z = 15; z >= 0; z--) {
          for (int x = 0; x < 16; x++) {
             int from = this.runCount;
-            open[x] = this.sideColumn(x, z, open[x], floor, tall);
+            open[x] = this.sideColumn(x, z, open[x], Short.MAX_VALUE, floor, tall);
             this.runsOf[z * 16 + x] = (byte)(this.runCount - from);
          }
       }
    }
 
-   private short sideColumn(int x, int z, short south, int floor, int tall) {
+   private void readCorner(short[] open, int floor, int tall) {
+      this.openWest = new short[16];
+      short[] row = new short[256];
+      for (int z = 15; z >= 0; z--) {
+         int first = this.runCount;
+         short east = this.openEast == null ? NOT_KNOWN : this.openEast[z];
+         for (int x = 15; x >= 0; x--) {
+            int from = this.runCount;
+            short south = open[x];
+            boolean both = south != NOT_KNOWN && east != NOT_KNOWN;
+            short half = south != NOT_KNOWN ? south : east != NOT_KNOWN ? east : Short.MAX_VALUE;
+            east = this.sideColumn(x, z, both ? (short)Math.min(south, east) : NOT_KNOWN, half, floor, tall);
+            open[x] = east;
+            this.runsOf[z * 16 + x] = (byte)(this.runCount - from);
+         }
+
+         this.openWest[z] = east;
+         int many = this.runCount - first;
+         if (row.length < many) {
+            row = new short[many];
+         }
+
+         System.arraycopy(this.runs, first, row, 0, many);
+         int to = this.runCount;
+         int from = 0;
+         for (int x = 15; x >= 0; x--) {
+            int n = this.runsOf[z * 16 + x] & 255;
+            to -= n;
+            System.arraycopy(row, from, this.runs, to, n);
+            from += n;
+         }
+      }
+   }
+
+   private short sideColumn(int x, int z, short south, short half, int floor, int tall) {
       int at = z * 16 + x;
       int deep = this.water[at];
       if (this.top[at] == 0) {
@@ -356,7 +402,7 @@ public final class ChunkDecoder {
       int topY = this.height[at] - deep;
       boolean known = south != NOT_KNOWN;
       int bottom = known ? floor : this.lowest(at, floor, topY, tall);
-      int limit = known ? south : bottom > floor ? NOTHING : topY - BLIND;
+      int limit = known ? south : Math.min(half, bottom > floor ? NOTHING : topY - BLIND);
       int y = topY - 1;
       boolean open = false;
       int last = -1;
@@ -396,7 +442,7 @@ public final class ChunkDecoder {
 
          int e = this.colourNumber(this.lookDown(at, y, floor, tall));
          boolean through = e == Sides.GAP || (this.runColours[e] & Sides.CLEAR) != 0;
-         if (through && !known && !open && y < topY - BLIND_GAP) {
+         if (through && !known && !open && y < topY - BLIND_GAP && y < half) {
             if (opaque < 0) {
                break;
             }

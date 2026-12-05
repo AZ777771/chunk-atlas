@@ -4,9 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.chunkatlas.StillLight;
 import dev.chunkatlas.engine.BlockColours;
-import dev.chunkatlas.engine.LiveLand;
 import dev.chunkatlas.engine.Look;
 import dev.chunkatlas.engine.LookColours;
 import dev.chunkatlas.engine.Style;
@@ -35,51 +33,8 @@ class TilePainterTest {
       @Override
       public LookColours air(String dimension) {
          int fog = dimension.equals("minecraft:the_nether") ? 0xFF0000 : 0x0000FF;
-         return new LookColours(new LookColours.Dimension(fog, -1, -1, -1, -1, 0.0, false, false, 0, 32), java.util.Map.of());
+         return new LookColours(new LookColours.Dimension(fog, -1, -1, -1, -1, 0.0, false, false, 0, 32, dev.chunkatlas.engine.CloudSky.HEIGHT), java.util.Map.of());
       }
-   }
-
-   private static final StillLight.Lighter LIGHT = (argb, land, side, numbers, place) -> {
-      int[] out = argb.clone();
-      double x = number(numbers, 0);
-      double up = number(numbers, 1);
-      double z = number(numbers, 2);
-      for (int i = 0; i < out.length; i++) {
-         int fog = land.air.length == 0 ? 0 : land.air[(i / side / 4 * (side / 4) + i % side / 4) * 2];
-         int c = out[i];
-         for (int k = 0; k < 3; k++) {
-            int had = c >> 16 - k * 8 & 255;
-            int now = had + ((fog >> k * 8 & 255) - had) * (fog >>> 24) / 255;
-            c = c & ~(255 << 16 - k * 8) | now << 16 - k * 8;
-         }
-
-         double flat = Math.sqrt(x * x + z * z);
-         boolean shade = false;
-         for (int far = 1; far < 60 && land.heights.length > 0 && flat > 0.1 && !shade; far++) {
-            int row = (int)Math.floor(i / side + 0.5 + z / flat * far) - land.from;
-            int at = row * land.wide + (int)Math.floor(i % side + 0.5 + x / flat * far) + LiveLand.AROUND;
-            shade = row >= 0 && row < land.rows() && (land.heights[at] & 0xFFFF) > (land.pixels[i] & 0xFFFF) + 32 + far * 16 * up / flat;
-         }
-
-         out[i] = argb[i] == 0 ? 0 : shade ? StillLight.SHADED << 24 | c >> 1 & 0x7F7F7F : c;
-      }
-
-      return new StillLight.Asked() {
-         int asked;
-
-         @Override
-         public int[] pixels() {
-            return ++this.asked < 4 ? null : out;
-         }
-
-         @Override
-         public void drop() {
-         }
-      };
-   };
-
-   private static double number(int[] numbers, int i) {
-      return (numbers[i] & 0xFFFFFFFFL) / 65536.0 - 32768.0;
    }
 
    private static void put(Long2ObjectOpenHashMap<Tile> tiles, int cx, int cz, int layer) {
@@ -95,7 +50,7 @@ class TilePainterTest {
          p.take(tiles, layer, k -> {
          });
          p.ask(tiles, layer, 0, 0);
-         if (tiles.values().stream().allMatch(t -> t.painted || t.layer != layer)) {
+         if (tiles.values().stream().allMatch(t -> t.land != null || t.layer != layer)) {
             return n;
          }
 
@@ -108,8 +63,8 @@ class TilePainterTest {
    @Test
    void aSquareWhosePaintingFailedIsPaintedLater() throws Exception {
       Colours colours = new Colours();
-      TilePainter p = new TilePainter(colours, LIGHT);
-      p.look(Style.classic().flat(), Style.classic(), 0, "minecraft:overworld", 12.5, true);
+      TilePainter p = new TilePainter(colours);
+      p.look(Style.classic().flat(), 0, "minecraft:overworld");
       Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
       for (int cx = -6; cx < 6; cx++) {
          put(tiles, cx, -3, Tile.SURFACE);
@@ -124,8 +79,8 @@ class TilePainterTest {
 
    @Test
    void allOfALayerIsPaintedAgain() throws Exception {
-      TilePainter p = new TilePainter(new Colours(), LIGHT);
-      p.look(Style.classic().flat(), Style.classic(), 0, "minecraft:overworld", 12.5, true);
+      TilePainter p = new TilePainter(new Colours());
+      p.look(Style.classic().flat(), 0, "minecraft:overworld");
       Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
       for (int i = 0; i < 4000; i++) {
          put(tiles, i % 80 - 10, i / 80 - 10, i % 37 == 0 ? 20 : 21);
@@ -133,40 +88,43 @@ class TilePainterTest {
 
       p.again(tiles, 20, 0, 0);
       assertTrue(ticks(p, tiles, 20, 4000) > 0);
-      assertFalse(tiles.values().stream().anyMatch(t -> t.painted && t.layer != 20));
+      assertFalse(tiles.values().stream().anyMatch(t -> t.land != null && t.layer != 20));
    }
 
    @Test
    void aDimensionsAirIsOnTheMinimap() throws Exception {
       int[] seen = new int[2];
       for (int i = 0; i < 2; i++) {
-         TilePainter p = new TilePainter(new Colours(), LIGHT);
+         TilePainter p = new TilePainter(new Colours());
          Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
          put(tiles, 0, 0, 0);
-         p.look(Style.shipped("vanilla").flat(), Style.shipped("vanilla"), 0, i == 0 ? "minecraft:the_nether" : "minecraft:the_end", 12.5, true);
+         p.look(Style.shipped("vanilla").flat(), 0, i == 0 ? "minecraft:the_nether" : "minecraft:the_end");
          p.changed(tiles, 0, 0, 0);
          assertTrue(ticks(p, tiles, 0, 2000) > 0);
-         seen[i] = tiles.get(Tile.key(0, 0)).pixels[100];
+         seen[i] = tiles.get(Tile.key(0, 0)).land.air(1, 1, 4, 0);
       }
 
-      assertTrue((seen[0] >> 16 & 255) > (seen[1] >> 16 & 255) + 40, Integer.toHexString(seen[0]));
-      assertTrue((seen[1] & 255) > (seen[0] & 255) + 40, Integer.toHexString(seen[1]));
+      assertTrue((seen[0] & 255) > (seen[1] & 255) + 40, Integer.toHexString(seen[0]));
+      assertTrue((seen[1] >> 16 & 255) > (seen[0] >> 16 & 255) + 40, Integer.toHexString(seen[1]));
    }
 
    @Test
    void emptyChunksHaveTheAirOfTheirNeighbours() throws Exception {
-      TilePainter p = new TilePainter(new Colours(), LIGHT);
+      TilePainter p = new TilePainter(new Colours());
       Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
       put(tiles, 0, 0, 0);
       put(tiles, 1, 0, 0);
       java.util.Arrays.fill(tiles.get(Tile.key(0, 0)).columns.top, 0, 128, 0);
       java.util.Arrays.fill(tiles.get(Tile.key(1, 0)).columns.top, 0);
-      p.look(Style.shipped("vanilla").flat(), Style.shipped("vanilla"), 0, "minecraft:the_nether", 12.5, true);
+      p.look(Style.shipped("vanilla").flat(), 0, "minecraft:the_nether");
       p.changed(tiles, 0, 0, 0);
       p.changed(tiles, 0, 1, 0);
       assertTrue(ticks(p, tiles, 0, 2000) > 0);
-      assertEquals(0xFFFF0000, tiles.get(Tile.key(0, 0)).pixels[20]);
-      assertEquals(0xFFFF0000, tiles.get(Tile.key(1, 0)).pixels[20]);
+      dev.chunkatlas.engine.ChunkLand one = tiles.get(Tile.key(0, 0)).land;
+      dev.chunkatlas.engine.ChunkLand other = tiles.get(Tile.key(1, 0)).land;
+      assertEquals(one.colour(4, 1, 16), other.colour(4, 1, 16));
+      assertEquals(one.what(4, 1, 16), other.what(4, 1, 16));
+      assertEquals(one.air(1, 0, 4, 0), other.air(1, 0, 4, 0));
    }
 
    private static Surface land(java.util.Random r) {
@@ -197,8 +155,8 @@ class TilePainterTest {
    void whatIsPaintedInPartsIsAsPaintedAtOnce() throws Exception {
       java.util.Random r = new java.util.Random(5L);
       for (String name : new String[]{"storybook", "classic"}) {
-         TilePainter p = new TilePainter(new Colours(), LIGHT);
-         p.look(Style.shipped(name).flat(), Style.shipped(name), 0, "minecraft:overworld", 12.5, true);
+         TilePainter p = new TilePainter(new Colours());
+         p.look(Style.shipped(name).flat(), 0, "minecraft:overworld");
          Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
          for (int n = 0; n < 500; n++) {
             int cx = r.nextInt(18) - 9;
@@ -221,14 +179,27 @@ class TilePainterTest {
             all.put(Tile.key(t.cx, t.cz), copy);
          }
 
-         TilePainter once = new TilePainter(new Colours(), LIGHT);
-         once.look(Style.shipped(name).flat(), Style.shipped(name), 0, "minecraft:overworld", 12.5, true);
+         TilePainter once = new TilePainter(new Colours());
+         once.look(Style.shipped(name).flat(), 0, "minecraft:overworld");
          once.again(all, 0, 0, 0);
          assertTrue(ticks(once, all, 0, 4000) > 0);
          for (Tile t : tiles.values()) {
-            org.junit.jupiter.api.Assertions.assertArrayEquals(all.get(Tile.key(t.cx, t.cz)).pixels, t.pixels, name + " " + t.cx + ", " + t.cz);
-            org.junit.jupiter.api.Assertions.assertArrayEquals(all.get(Tile.key(t.cx, t.cz)).water, t.water, name + " water " + t.cx + ", " + t.cz);
+            assertTrue(t.land.same(all.get(Tile.key(t.cx, t.cz)).land), name + " " + t.cx + ", " + t.cz);
          }
       }
+   }
+
+   @Test
+   void aChunkReadAgainIsNotDrawnAgain() throws Exception {
+      TilePainter p = new TilePainter(new Colours());
+      p.look(Style.shipped("default").flat(), 0, "minecraft:overworld");
+      Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
+      put(tiles, 0, 0, 0);
+      p.changed(tiles, 0, 0, 0);
+      assertTrue(ticks(p, tiles, 0, 2000) > 0);
+      dev.chunkatlas.engine.ChunkLand had = tiles.get(Tile.key(0, 0)).land;
+      p.again(tiles, 0, 0, 0);
+      settle(p, tiles, 1500);
+      assertTrue(had == tiles.get(Tile.key(0, 0)).land);
    }
 }

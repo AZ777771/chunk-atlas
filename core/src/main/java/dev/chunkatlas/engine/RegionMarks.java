@@ -13,6 +13,7 @@ final class RegionMarks {
    final int[] above;
    final int[] walls;
    final short[] open;
+   short[] west;
    final RegionFacts facts;
    int bad;
    volatile RegionMarks.Mobs mobs;
@@ -40,11 +41,16 @@ final class RegionMarks {
       RegionMarks m = new RegionMarks(size, modified, this.file.clone(), this.like.clone(), this.above.clone(), this.walls.clone(), this.open.clone(),
          this.facts.copy());
       m.mobs = this.mobs;
+      m.west = this.west == null ? null : this.west.clone();
       return m;
    }
 
    short[] openOf(int i) {
       return this.facts.state[i] == RegionFacts.FULL ? Arrays.copyOfRange(this.open, i * 16, i * 16 + 16) : null;
+   }
+
+   short[] westOf(int i) {
+      return this.facts.state[i] == RegionFacts.FULL ? Arrays.copyOfRange(this.west, i * 16, i * 16 + 16) : null;
    }
 
    static int above(PackedChunk land) {

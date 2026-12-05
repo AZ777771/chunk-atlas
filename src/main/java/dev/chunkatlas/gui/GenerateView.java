@@ -42,7 +42,7 @@ final class GenerateView {
       return Generating.world() != null && Generating.world().equals(this.map.seedWorldFolder());
    }
 
-   private String blocked() {
+   String blocked() {
       if (this.map.tasksOffline()) {
          return null;
       }
@@ -106,24 +106,17 @@ final class GenerateView {
       int[] c = sel == null ? new int[]{0, 0} : this.tally(sel);
       int make = c[0] + (dev.chunkatlas.Settings.generateFinish() ? c[1] : 0);
       String tip = why != null ? why
-         : make > 0 ? Ui.plural("chunkatlas.generate.title", make) : Ui.t(sel == null || c[1] > 0 ? "chunkatlas.generate.button" : "chunkatlas.generate.nothing");
-      bar.tile("generate", Glass.tip(tip, null), false, Ui.WHITE, why == null && c[0] + c[1] > 0 ? this::open : null);
+         : Ui.t(make > 0 || sel == null || c[1] > 0 ? "chunkatlas.generate.button" : "chunkatlas.generate.nothing");
+      bar.tile("generate", Glass.tip(tip, null), false, Ui.WHITE, why == null && c[0] + c[1] > 0 ? () -> this.map.tasksPanel().open(true) : null);
    }
 
-   void open() {
-      ChunkSelection sel = this.map.selectionIn(this.map.shownDimension());
-      if (!sel.isEmpty() && this.blocked() == null) {
-         this.map.seedOpen(new GenerateCard(this.map, this, sel.copy()));
-      }
-   }
-
-   boolean start(ChunkSelection chunks, ChunkGeneration.Speed speed, boolean finish, boolean hold) {
+   boolean start(ChunkSelection chunks, ChunkGeneration.Speed speed, boolean finish) {
       if (this.map.tasksOffline()) {
          dev.chunkatlas.GenerateFromList.picked(this.map.seedWorldFolder(), this.map.shownDimension(), chunks, speed.ordinal(), finish);
          return true;
       }
 
-      return Generating.start(this.map.seedWorldFolder(), this.map.shownDimension(), chunks, speed, finish, hold);
+      return Generating.start(this.map.seedWorldFolder(), this.map.shownDimension(), chunks, speed, finish);
    }
 
    void tick() {

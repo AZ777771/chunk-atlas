@@ -41,6 +41,9 @@
   "motion-water-speed": 1,
   "live-wind": 1,
   "live-clouds": 0.6,
-  "cloud-cover": 0.08,
-  "cloud-through": 0.3
+  "clouds": 1,
+  "cloud-through": 0.65,
+  "live-waves": 0.38,
+  "shore-lines": 0.8,
+  "live-shimmer": 1
 }

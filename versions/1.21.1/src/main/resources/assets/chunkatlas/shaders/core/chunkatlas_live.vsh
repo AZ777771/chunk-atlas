@@ -24,6 +24,7 @@ flat out vec4 n9;
 flat out vec4 n10;
 flat out vec4 n11;
 flat out vec4 n12;
+flat out vec4 n13;
 
 #moj_import <live_numbers.glsl>
 
@@ -45,4 +46,5 @@ void main() {
     n10 = numbers(10);
     n11 = numbers(11);
     n12 = numbers(12);
+    n13 = numbers(13);
 }

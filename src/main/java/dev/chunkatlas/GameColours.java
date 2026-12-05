@@ -1,5 +1,6 @@
 package dev.chunkatlas;
 
+import dev.chunkatlas.engine.BiomeSky;
 import dev.chunkatlas.engine.BlockColours;
 import dev.chunkatlas.engine.LikeVanilla;
 import dev.chunkatlas.engine.Look;
@@ -245,7 +246,7 @@ public final class GameColours implements BlockColours {
       } else if (noCollision && block != Blocks.SNOW) {
          kinds |= Look.COVER;
          if (Look.plantName(name) || state.is(BlockTags.FLOWERS) || state.is(BlockTags.SAPLINGS) || state.is(BlockTags.CROPS)) {
-            kinds |= Look.PLANT;
+            kinds |= Look.PLANT | Look.fireflies(name);
          }
 
       } else if ((kinds & Look.LEAVES) == 0L && this.seeThrough(mc, pack, model, fill)) {
@@ -373,6 +374,10 @@ public final class GameColours implements BlockColours {
    @Override
    public LookColours air(String dimension) {
       return this.air.of(dimension);
+   }
+
+   public BiomeSky sky(String dimension) {
+      return this.air.sky(dimension);
    }
 
    @Override

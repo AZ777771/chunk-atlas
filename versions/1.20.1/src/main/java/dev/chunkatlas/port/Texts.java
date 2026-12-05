@@ -1,5 +1,6 @@
 package dev.chunkatlas.port;
 
+import java.nio.file.Path;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
@@ -20,6 +21,15 @@ public final class Texts {
 
    public static Style command(Style style, String command) {
       return style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
+   }
+
+   public static Style openFile(Style style, Path file) {
+      return style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, file.toString()));
+   }
+
+   public static String openedFile(Style style) {
+      ClickEvent click = style.getClickEvent();
+      return click != null && click.getAction() == ClickEvent.Action.OPEN_FILE ? click.getValue() : null;
    }
 
    public static void overlay(Minecraft mc, Component line) {

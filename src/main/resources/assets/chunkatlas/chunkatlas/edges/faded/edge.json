@@ -1,0 +1,14 @@
+{
+  "name": "Faded",
+  "beyond": "#14161B",
+  "width": 52,
+  "fray": "fray.png",
+  "fray-width": 16,
+  "bands": [
+    { "land": "grey", "colour": "#2E3137" },
+    { "land": "grey", "colour": "#50545B" },
+    { "land": "grey", "colour": "#777C84" },
+    { "land": "grey", "colour": "#9BA0A8", "strength": 0.55 }
+  ],
+  "night": true
+}

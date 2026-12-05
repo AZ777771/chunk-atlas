@@ -58,13 +58,16 @@ public final class TaskWire {
                return "chunkatlas.tasks.failed";
             }
 
-            ChunkTasks.WorldBorderUse use = ChunkTasks.WorldBorderUse.of(c.border());
-            String why = tasks.refusal(c.dimension(), use == ChunkTasks.WorldBorderUse.FIT ? 1 : (int)Math.min(Integer.MAX_VALUE, area.chunkCount()));
+            if (c.border() == AtlasNet.TaskCommand.OLD_SET_BORDER) {
+               return "chunkatlas.tasks.failed";
+            }
+
+            String why = tasks.refusal(c.dimension(), (int)Math.min(Integer.MAX_VALUE, area.chunkCount()));
             if (why != null) {
                return why;
             }
 
-            return tasks.add(c.dimension(), area, use, c.size(), c.speed(), c.finish(), c.load(), starter) == null ? "chunkatlas.tasks.failed" : null;
+            return tasks.add(c.dimension(), area, c.speed(), c.finish(), c.load(), starter) == null ? "chunkatlas.tasks.failed" : null;
          }
          case AtlasNet.TaskCommand.PAUSE, AtlasNet.TaskCommand.RESUME -> {
             if (tasks != null) {

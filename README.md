@@ -32,8 +32,9 @@ delete, copy, paste, blend or generate them, without leaving the game.
 - **Blend** pasted chunks into the land around them. **Smart** moves a paste up or down to meet the land, and
   structures move with it.
 - **Change fields** such as inhabited time, status and force blending, or edit a chunk's data directly.
-- **Chunk tasks**: pre-generate land in nine shapes, several tasks at once, with pause, resume, progress and time left.
-- **World borders** in any of those shapes, keeping players and teleports inside.
+- **Generate** land in seven shapes of any size, or the chunks you select, several tasks at once, with pause, resume,
+  progress and time left.
+- **World borders** in any of those shapes, set with the land or on their own, keeping players and teleports inside.
 - **Export** chunks to a new world.
 - **Undo** any edit made with a backup. Turn on *Keep backup* when you confirm; it's off by default, like MCA
   Selector. Settings lists your backups and their sizes.

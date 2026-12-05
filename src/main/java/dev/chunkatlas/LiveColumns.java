@@ -114,7 +114,7 @@ public final class LiveColumns {
       biome[i] = this.biome(this.stored ? chunk.getNoiseBiome(x >> 2, topY + 1 >> 2, z >> 2) : level.getBiome(this.pos));
       int lamps = level.getBrightness(LightLayer.BLOCK, this.pos);
       int low = waterTop == Integer.MIN_VALUE ? 0 : 8 - chunk.getBlockState(this.pos.set(x, waterTop, z)).getFluidState().getAmount();
-      light[i] = Surface.light(lamps, low);
+      light[i] = Surface.light(lamps, Surface.level(coverLook, waterTop != Integer.MIN_VALUE, low));
       return true;
    }
 

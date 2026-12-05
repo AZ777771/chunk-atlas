@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Locale;
 
 public final class InfoLines {
-   public static final List<String> IDS = List.of("coords", "biome", "light", "time", "angle", "chunk", "dimension", "weather", "real_time", "facing");
+   public static final List<String> IDS = List.of("coords", "biome", "light", "time", "angle", "chunk", "dimension", "weather", "real_time", "facing", "speed");
 
    public record Entry(String id, boolean on) {
    }
@@ -58,6 +58,15 @@ public final class InfoLines {
       out.set(index, list.get(to));
       out.set(to, list.get(index));
       return out;
+   }
+
+   public static double speed(double shown, double moved) {
+      if (moved > 20.0) {
+         return shown;
+      }
+
+      double now = shown + (moved * 20.0 - shown) * 0.3;
+      return moved == 0.0 && now < 0.05 ? 0.0 : now;
    }
 
    public static String clock(int hour, int minute, boolean h24) {
